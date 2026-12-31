@@ -4,86 +4,79 @@ import SaltCore
 /// Beside the globe: the main numbers, large, or a key to the colors of two layers. Upper left: what the data is. Upper right: numbers computed from the fields on screen. Above the color scale: how it is made.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer(), how = CALayer(), left = CALayer(), right = CALayer(), key = CALayer()
-    private var subject, range, variable, collection, measure, measured, cadence, shareName, length, field, note: CATextLayer!
-    private var method: [CATextLayer] = []
+    private let pixelsPerPoint: CGFloat
+    private var subject, range, collection, measure, measured, cadence, field, note: TextLine!
+    /// The names and values under the rule on the left. A long variable takes a second line.
+    private var facts: [(name: TextLine, value: TextLine)] = []
+    private var more: TextLine!
+    private var method: [TextLine] = []
     /// One layer's numbers and its line. The second is for a layer shown at the same time.
-    private struct Column { let name, mean, peak, place, share: CATextLayer; let line = CAShapeLayer(), marker = CALayer() }
+    private struct Column { let name, mean, peak, place, share: TextLine; let line = CAShapeLayer(), marker = CALayer() }
     private var columns: [Column] = []
     /// The rows of numbers from the top down. The mean and share are left out where they are shown large.
-    private struct Row { let label: CATextLayer?, values: [CATextLayer], height: CGFloat }
-    private var rows: [Row] = []
-    private var underRows: [(layer: CALayer, gap: CGFloat)] = []
-    private var large: (means: [CATextLayer], share: CATextLayer, shareNote: CATextLayer)!
+    private var rows: [(label: TextLine, values: [TextLine])] = []
+    private var spans: TextLine!
+    private let leftRule = CALayer(), rightRule = CALayer()
+    private var large: (meanNote: TextLine, means: [TextLine], share: TextLine, shareNote: TextLine)!
+    private var square = CALayer(), keyNames: [TextLine] = []
     private var layout: Layout?
     private var look = Style()
     private var theme: Theme { look.theme }
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
+    /// The layers the words are about, kept even while there are no numbers.
+    private var arranged: [Species] = []
     private static let computed = "Computed by this app, area-weighted"
-    private var sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 44)
+    private var sparkline = CGRect.zero
 
     init(pixelsPerPoint: CGFloat, look chosen: Style = Style()) {
+        self.pixelsPerPoint = pixelsPerPoint
         super.init()
         look = chosen
         addSublayer(data)
         addSublayer(statistics)
         [how, left, right].forEach(addSublayer)
 
-        /// y is measured down from the top of the panel.
-        func text(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat, x: CGFloat = 0, size: CGFloat = 11,
-                  weight: NSFont.Weight = .regular, alpha: CGFloat = 0.82, align: CATextLayerAlignmentMode = .left) -> CATextLayer {
-            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint, theme: theme)
+        func text(_ string: String = "", in panel: CALayer, size: CGFloat = Layout.text, weight: NSFont.Weight = .regular, alpha: CGFloat = 0.9) -> TextLine {
+            let t = TextLine(size: size, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: theme)
             t.string = string
-            t.frame = CGRect(x: x, y: height - y - (size + 4), width: Layout.labelWidth - x, height: size + 4)
             panel.addSublayer(t)
             return t
         }
-        func heading(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat) {
-            _ = text(string, in: panel, height: height, y: y, size: 11, weight: .semibold, alpha: 0.84)
-        }
-        func rule(in panel: CALayer, height: CGFloat, y: CGFloat) {
-            let r = CALayer()
-            r.backgroundColor = theme.rule(0.18)
-            r.frame = CGRect(x: 0, y: height - y, width: Layout.labelWidth, height: 0.5)
-            panel.addSublayer(r)
+        func heading(_ string: String, in panel: CALayer) -> TextLine { text(string, in: panel, size: 12, weight: .semibold) }
+        func upper(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 3) }
+        for (rule, panel) in [(leftRule, data), (rightRule, statistics)] {
+            rule.backgroundColor = theme.rule(0.25)
+            panel.addSublayer(rule)
         }
 
-        subject = text("", in: data, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
-        heading("THE DATA", in: data, height: 204, y: 38)
-        _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 204, y: 55, size: 13, weight: .medium, alpha: 0.95)
-        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 204, y: 73, size: 11, alpha: 0.9)
-        rule(in: data, height: 204, y: 93)
-        let rows = [("Collection", ""), ("Variable", ""),
-                    ("", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
-                    ("Cadence", ""), ("Window", "136 fields, 17 days")]
-        var names: [CATextLayer] = [], values: [CATextLayer] = []
-        for (i, row) in rows.enumerated() {
-            let y = 100 + CGFloat(i) * 17
-            names.append(text(row.0, in: data, height: 204, y: y, alpha: 0.84))
-            values.append(text(row.1, in: data, height: 204, y: y, x: 80))
+        subject = text(in: data, size: 28, weight: .semibold, alpha: 1)
+        subject.put(x: 0, baseline: upper(0))
+        heading("THE DATA", in: data).put(x: 0, baseline: upper(1))
+        text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1).put(x: 0, baseline: upper(2))
+        text("NASA Goddard Space Flight Center", in: data).put(x: 0, baseline: upper(3))
+        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "136 fields, 17 days")]
+            .map { (text($0.0, in: data), text($0.1, in: data)) }
+        more = text(in: data)
+        (collection, measure, measured, cadence) = (facts[0].value, facts[2].name, facts[2].value, facts[4].value)
+        heading("HOW IT IS MADE", in: how).put(x: 0, baseline: Layout.lowerLine(0))
+        method = (0..<4).map { i in
+            let t = text(in: how)
+            t.put(x: 0, baseline: Layout.lowerLine(i + 1))
+            return t
         }
-        (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
-        length = values[5]
-        heading("HOW IT IS MADE", in: how, height: 80, y: 0)
-        method = (0..<3).map { text("", in: how, height: 80, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.9) }
 
-        field = text("This field", in: statistics, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
-        func value(_ name: String?, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
-            let label = name.map { text($0, in: statistics, height: 204, y: y + size - 11, alpha: 0.84) }
-            if name?.isEmpty == true { shareName = label }
-            let values = (0..<2).map { _ in text("", in: statistics, height: 204, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
-            if let label { self.rows.append(Row(label: label, values: values, height: size == 11 ? 17 : 19)) }
-            return values
+        field = text("At the time shown", in: statistics, size: 28, weight: .semibold, alpha: 1)
+        field.put(x: 0, baseline: upper(0))
+        heading("THE NUMBERS", in: statistics).put(x: 0, baseline: upper(1))
+        rows = ["Global mean", "Maximum", "Where", "Area above"].map { name in
+            (text(name, in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
         }
-        let titles = value(nil, y: 12, size: 11), mean = value("Global mean", y: 38), peak = value("Maximum", y: 57)
-        let place = value("Maximum at", y: 76, size: 11), share = value("", y: 93)
-        columns = (0..<2).map { Column(name: titles[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
-        rule(in: statistics, height: 204, y: 119)
-        underRows.append((statistics.sublayers!.last!, 7.5))
-        heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 204, y: 127)
-        underRows.append((statistics.sublayers!.last!, 30))
-        range = text("", in: statistics, height: 204, y: 127, x: 150, size: 11, alpha: 0.86, align: .right)
-        underRows.append((range, 30))
-        note = text(Self.computed, in: statistics, height: 204, y: 189, size: 11, alpha: 0.84)
+        columns = (0..<2).map { i in
+            Column(name: text(in: statistics, weight: .medium, alpha: 1), mean: rows[0].values[i], peak: rows[1].values[i], place: rows[2].values[i], share: rows[3].values[i])
+        }
+        spans = heading("GLOBAL MEAN, 17 DAYS", in: statistics)
+        range = text(in: statistics)
+        note = text(Self.computed, in: statistics)
 
         for column in columns {
             let line = column.line
@@ -97,25 +90,15 @@ final class PanelsLayer: CALayer {
             statistics.addSublayer(column.marker)
         }
 
-        func side(_ string: String, in panel: CALayer, y: CGFloat, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, width: CGFloat = 200) -> CATextLayer {
-            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: panel === left ? .left : .right, scale: pixelsPerPoint, theme: theme)
-            t.string = string
-            t.frame = CGRect(x: 0, y: y, width: width, height: size * 1.25)
-            panel.addSublayer(t)
-            return t
-        }
-        large = ((0..<2).map { side("", in: left, y: 62 - CGFloat($0) * 58, size: 54, weight: .semibold, alpha: 1) },
-                 side("", in: right, y: 62, size: 54, weight: .semibold, alpha: 1),
-                 side("", in: right, y: 42, size: 14, weight: .medium, alpha: 0.9))
-        _ = side("Global mean", in: left, y: 130, size: 14, weight: .medium, alpha: 0.9)
+        large = (text(in: left, size: 14, weight: .medium), (0..<2).map { _ in text(in: left, size: 62, weight: .semibold, alpha: 1) },
+                 text(in: right, size: 62, weight: .semibold, alpha: 1), text(in: right, size: 14, weight: .medium))
         // Salt across and dust up, blended as on the globe.
-        key.frame = CGRect(x: 0, y: 0, width: 200, height: 150)
         right.addSublayer(key)
-        _ = side("Both together", in: key, y: 130, size: 14, weight: .medium, alpha: 0.9)
-        _ = side("Sea salt →", in: key, y: 10, size: 12, weight: .regular, alpha: 0.9)
-        _ = side("Dust ↑", in: key, y: 110, size: 12, weight: .regular, alpha: 0.9, width: 94)
-        let square = CALayer()
-        square.frame = CGRect(x: 102, y: 28, width: 98, height: 98)
+        let edge = Layout.side.width, y = Layout.sideLines(2), top = y.first + 44, bottom = y.first - Layout.sideStep
+        square.frame = CGRect(x: edge - (top - bottom), y: bottom, width: top - bottom, height: top - bottom)
+        text("Both together", in: key, size: 14, weight: .medium).put(x: edge, baseline: y.label, edge: .right)
+        text("Sea salt →", in: key).put(x: edge, baseline: bottom - 18, edge: .right)
+        text("Dust ↑", in: key).put(x: square.frame.minX - 8, baseline: top - 9, edge: .right)
         square.contents = Self.keyPicture(look)
         square.cornerRadius = 2
         square.masksToBounds = true
@@ -124,7 +107,10 @@ final class PanelsLayer: CALayer {
         key.addSublayer(square)
     }
 
-    override init(layer: Any) { super.init(layer: layer) }
+    override init(layer: Any) {
+        pixelsPerPoint = 1
+        super.init(layer: layer)
+    }
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Both color ramps on their shared scale, mixed by the rule in the shader over the globe's ocean.
@@ -159,22 +145,46 @@ final class PanelsLayer: CALayer {
 
     /// Closes up the rows that are shown large beside the globe and gives their room to the line.
     private func arrange(_ species: Int) {
-        let isLarge = layout?.flanks != nil
-        var y: CGFloat = 38
+        let isLarge = layout?.flanks != nil, width = Layout.labelWidth
+        func upper(_ i: Int, _ rule: Int = 3) -> CGFloat { Layout.upperLine(i, ruleAfter: rule) }
+        func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
+
+        let isLong = !(more.string as? String ?? "").isEmpty
+        for (i, fact) in facts.enumerated() {
+            let y = upper(4 + i + (isLong && i > 1 ? 1 : 0))
+            fact.name.put(x: 0, baseline: y)
+            fact.value.put(x: Self.factColumn, baseline: y)
+        }
+        more.put(x: Self.factColumn, baseline: upper(6))
+        place(leftRule, after: 3)
+
+        let middle = width - 128
+        for (i, column) in columns.enumerated() { column.name.put(x: species > 1 && i == 0 ? middle : width, baseline: upper(1), edge: .right) }
+        var line = 1
         for (i, row) in rows.enumerated() {
             let hidden = isLarge && (i == 0 || i == 3 && species == 1)
-            row.label?.isHidden = hidden
+            row.label.isHidden = hidden
             for (k, value) in row.values.enumerated() { value.isHidden = hidden || k >= species }
             guard !hidden else { continue }
-            let size = row.height - 6
-            row.values.forEach { $0.frame.origin.y = 204 - y - $0.frame.height }
-            row.label?.frame.origin.y = 204 - (y + size - 11) - row.label!.frame.height
-            y += row.height
+            line += 1
+            row.label.put(x: 0, baseline: upper(line, line))
+            for (k, value) in row.values.enumerated() { value.put(x: species > 1 && k == 0 ? middle : width, baseline: upper(line, line), edge: .right) }
         }
-        for (layer, gap) in underRows { layer.frame.origin.y = 204 - y - gap }
-        sparkline.size.height = 204 - y - 34 - sparkline.minY
+        rightRule.frame = CGRect(x: 0, y: upper(line, line) - 10, width: width, height: 1 / pixelsPerPoint)
+        let top = upper(line + 1, line), bottom = upper(isLong || !isLarge ? 10 : 9)
+        spans.put(x: 0, baseline: top)
+        range.put(x: width, baseline: top, edge: .right)
+        note.put(x: 0, baseline: bottom)
+        sparkline = CGRect(x: 0, y: bottom + 16, width: width, height: top - bottom - 26)
         for column in columns { column.line.frame = sparkline }
+
+        let y = Layout.sideLines(species), edge = Layout.side.width
+        large.meanNote.put(x: 0, baseline: y.label)
+        for (i, mean) in large.means.enumerated() { mean.put(x: 0, baseline: y.first - CGFloat(i) * Layout.sideStep) }
+        large.shareNote.put(x: edge, baseline: y.label, edge: .right)
+        large.share.put(x: edge, baseline: y.first, edge: .right)
     }
+    private static let factColumn: CGFloat = 82
 
     func place(_ layout: Layout) {
         self.layout = layout
@@ -182,53 +192,55 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         data.isHidden = layout.data == nil
         statistics.isHidden = layout.statistics == nil
-        if let r = layout.data { data.frame = r }
-        if let r = layout.statistics { statistics.frame = r }
+        if let r = layout.data { data.frame = r.snapped(to: pixelsPerPoint) }
+        if let r = layout.statistics { statistics.frame = r.snapped(to: pixelsPerPoint) }
         how.isHidden = layout.method == nil
         left.isHidden = layout.flanks == nil
         right.isHidden = layout.flanks == nil
-        if let r = layout.flanks { (left.frame, right.frame) = r }
-        arrange(max(drawn?.species.count ?? 1, 1))
-        if let r = layout.method(bars: max(drawn?.species.count ?? 1, 1)) { how.frame = r }
+        if let r = layout.flanks { (left.frame, right.frame) = (r.left.snapped(to: pixelsPerPoint), r.right.snapped(to: pixelsPerPoint)) }
+        arrange(max(arranged.count, 1))
+        if let r = layout.method { how.frame = r.snapped(to: pixelsPerPoint) }
         CATransaction.commit()
     }
 
     private func show(_ species: [Species]) {
+        arranged = species
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Two layers shown together are of one collection and measured alike.
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
-        subject.string = isShared ? Show.together.name : first.name
-        subject.foregroundColor = isShared ? theme.ink(1) : first.color(at: 0.85, alpha: 1, in: colors)
-        collection.string = first.collection
-        variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ") : first.variableNote
-        (measure.string, measured.string) = (first.measure.label, first.measure.value)
-        cadence.string = first.cadence
-        let words = isShared ? first.method.dropLast() + ["Assimilates total aerosol depth, not each kind alone"] : first.method
-        for (line, words) in zip(method, words) { line.string = words }
-        shareName.string = "Globe above " + String(format: "%g", first.shareLevel) + first.shareUnit
+        subject.say(isShared ? Show.together.name : first.name)
+        subject.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
+        collection.say(first.collection)
+        let parts = isShared ? species.map { "\($0.variable.uppercased()), \($0.name.lowercased())" } : more.broken(first.variableNote, to: Layout.labelWidth - Self.factColumn)
+        facts[1].value.say(parts[0])
+        more.say(parts.dropFirst().joined(separator: " "))
+        measure.say(first.measure.label)
+        measured.say(first.measure.value)
+        cadence.say(first.cadence)
+        let words = isShared ? first.method.dropLast() + ["Assimilates total aerosol depth, not each alone"] : first.method
+        for (i, line) in method.enumerated() { line.say(i < words.count ? words[i] : "") }
+        let above = "above " + String(format: "%g", first.shareLevel) + first.shareUnit
+        rows[3].label.say("Area " + above)
         for (i, column) in columns.enumerated() {
-            let right = Layout.labelWidth - (isShared && i == 0 ? 115 : 0)
-            column.name.isHidden = i >= species.count
-            for text in [column.name, column.mean, column.peak, column.place, column.share] {
-                text.frame.size.width = right - text.frame.minX
-            }
+            column.name.isHidden = i >= species.count || !isShared
             column.line.isHidden = i >= species.count
             large.means[i].isHidden = i >= species.count
             guard i < species.count else { column.marker.isHidden = true; continue }
-            large.means[i].foregroundColor = species[i].color(at: 0.85, alpha: 1, in: colors)
-            column.name.string = isShared ? species[i].name : ""
-            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1, in: colors)
+            let ink = species[i].textColor(in: colors, on: theme)
+            large.means[i].foregroundColor = ink
+            column.name.say(species[i].name)
+            column.name.foregroundColor = ink
             column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9, in: colors)
             column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: colors)
         }
         arrange(species.count)
+        large.meanNote.say("Global mean" + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit))
         key.isHidden = !isShared
         large.share.isHidden = isShared
         large.shareNote.isHidden = isShared
-        large.share.foregroundColor = first.color(at: 0.85, alpha: 1, in: colors)
-        large.shareNote.string = "of the globe above " + String(format: "%g", first.shareLevel) + first.shareUnit
-        if let r = layout?.method(bars: species.count) { how.frame = r }
+        large.share.foregroundColor = first.textColor(in: colors, on: theme)
+        large.shareNote.say("Global area " + above)
         CATransaction.commit()
     }
 
@@ -236,7 +248,7 @@ final class PanelsLayer: CALayer {
     func update(_ moment: Engine.Moment, stats: [StatsCache]) {
         guard !isHidden else { return }
         let species = moment.layers
-        if drawn?.species != species { show(species) }
+        if arranged != species { show(species) }
         if opacity != Float(moment.captions) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -263,32 +275,34 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let isForecast = shown.run != nil, isShared = species.count > 1
-        field.string = isForecast ? "Forecast" : "This field"
-        length.string = "136 fields, 17 days" + (window.run == nil ? "" : ", then 5 of forecast")
-        note.string = window.run == nil ? Self.computed : "Area-weighted by this app. \(isShared ? "Lines are" : "Line is") analysis only"
+        field.say(isForecast ? "Forecast" : "At the time shown")
+        facts[5].value.say(window.run == nil ? "136 fields, 17 days" : "17 days, then 5 of forecast")
+        note.say(moment.loaded != nil ? "From \(stats.map { stats in window.steps.filter { stats.values[$0] != nil }.count }.min() ?? 0) of \(FieldWindow.count) fields so far"
+            : window.run == nil ? Self.computed : "Area-weighted by this app. \(isShared ? "Lines are" : "Line is") analysis only")
         for (i, (column, stats)) in zip(columns, stats).enumerated() {
             let now = stats.value(shown)
-            column.mean.string = now.map { species[i].mean($0.mean) } ?? "—"
-            large.means[i].string = column.mean.string
-            column.peak.string = now.map { species[i].peak($0.max) } ?? "—"
-            column.place.string = now.map {
-                String(format: "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
+            let mean = now.map { species[i].mean($0.mean) } ?? "—", share = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
+            column.mean.say(mean)
+            large.means[i].say(mean)
+            column.peak.say(now.map { species[i].peak($0.max) } ?? "—")
+            // Two places side by side leave room for one decimal.
+            column.place.say(now.map {
+                String(format: isShared ? "%.1f° %@, %.1f° %@" : "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
                        abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
-            } ?? "—"
-            column.share.string = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
-            if i == 0 { large.share.string = column.share.string }
+            } ?? "—")
+            column.share.say(share)
+            if i == 0 { large.share.say(share) }
         }
 
         // Two lines share one axis, so their heights compare.
         let all = stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
         let known = all.joined().compactMap { $0 }
-        if moment.loaded != nil { note.string = "From \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) of \(FieldWindow.count) fields so far" }
         guard let low = known.min(), let high = known.max() else {
             for column in columns { column.line.path = nil; column.marker.isHidden = true }
-            range.string = ""
+            range.say("")
             return
         }
-        range.string = (isShared ? "Both " : "") + "\(species[0].mean(low)) to \(species[0].mean(high))"
+        range.say((isShared ? "Both " : "") + "\(species[0].mean(low)) to \(species[0].mean(high))")
         func point(_ i: Int, _ v: Float) -> CGPoint {
             let y = high > low ? CGFloat((v - low) / (high - low)) : 0.5
             return CGPoint(x: sparkline.width * CGFloat(i) / CGFloat(FieldWindow.count - 1), y: 2 + y * (sparkline.height - 4))
