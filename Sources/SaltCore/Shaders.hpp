@@ -56,9 +56,10 @@ static float sampleField(texture2d<float> field, float2 cell) {
     return max(sum, 0.0);
 }
 
-// Black Marble's sea is one flat color, so any green above it is land.
+// Black Marble's sea is one flat color, so any green above it is land. A blurred level keeps
+// JPEG noise and one-pixel islands from being outlined as specks.
 static float isLand(texture2d<float> earth, sampler s, float2 uv, float2 dx, float2 dy) {
-    return smoothstep(0.0017, 0.0026, earth.sample(s, uv, gradient2d(dx, dy)).g);
+    return smoothstep(0.0017, 0.0026, earth.sample(s, uv, gradient2d(dx * 2.5, dy * 2.5)).g);
 }
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
