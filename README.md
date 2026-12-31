@@ -20,7 +20,7 @@ A globe icon in the menu bar has pause, show, forecast, speed, labels, data pane
 ## What it shows
 
 - **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 136 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
-- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view only.
+- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view and in salt and dust together.
 - **Carbon:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. It comes from fire smoke, plants and pollution, so it is not all smoke. Choose it from Show in the menu. Its 17 days are about 1.4 GB.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1 (40 kg/m² for water vapor), and the mean across the 17 days. The app computes these from the same fields.
 - **Salt and dust together:** in the Show menu. Both use one cube-root scale from 0 to 1, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.

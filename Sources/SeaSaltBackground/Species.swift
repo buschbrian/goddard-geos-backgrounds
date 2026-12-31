@@ -67,7 +67,7 @@ enum Species: String, CaseIterable, Sendable {
     /// One scale for salt and dust side by side, so equal position means equal optical depth.
     /// A cube root keeps faint salt visible beside dust. In the 17 days to 31 Dec 2026, 0.02% of the globe's dust and almost no salt was stronger than this.
     static let sharedTop: Float = 1
-    static let sharedTicks: [Float] = [0, 0.01, 0.05, 0.1, 0.2, 0.5, 1]
+    static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]
 }
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
