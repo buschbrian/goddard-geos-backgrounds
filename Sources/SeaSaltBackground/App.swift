@@ -3,6 +3,25 @@ import IOKit.ps
 import Network
 import ServiceManagement
 
+/// What a wallpaper is built from. macOS also reports a screen change when none of this has changed.
+struct ScreenShape: Equatable {
+    var id: UInt32
+    var frame: CGRect
+    var visible: CGRect
+    var scale: CGFloat
+    var framesPerSecond: Int
+
+    /// The globe's largest width in pixels, which sets the size of the earth picture.
+    var widestGlobe: CGFloat { min(frame.width, frame.height) * scale }
+}
+
+extension ScreenShape {
+    init(_ screen: NSScreen) {
+        self.init(id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0,
+                  frame: screen.frame, visible: screen.visibleFrame, scale: screen.backingScaleFactor, framesPerSecond: screen.maximumFramesPerSecond)
+    }
+}
+
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let speeds: [(name: String, seconds: Double)] = [
@@ -11,6 +30,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = UserDefaults.standard
     private var engine: Engine!
     private var painter: Painter!
+    private var widestGlobe: CGFloat = 2000
+    private var shapes: [ScreenShape] = []
     private var updater: Updater!
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
@@ -22,8 +43,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
-            let widest = NSScreen.screens.map { min($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 2000
-            painter = try Painter(earth: Self.earth, widestGlobe: widest)
+            widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
+            painter = try Painter(earth: Self.earth, widestGlobe: widestGlobe)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Sea Salt Background could not start"
@@ -67,11 +88,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func rebuild() {
+        let now = NSScreen.screens.map { ScreenShape($0) }
+        guard wallpapers.isEmpty || now != shapes else { return }
+        shapes = now
+        // A wider screen than any before needs a larger earth picture, or the lights are soft.
+        if let widest = now.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, widestGlobe: widest) {
+            (painter, widestGlobe) = (larger, widest)
+        }
         let first = wallpapers.isEmpty
         wallpapers.forEach { $0.close() }
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        // A window made while covered is never told so, and would draw unseen.
+        wallpapers.forEach { $0.visibilityChanged() }
         matchPower()
     }
 

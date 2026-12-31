@@ -1263,3 +1263,13 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         #expect(abs((next.longitude - last.longitude).remainder(dividingBy: 360)) < 0.1)
     }
 }
+
+@Test func aScreenIsRebuiltOnlyWhenItsShapeChanges() {
+    let built = ScreenShape(id: 1, frame: CGRect(x: 0, y: 0, width: 1800, height: 1169), visible: CGRect(x: 0, y: 70, width: 1800, height: 1065),
+                            scale: 2, framesPerSecond: 120)
+    var docked = built
+    #expect(docked == built)
+    docked.visible.size.width -= 80
+    #expect(docked != built)
+    #expect(built.widestGlobe == 2338)
+}
