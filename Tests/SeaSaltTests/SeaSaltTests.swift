@@ -440,6 +440,23 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     }
 }
 
+/// More always looks like more: over dark ocean, each step up a scale is lighter, and no layer is fully opaque.
+@Test func everyScaleRisesInLightness() {
+    func light(_ c: [Float]) -> Float {
+        let linear = c[0..<3].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return (0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]) * c[3] + 0.0044 * (1 - c[3])
+    }
+    for species in Species.allCases {
+        var last: Float = 0
+        for i in 0...100 {
+            var c = [Float](repeating: 0, count: 4)
+            salt_color(species.core, salt_scale_value(species.core, Float(i) / 100), &c)
+            #expect(light(c) > last && c[3] < 0.95, "\(species) at \(i)")
+            last = light(c)
+        }
+    }
+}
+
 // MARK: Forecast
 
 private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step is 13:30 that day
