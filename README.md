@@ -28,7 +28,7 @@ A globe icon in the menu bar has pause, speed, labels, data panels, open at logi
 
 - This is model output, not a measurement of salt.
 - Brown carbon is often the largest part of the carbon over fires. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
-- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
+- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`. For carbon, on the 17 days to December 31, 2026, the error was 16% lower, and lower in all 134 cases.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
 - Values above 0.25 get slightly paler, beyond the end of the color scale.
 - The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the salt stands out.
