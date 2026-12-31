@@ -1209,3 +1209,32 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     let part = "[3:3][0:720][0:1151]"
     #expect(query.removingPercentEncoding!.hasSuffix("20261231_00.dods?ocexttau\(part),bcexttau\(part),brexttau\(part)"))
 }
+
+@Test func waitingBetweenTriesNeverOverflows() {
+    #expect((1...6).map(Updater.minutes(afterFailures:)) == [1, 2, 4, 8, 15, 15])
+    #expect(Updater.minutes(afterFailures: 64) == 15 && Updater.minutes(afterFailures: 100_000) == 15)
+}
+
+@Test func theReasonOnScreenMatchesTheProblem() {
+    #expect(Updater.reason(for: FeedError.badReply("x")).contains("without usable data"))
+    #expect(Updater.reason(for: URLError(.timedOut)).contains("not answering"))
+    #expect(Updater.reason(for: URLError(.notConnectedToInternet)).contains("No internet"))
+    #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("could not be saved"))
+}
+
+/// Paused for weeks, new data keeps arriving but only the days on screen and the newest 17 days stay.
+@MainActor @Test func aPausedLoopDoesNotFillTheDisk() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder), blank = Data(count: FieldStore.fileSize)
+    let shown = FieldWindow(newest: step), latest = FieldWindow(newest: step.advanced(by: 200))
+    let between = step.advanced(by: 30), kept = [shown.oldest, shown.newest, latest.oldest, latest.newest]
+    for s in kept + [between, shown.oldest.advanced(by: -1)] { try store.save(blank, for: s) }
+    store.prune(before: latest.oldest, except: shown)
+    #expect(store.available == Set(kept))
+
+    let runs = (0..<5).map { ForecastRun(dayOf: step.advanced(by: 8 * $0)) }
+    for run in runs { try #require(store.forecast(run)).save(blank, for: run.first) }
+    store.pruneForecasts(keeping: [runs[0]])
+    #expect(runs.map { store.has(FieldID(step: $0.first, run: $0)) } == [true, false, false, true, true])
+}

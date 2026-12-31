@@ -72,6 +72,14 @@ final class FieldStore {
         }
     }
 
+    /// While the loop cannot restart, only the runs in use and the two newest stay. Two, because a layer shown beside this one may be a run behind.
+    func pruneForecasts(keeping used: [ForecastRun]) {
+        for run in runs.sorted(by: >).dropFirst(2) where !used.contains(run) {
+            try? FileManager.default.removeItem(at: runsFolder.appending(path: run.name))
+            forecasts[run] = nil
+        }
+    }
+
     static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
         guard url.pathExtension == "f16",
               let date = ModelStep.fileFormat.date(from: url.deletingPathExtension().lastPathComponent)
@@ -100,8 +108,8 @@ final class FieldStore {
         window.steps.filter { !available.contains($0) }
     }
 
-    func prune(before step: ModelStep) {
-        for old in available where old < step {
+    func prune(before step: ModelStep, except shown: FieldWindow? = nil) {
+        for old in available where old < step && !(shown.map { ($0.oldest...$0.newest).contains(old) } ?? false) {
             try? FileManager.default.removeItem(at: folder.appending(path: old.fileName))
             available.remove(old)
         }

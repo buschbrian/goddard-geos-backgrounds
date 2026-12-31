@@ -49,6 +49,7 @@ final class Engine {
         didSet {
             let chosen = show == .together ? show.species : [show.species.contains(species) ? species : show.species[0]]
             wanted = chosen == layers ? nil : chosen
+            forecastStatus = nil
             if wanted != nil { prepareMotion(of: chosen, at: phase) }
         }
     }
@@ -252,7 +253,7 @@ final class Updater {
                 let ok = await self.update()
                 if self.engine.show != show || self.engine.includesForecast != forecast { continue }
                 failures = ok ? 0 : failures + 1
-                let minutes = ok ? 60 : min(1 << (failures - 1), 15)
+                let minutes = ok ? 60 : Self.minutes(afterFailures: failures)
                 if ok { self.lastSuccess = .now }
                 let nap = Task { _ = try? await Task.sleep(for: .seconds(minutes * 60)) }
                 self.nap = nap
@@ -261,6 +262,9 @@ final class Updater {
             }
         }
     }
+
+    /// 1, 2, 4, 8, then every 15. The cap comes before the shift, which overflows after 63 failures.
+    nonisolated static func minutes(afterFailures failures: Int) -> Int { min(1 << min(failures - 1, 4), 15) }
 
     /// Called when the Mac wakes or the network returns. Does nothing if data was checked in the last 10 minutes.
     func checkSoon() {
@@ -307,9 +311,11 @@ final class Updater {
                 }
             }
             engine.offer(FieldWindow(newest: newest), for: species)
+            store.pruneForecasts(keeping: [track.window?.run, track.pending?.run].compactMap { $0 })
             if let problem { throw problem }
             engine.forecastStatus = nil
-            return true
+            // Left early because the choice changed.
+            return queue.isEmpty
         } catch {
             NSLog("Forecast update, %@: %@", species.name, String(describing: error))
             engine.forecastStatus = "The forecast did not load. Trying again soon"
@@ -346,20 +352,26 @@ final class Updater {
                 }
             }
             engine.offer(window, for: species)
-            if track.mayPrune, let shown = track.window { store.prune(before: min(shown.oldest, window.oldest)) }
+            if track.mayPrune, let shown = track.window { store.prune(before: window.oldest, except: shown) }
             if let problem { throw problem }
             set(nil)
-            return true
+            // Left early because the choice changed.
+            return queue.isEmpty
         } catch {
             NSLog("Sea salt update, %@: %@", species.name, String(describing: error))
             let have = track.window.map { FieldWindow.count - store.missing(in: $0).count } ?? 0
-            let reason: String
-            switch (error as? URLError)?.networkUnavailableReason {
-            case .expensive, .constrained: reason = "Waiting for Wi-Fi to load NASA data"
-            default: reason = "NASA's server is not answering. Trying again soon"
-            }
-            set(FieldWindow.count - have <= Track.holesAllowed ? nil : reason)
+            set(FieldWindow.count - have <= Track.holesAllowed ? nil : Self.reason(for: error))
             return false
+        }
+    }
+
+    nonisolated static func reason(for error: Error) -> String {
+        guard let error = error as? URLError else {
+            return error is FeedError ? "NASA's server answered without usable data. Trying again soon" : "The data could not be saved. Trying again soon"
+        }
+        switch error.networkUnavailableReason {
+        case .expensive, .constrained: return "Waiting for Wi-Fi to load NASA data"
+        default: return error.code == .notConnectedToInternet ? "No internet connection. Trying again soon" : "NASA's server is not answering. Trying again soon"
         }
     }
 

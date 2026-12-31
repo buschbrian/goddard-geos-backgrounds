@@ -92,7 +92,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let w = engine.window { add("\(engine.layers.map(\.name).joined(separator: " and ")): \(w.oldest.label) to \(w.newest.label)", nil) }
         if engine.includesForecast, let w = engine.window {
-            if let run = w.run {
+            if !engine.layers.allSatisfy(\.hasForecast) {
+                add("Forecast: none for \(engine.species.name.lowercased())", nil)
+            } else if let run = w.run {
                 add("Forecast: to \(w.last.label), run started \(run.label)", nil)
             } else {
                 add(engine.nextRun != nil ? "Forecast: starts when the loop restarts" : engine.forecastStatus ?? "No forecast to show yet", nil)
