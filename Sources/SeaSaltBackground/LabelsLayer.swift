@@ -22,16 +22,22 @@ final class LabelsLayer: CALayer {
     private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
+    /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
+    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer()
+    private var window: FieldWindow?
+    private var drawnTo: CGFloat?
     private let title = CATextLayer(), scaleNote = CATextLayer(), bars = [CAGradientLayer(), CAGradientLayer()]
     private let barNames = [CATextLayer(), CATextLayer()]
+    private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
     private var timeline = CGRect.zero
     private var layout: Layout?
     private var species: [Species] = []
-    private var top: Float = 1
+    private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
+    private static let experimental = "Experimental forecast, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static let shownCredit = [
         "GEOS-FP: Global Modeling and Assimilation Office,",
@@ -51,6 +57,8 @@ final class LabelsLayer: CALayer {
         style(date, 13, .medium, 0.92, .left)
         style(first, 11, .regular, 0.75, .left)
         style(last, 11, .regular, 0.75, .right)
+        style(markDate, 11, .regular, 0.75, .center)
+        style(run, 11, .medium, 0.85, .left)
         style(credit, 10, .regular, 0.72, .left)
         style(note, 11, .regular, 0.72, .left)
         style(title, 12, .medium, 0.9, .left)
@@ -65,7 +73,14 @@ final class LabelsLayer: CALayer {
         }
         track.backgroundColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.22)
         knob.cornerRadius = 3.5
-        [track, fill, knob].forEach(addSublayer)
+        for dashed in [ahead, aheadFill] {
+            dashed.lineWidth = 2
+            dashed.lineDashPattern = [4, 3]
+            dashed.contentsScale = pixelsPerPoint
+        }
+        ahead.strokeColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.5)
+        mark.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.9)
+        [track, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
 
         for bar in bars {
             bar.startPoint = CGPoint(x: 0, y: 0.5)
@@ -82,11 +97,15 @@ final class LabelsLayer: CALayer {
     private func show(_ species: [Species], top shared: Float?) {
         self.species = species
         let first = species[0], isShared = species.count > 1
-        top = shared ?? first.top
-        title.string = isShared ? "Aerosol optical depth (dimensionless)" : "\(first.name) aerosol optical depth (dimensionless)"
-        scaleNote.string = isShared ? "One square-root scale for both, at 550 nm" : "Fixed square-root scale, optical depth at 550 nm"
+        (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
+        title.string = isShared ? "Aerosol optical depth (dimensionless)" : first.title
+        scaleNote.string = isShared ? "One square-root scale for both, at 550 nm" : first.scaleNote
         fill.backgroundColor = isShared ? CGColor(srgbRed: 0.72, green: 0.80, blue: 0.88, alpha: 0.75) : first.color(at: 0.8, alpha: 0.75)
-        knob.backgroundColor = isShared ? CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: 1) : first.color(at: 1, alpha: 1)
+        let end = isShared ? CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: 1) : first.color(at: 1, alpha: 1)
+        aheadFill.strokeColor = end.copy(alpha: 0.9)
+        knob.borderColor = end
+        knob.backgroundColor = end
+        knobColor = end
         for i in bars.indices {
             bars[i].isHidden = i >= species.count
             barNames[i].isHidden = !isShared
@@ -101,7 +120,7 @@ final class LabelsLayer: CALayer {
             bar.colors = (0...stops).map { i -> CGColor in
                 let t = Float(i) / Float(stops)
                 var c = [Float](repeating: 0, count: 4)
-                salt_color(species.core, species.top * t * t, &c)
+                salt_color(species.core, salt_scale_value(species.core, t), &c)
                 let under: [Float] = [0.04, 0.05, 0.11]
                 let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
                 return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
@@ -115,7 +134,7 @@ final class LabelsLayer: CALayer {
         ticks = (isShared ? Species.sharedTicks : first.ticks).map { value in
             let line = CALayer()
             line.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == 0 ? .left : value == top ? .right : .center, scale: pixelsPerPoint)
+            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint)
             text.string = String(format: "%g", value) + (value == top ? "+" : "")
             addSublayer(line)
             addSublayer(text)
@@ -137,7 +156,8 @@ final class LabelsLayer: CALayer {
         let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
         date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 18)
-        track.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
+        run.frame = CGRect(x: l.minX, y: l.minY + 62, width: l.width, height: 15)
+        divide()
         first.frame = CGRect(x: l.minX, y: l.minY + 15, width: 100, height: 15)
         last.frame = CGRect(x: l.maxX - 100, y: l.minY + 15, width: 100, height: 15)
         isFull = layout.sources != nil
@@ -161,31 +181,65 @@ final class LabelsLayer: CALayer {
             barNames[i].frame = CGRect(x: r.minX, y: y - 3, width: 56, height: 15)
         }
         for (value, line, text) in ticks {
-            let x = left + width * CGFloat((value / top).squareRoot())
+            let x = left + width * CGFloat(species.count == 1 ? salt_scale_position(species[0].core, value) : (value / top).squareRoot())
             line.frame = CGRect(x: min(max(x - 0.5, left), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
-            let start = value == 0 ? left : value == top ? r.maxX - 40 : x - 20
+            let start = value == bottom ? left : value == top ? r.maxX - 40 : x - 20
             text.frame = CGRect(x: start, y: r.minY + 15, width: 40, height: 15)
         }
         CATransaction.commit()
+    }
+
+    /// Solid for the analysis, dashed for the forecast.
+    private func divide() {
+        let l = timeline, end = l.width * (window?.boundary ?? 1)
+        track.frame = CGRect(x: l.minX, y: l.minY + 34, width: end, height: 2)
+        let hidden = window?.run == nil
+        for layer in [ahead, aheadFill, mark, markDate] { layer.isHidden = hidden }
+        guard !hidden else { return }
+        for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + 34, width: l.width - end, height: 2) }
+        ahead.path = Self.dash(l.width - end)
+        mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + 31, width: 1.5, height: 12)
+        markDate.frame = CGRect(x: l.minX + end - 30, y: l.minY + 15, width: 60, height: 15)
+    }
+
+    private static func dash(_ width: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 3, y: 1))
+        p.addLine(to: CGPoint(x: max(width, 3), y: 1))
+        return p
     }
 
     func update(_ moment: Engine.Moment, status: String?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if moment.layers != species { show(moment.layers, top: moment.top) }
+        if moment.window != window {
+            window = moment.window
+            divide()
+            drawnTo = nil
+        }
         func set(_ layer: CATextLayer, _ text: String) {
             if layer.string as? String != text { layer.string = text }
         }
-        set(date, moment.label ?? "Waiting for NASA data")
+        let forecast = moment.run != nil
+        set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
+        set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
+        set(markDate, moment.window?.newest.dayLabel ?? "")
         set(first, moment.window?.oldest.dayLabel ?? "")
-        set(last, moment.window?.newest.dayLabel ?? "")
+        set(last, moment.window?.last.dayLabel ?? "")
         set(credit, Self.shortCredit)
-        set(note, status ?? Self.estimate)
+        set(note, forecast ? Self.experimental : status ?? Self.estimate)
         let x = timeline.width * moment.phase
         // Whole half-points keep this from redrawing on every frame.
         let snapped = (x * 2).rounded() / 2
-        if fill.frame.width != snapped || fill.frame.minX != timeline.minX {
-            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: snapped, height: 2)
+        if drawnTo != snapped || fill.frame.minX != timeline.minX {
+            drawnTo = snapped
+            let end = track.frame.width
+            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: min(snapped, end), height: 2)
+            aheadFill.path = Self.dash(snapped - end)
+            // Hollow in the forecast.
+            knob.borderWidth = forecast ? 1.5 : 0
+            knob.backgroundColor = forecast ? .black : knobColor
             knob.frame = CGRect(x: timeline.minX + snapped - 3.5, y: timeline.minY + 31.5, width: 7, height: 7)
         }
         CATransaction.commit()

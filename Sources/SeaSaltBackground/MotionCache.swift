@@ -9,52 +9,52 @@ struct Frozen: @unchecked Sendable { let data: NSData }
 @MainActor
 final class MotionCache {
     private let store: FieldStore
-    private var ready: [(step: ModelStep, motion: NSData)] = []
-    private var working: Set<ModelStep> = []
+    private var ready: [(pair: FieldPair, motion: NSData)] = []
+    private var working: Set<FieldPair> = []
 
     init(store: FieldStore) { self.store = store }
 
-    /// Movement from this step to the next one, if it is ready.
-    subscript(step: ModelStep) -> NSData? { ready.first { $0.step == step }?.motion }
+    /// Movement across this pair, if it is ready.
+    subscript(pair: FieldPair) -> NSData? { ready.first { $0.pair == pair }?.motion }
 
-    func prepare(_ steps: [ModelStep]) {
-        for step in steps where self[step] == nil && !working.contains(step) {
-            guard let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { continue }
-            working.insert(step)
+    func prepare(_ pairs: [FieldPair]) {
+        for pair in pairs where self[pair] == nil && !working.contains(pair) {
+            guard let a = store.field(pair.a), let b = store.field(pair.b) else { continue }
+            working.insert(pair)
             let layer = store.species.core, from = Frozen(data: a), to = Frozen(data: b)
             Task {
                 let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(layer, from.data, to.data)) }.value
-                working.remove(step)
-                keep(step, motion.data)
+                working.remove(pair)
+                keep(pair, motion.data)
             }
         }
     }
 
     /// Works it out on the spot if it is not ready. Nil only where a field is missing.
-    func now(_ step: ModelStep) -> NSData? {
-        if let known = self[step] { return known }
-        guard let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { return nil }
+    func now(_ pair: FieldPair) -> NSData? {
+        if let known = self[pair] { return known }
+        guard let a = store.field(pair.a), let b = store.field(pair.b) else { return nil }
         let motion = Self.compute(store.species.core, a, b)
-        keep(step, motion)
+        keep(pair, motion)
         return motion
     }
 
     /// Works out whatever is not ready, all at once, so that two layers do not wait twice as long as one.
-    static func fill(_ needs: [(cache: MotionCache, step: ModelStep)]) {
-        let jobs = needs.compactMap { need -> (cache: MotionCache, step: ModelStep, work: Work)? in
-            guard need.cache[need.step] == nil, let a = need.cache.store.field(need.step),
-                  let b = need.cache.store.field(need.step.advanced(by: 1)) else { return nil }
-            return (need.cache, need.step, Work(layer: need.cache.store.species.core, from: Frozen(data: a), to: Frozen(data: b)))
+    static func fill(_ needs: [(cache: MotionCache, pair: FieldPair)]) {
+        let jobs = needs.compactMap { need -> (cache: MotionCache, pair: FieldPair, work: Work)? in
+            let store = need.cache.store
+            guard need.cache[need.pair] == nil, let a = store.field(need.pair.a), let b = store.field(need.pair.b) else { return nil }
+            return (need.cache, need.pair, Work(layer: store.species.core, from: Frozen(data: a), to: Frozen(data: b)))
         }
-        for (job, motion) in zip(jobs, compute(jobs.map(\.work))) { job.cache.keep(job.step, motion.data) }
+        for (job, motion) in zip(jobs, compute(jobs.map(\.work))) { job.cache.keep(job.pair, motion.data) }
     }
 
     /// A layer that is not on screen needs none.
     func clear() { ready = [] }
 
-    private func keep(_ step: ModelStep, _ motion: NSData) {
-        guard self[step] == nil else { return }
-        ready.append((step, motion))
+    private func keep(_ pair: FieldPair, _ motion: NSData) {
+        guard self[pair] == nil else { return }
+        ready.append((pair, motion))
         if ready.count > 8 { ready.removeFirst() }
     }
 

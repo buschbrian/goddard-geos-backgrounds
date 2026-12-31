@@ -4,23 +4,60 @@ import SaltCore
 
 /// One kind of field and the words that go with it. Its variable, scale and colors are in Layers.cpp.
 enum Species: String, CaseIterable, Sendable {
-    case salt, dust
+    case salt, dust, vapor
 
-    var core: SaltLayer { self == .salt ? SALT_LAYER_SEA_SALT : SALT_LAYER_DUST }
+    var core: SaltLayer {
+        switch self { case .salt: SALT_LAYER_SEA_SALT; case .dust: SALT_LAYER_DUST; case .vapor: SALT_LAYER_WATER_VAPOR }
+    }
     var variable: String { String(cString: salt_layer_variable(core)) }
     var top: Float { salt_layer_top(core) }
+    var bottom: Float { salt_layer_bottom(core) }
+
+    var collection: String { self == .vapor ? "inst3_2d_asm_Nx" : "tavg3_2d_aer_Nx" }
+    /// Seconds after 00:00 UTC of the first field each day: the middle of a 3-hour average, or an instant.
+    var timeOffset: Int { self == .vapor ? 0 : 5_400 }
+
+    /// The forecast code follows the aerosol collection's clock.
+    var hasForecast: Bool { self != .vapor }
 
     /// Salt keeps the folder it had before there were other layers.
     var folderName: String { self == .salt ? "fields" : rawValue }
-    var name: String { self == .salt ? "Sea salt" : "Dust" }
+    var name: String {
+        switch self { case .salt: "Sea salt"; case .dust: "Dust"; case .vapor: "Water vapor" }
+    }
+    var title: String {
+        self == .vapor ? "Total water vapor in the air column (kg/m²)" : "\(name) aerosol optical depth (dimensionless)"
+    }
+    var scaleNote: String {
+        self == .vapor ? "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²" : "Fixed square-root scale, optical depth at 550 nm"
+    }
+    /// The variable, wavelength or units, and cadence lines of the data panel.
+    var variableNote: String { "\(variable.uppercased()), " + (self == .vapor ? "total water vapor" : "\(name.lowercased()) optical depth") }
+    var measure: (label: String, value: String) { self == .vapor ? ("Units", "kg/m² of air column") : ("Wavelength", "550 nm") }
+    var cadence: String { self == .vapor ? "3-hourly instants" : "3-hourly time averages" }
+    var method: [String] {
+        ["Weather: hybrid 4D-EnVar data assimilation"] + (self == .vapor
+            ? ["Inputs include radiosondes and satellite radiances", "Model grid ~12.5 km"]
+            : ["Aerosols: GOCART-2G module, ~12.5 km model grid", "Assimilates total aerosol depth, not \(rawValue) alone"])
+    }
+    /// Statistics count the share of the globe above this.
+    var shareLevel: Float { self == .vapor ? 40 : 0.1 }
+    func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : "%.4f", value) }
+    func peak(_ value: Float) -> String { String(format: self == .vapor ? "%.1f" : "%.3f", value) }
     /// The layer's own scale color, for lines and marks.
     func color(at position: Float, alpha: CGFloat) -> CGColor {
         var c = [Float](repeating: 0, count: 4)
-        salt_color(core, top * position * position, &c)
+        salt_color(core, salt_scale_value(core, position), &c)
         return CGColor(srgbRed: CGFloat(c[0]), green: CGFloat(c[1]), blue: CGFloat(c[2]), alpha: alpha)
     }
 
-    var ticks: [Float] { self == .salt ? [0, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25] : [0, 0.05, 0.1, 0.2, 0.4, 0.6, 1] }
+    var ticks: [Float] {
+        switch self {
+        case .salt: [0, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25]
+        case .dust: [0, 0.05, 0.1, 0.2, 0.4, 0.6, 1]
+        case .vapor: [15, 30, 40, 50, 60, 70]
+        }
+    }
 
     /// One scale for salt and dust side by side, so equal position means equal optical depth.
     /// In the 17 days to 31 Dec 2026, 0.004% of the globe's salt and 0.23% of its dust was stronger than this.
@@ -30,10 +67,10 @@ enum Species: String, CaseIterable, Sendable {
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
 enum Show: String, CaseIterable {
-    case salt, dust, together, turns
+    case salt, dust, vapor, together, turns
 
     var species: [Species] {
-        switch self { case .salt: [.salt]; case .dust: [.dust]; case .together: [.salt, .dust]; case .turns: Species.allCases }
+        switch self { case .salt: [.salt]; case .dust: [.dust]; case .vapor: [.vapor]; case .together: [.salt, .dust]; case .turns: Species.allCases }
     }
     var name: String {
         switch self { case .turns: "Take turns"; case .together: "Salt and dust"; default: species[0].name }

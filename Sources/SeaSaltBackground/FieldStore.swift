@@ -8,6 +8,7 @@ final class FieldStore {
     let species: Species
     let folder: URL
     private(set) var available: Set<ModelStep> = []
+    private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
 
     init(species: Species = .salt, folder: URL) throws {
@@ -15,7 +16,7 @@ final class FieldStore {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
-            guard let step = Self.step(for: url),
+            guard let step = Self.step(for: url, offset: species.timeOffset),
                   try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == Self.fileSize else { continue }
             available.insert(step)
         }
@@ -25,11 +26,57 @@ final class FieldStore {
         URL.applicationSupportDirectory.appending(path: "SeaSaltBackground/\(species.folderName)", directoryHint: .isDirectory)
     }
 
-    static func step(for url: URL) -> ModelStep? {
+    /// Each run is a store of its own, in its own folder, so a forecast can never replace an analysis.
+    func forecast(_ run: ForecastRun) -> FieldStore? {
+        if let known = forecasts[run] { return known }
+        let store = try? FieldStore(species: species, folder: runsFolder.appending(path: run.name))
+        forecasts[run] = store
+        return store
+    }
+
+    private var runsFolder: URL { folder.appending(path: "forecast", directoryHint: .isDirectory) }
+
+    private var runs: [ForecastRun] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: runsFolder.path(percentEncoded: false))) ?? []).compactMap(ForecastRun.init(name:))
+    }
+
+    private func holder(of id: FieldID) -> FieldStore? { id.run.map(forecast) ?? self }
+    func file(_ id: FieldID) -> URL? { holder(of: id)?.folder.appending(path: id.step.fileName) }
+    func field(_ id: FieldID) -> NSData? { holder(of: id)?.field(id.step) }
+    func has(_ id: FieldID) -> Bool { holder(of: id)?.available.contains(id.step) ?? false }
+
+    /// The window with the newest run that carries on from it. Without one that meets the analysis, there is no forecast.
+    func withForecast(_ window: FieldWindow) -> FieldWindow {
+        FieldWindow(newest: window.newest, run: runs(after: window.newest).first)
+    }
+
+    /// Every run that carries on from this analysis field, newest first.
+    func runs(after newest: ModelStep) -> [ForecastRun] {
+        guard species.hasForecast else { return [] }
+        return runs.sorted(by: >).filter { run in
+            let window = FieldWindow(newest: newest, run: run)
+            return run.first <= newest.advanced(by: 1) && has(window.id(newest)) && has(window.forecast[0])
+                && window.forecast.filter { !has($0) }.count <= Track.holesAllowed
+        }
+    }
+
+    /// Clears runs older than the one shown, runs that end too soon to be shown again, and hours that have an analysis.
+    func pruneForecasts(for window: FieldWindow) {
+        for run in runs {
+            if run < window.run ?? run || run.first < window.newest.advanced(by: -FieldWindow.forecastCount) {
+                try? FileManager.default.removeItem(at: runsFolder.appending(path: run.name))
+                forecasts[run] = nil
+            } else {
+                forecast(run)?.prune(before: window.newest.advanced(by: 1))
+            }
+        }
+    }
+
+    static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
         guard url.pathExtension == "f16",
               let date = ModelStep.fileFormat.date(from: url.deletingPathExtension().lastPathComponent)
         else { return nil }
-        return ModelStep(date: date)
+        return ModelStep(date: date, offset: offset)
     }
 
     func save(_ field: Data, for step: ModelStep) throws {
@@ -63,7 +110,7 @@ final class FieldStore {
     /// The newest unbroken 17 days on disk, else the 17 days ending at the newest field.
     var bestWindow: FieldWindow? {
         guard let newest = available.max() else { return nil }
-        let complete = available.sorted(by: >).lazy.map(FieldWindow.init).first { self.missing(in: $0).isEmpty }
+        let complete = available.sorted(by: >).lazy.map { FieldWindow(newest: $0) }.first { self.missing(in: $0).isEmpty }
         return complete ?? FieldWindow(newest: newest)
     }
 }

@@ -18,6 +18,8 @@ struct Uniforms {
     float scaleTop;
     float beyondRate;
     packed_float3 beyond;
+    float scaleBottom;
+    float linear;
     float hasSecond;   // both layers then share scaleTop
     float secondHasMotion;
 };
@@ -140,7 +142,8 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 cx = dx * float2(1152.0, -720.0), cy = dy * float2(1152.0, -720.0);
         float2 across = dot(cx, cx) > dot(cy, cy) ? cx : cy;
         float depth = saltDepth(fieldA, fieldB, motion, before, after, u, u.hasMotion, cell, across);
-        float t = sqrt(saturate(depth / u.scaleTop));
+        float along = saturate((depth - u.scaleBottom) / (u.scaleTop - u.scaleBottom));
+        float t = u.linear > 0.5 ? along : sqrt(along);
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;

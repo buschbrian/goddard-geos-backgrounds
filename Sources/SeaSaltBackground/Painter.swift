@@ -61,10 +61,15 @@ final class Painter {
     /// Points the frame at one layer's fields and movement. They must be kept until the frame is drawn.
     private func fill(_ f: inout SaltFrame, _ moment: Engine.Moment, _ store: FieldStore, _ path: Engine.Path?) -> [NSData] {
         f.layer = store.species.core
-        guard let pair = moment.pair, let a = store.field(pair.a), let b = store.field(pair.b) else { return [] }
+        guard let pair = moment.pair else { return [] }
+        let window = moment.window ?? FieldWindow(newest: pair.b)
+        guard let a = store.field(window.id(pair.a)), let b = store.field(window.id(pair.b)) else { return [] }
         f.mix = Float(pair.mix)
-        f.idA = Int64(pair.a.index)
-        f.idB = Int64(pair.b.index)
+        f.idA = window.id(pair.a).number
+        f.idB = window.id(pair.b).number
+        f.idMotion = window.pair(pair.a).number
+        f.idBefore = window.pair(pair.a.advanced(by: -1)).number
+        f.idAfter = window.pair(pair.b).number
         f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
         f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
         f.motion = path?.across?.bytes.assumingMemoryBound(to: UInt16.self)

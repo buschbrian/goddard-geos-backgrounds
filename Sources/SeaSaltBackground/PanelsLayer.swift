@@ -4,12 +4,14 @@ import SaltCore
 /// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
-    private var range, variable, assimilates: CATextLayer!
+    private var range, variable, collection, measure, measured, cadence, shareName, length, field, note: CATextLayer!
+    private var method: [CATextLayer] = []
     /// One layer's numbers and its line. The second is for a layer shown at the same time.
     private struct Column { let name, mean, peak, place, share: CATextLayer; let line = CAShapeLayer(), marker = CALayer() }
     private var columns: [Column] = []
     private var layout: Layout?
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
+    private static let computed = "Computed by this app, area-weighted"
     private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
 
     init(pixelsPerPoint: CGFloat) {
@@ -40,34 +42,36 @@ final class PanelsLayer: CALayer {
         _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 240, y: 17, size: 13, weight: .medium, alpha: 0.92)
         _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 240, y: 35, size: 11, alpha: 0.78)
         rule(in: data, height: 240, y: 55)
-        let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", ""),
-                    ("Wavelength", "550 nm"), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
-                    ("Cadence", "3-hourly time averages"), ("Window", "136 fields, 17 days")]
+        let rows = [("Collection", ""), ("Variable", ""),
+                    ("", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
+                    ("Cadence", ""), ("Window", "136 fields, 17 days")]
+        var names: [CATextLayer] = [], values: [CATextLayer] = []
         for (i, row) in rows.enumerated() {
             let y = 62 + CGFloat(i) * 17
-            _ = text(row.0, in: data, height: 240, y: y, alpha: 0.72)
-            let value = text(row.1, in: data, height: 240, y: y, x: 80)
-            if row.0 == "Variable" { variable = value }
+            names.append(text(row.0, in: data, height: 240, y: y, alpha: 0.72))
+            values.append(text(row.1, in: data, height: 240, y: y, x: 80))
         }
+        (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
+        length = values[5]
         rule(in: data, height: 240, y: 169)
         heading("HOW IT IS MADE", in: data, height: 240, y: 177)
-        for (i, s) in ["Weather: hybrid 4D-EnVar data assimilation", "Aerosols: GOCART-2G module, ~12.5 km model grid",
-                       ""].enumerated() {
-            assimilates = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
-        }
+        method = (0..<3).map { text("", in: data, height: 240, y: 194 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
 
-        heading("THIS FIELD", in: statistics, height: 190, y: 0)
-        func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
-            _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
+        field = text("THIS FIELD", in: statistics, height: 190, y: 0, size: 11, weight: .semibold, alpha: 0.72)
+        func value(_ name: String?, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
+            if let name {
+                let label = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
+                if name.isEmpty { shareName = label }
+            }
             return (0..<2).map { _ in text("", in: statistics, height: 190, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
         }
-        let names = value("", y: 0, size: 11), mean = value("Global mean", y: 17), peak = value("Maximum", y: 36)
-        let place = value("Maximum at", y: 55, size: 11), share = value("Globe above 0.1", y: 72)
-        columns = (0..<2).map { Column(name: names[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
+        let titles = value(nil, y: 0, size: 11), mean = value("Global mean", y: 17), peak = value("Maximum", y: 36)
+        let place = value("Maximum at", y: 55, size: 11), share = value("", y: 72)
+        columns = (0..<2).map { Column(name: titles[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
         rule(in: statistics, height: 190, y: 98)
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
         range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
-        _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
+        note = text(Self.computed, in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
 
         for column in columns {
             let line = column.line
@@ -100,12 +104,17 @@ final class PanelsLayer: CALayer {
     private func show(_ species: [Species]) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let isShared = species.count > 1
-        variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ")
-            : "\(species[0].variable.uppercased()), \(species[0].name.lowercased()) optical depth"
-        assimilates.string = "Assimilates total aerosol depth, not \(isShared ? "each kind" : species[0].rawValue) alone"
+        // Two layers shown together are of one collection and measured alike.
+        let first = species[0], isShared = species.count > 1
+        collection.string = first.collection
+        variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ") : first.variableNote
+        (measure.string, measured.string) = (first.measure.label, first.measure.value)
+        cadence.string = first.cadence
+        let words = isShared ? first.method.dropLast() + ["Assimilates total aerosol depth, not each kind alone"] : first.method
+        for (line, words) in zip(method, words) { line.string = words }
+        shareName.string = "Globe above " + String(format: "%g", first.shareLevel) + (first == .vapor ? " kg/m²" : "")
         for (i, column) in columns.enumerated() {
-            let right = Layout.labelWidth - (isShared && i == 0 ? 118 : 0)
+            let right = Layout.labelWidth - (isShared && i == 0 ? 115 : 0)
             for text in [column.name, column.mean, column.peak, column.place, column.share] {
                 text.isHidden = i >= species.count
                 text.frame.size.width = right - text.frame.minX
@@ -129,18 +138,21 @@ final class PanelsLayer: CALayer {
         guard !statistics.isHidden, let window = moment.window else { return }
         stats.forEach { $0.prepare(window) }
         let revisions = stats.map(\.revision)
-        let pair = window.bracket(at: moment.phase)
-        let step = pair.mix < 0.5 ? pair.a : pair.b
+        let shown = window.shown(at: moment.phase), step = shown.step
         if let drawn, drawn == (species, step, window, revisions) { return }
         drawn = (species, step, window, revisions)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        for (column, stats) in zip(columns, stats) {
-            let now = stats.values[step]
-            column.mean.string = now.map { String(format: "%.4f", $0.mean) } ?? "—"
-            column.peak.string = now.map { String(format: "%.3f", $0.max) } ?? "—"
+        let isForecast = shown.run != nil, isShared = species.count > 1
+        field.string = !isForecast ? "THIS FIELD" : isShared ? "FORECAST FIELD" : "THIS FORECAST FIELD"
+        length.string = "136 fields, 17 days" + (window.run == nil ? "" : ", then 5 of forecast")
+        note.string = window.run == nil ? Self.computed : "Area-weighted by this app. \(isShared ? "Lines are" : "Line is") analysis only"
+        for (i, (column, stats)) in zip(columns, stats).enumerated() {
+            let now = stats.value(shown)
+            column.mean.string = now.map { species[i].mean($0.mean) } ?? "—"
+            column.peak.string = now.map { species[i].peak($0.max) } ?? "—"
             column.place.string = now.map {
                 String(format: "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
                        abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
@@ -156,7 +168,7 @@ final class PanelsLayer: CALayer {
             range.string = ""
             return
         }
-        range.string = (species.count > 1 ? "Both " : "") + String(format: "%.4f to %.4f", low, high)
+        range.string = (isShared ? "Both " : "") + "\(species[0].mean(low)) to \(species[0].mean(high))"
         func point(_ i: Int, _ v: Float) -> CGPoint {
             let y = high > low ? CGFloat((v - low) / (high - low)) : 0.5
             return CGPoint(x: Self.sparkline.width * CGFloat(i) / CGFloat(FieldWindow.count - 1), y: 2 + y * (Self.sparkline.height - 4))
@@ -172,9 +184,10 @@ final class PanelsLayer: CALayer {
                 open = true
             }
             column.line.path = path
-            let i = window.oldest.distance(to: step)
-            column.marker.isHidden = means[i] == nil
-            if let now = means[i] {
+            // The line is analysis only, so a forecast field has no place on it.
+            let i = window.oldest.distance(to: step), now = isForecast ? nil : means[i]
+            column.marker.isHidden = now == nil
+            if let now {
                 let p = point(i, now)
                 column.marker.frame = CGRect(x: p.x - 3, y: Self.sparkline.minY + p.y - 3, width: 6, height: 6)
             }

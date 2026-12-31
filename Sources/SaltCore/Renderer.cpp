@@ -19,7 +19,7 @@ namespace {
 struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
-    float scaleTop, beyondRate, beyond[3], hasSecond, secondHasMotion;
+    float scaleTop, beyondRate, beyond[3], scaleBottom, linear, hasSecond, secondHasMotion;
 };
 
 struct Slot {
@@ -89,9 +89,9 @@ struct SaltRenderer {
         MTL::Texture *a = hasSalt ? upload(slots, key(f.idA), f.fieldA, 2) : slots[0].texture.get();
         MTL::Texture *b = hasSalt ? upload(slots, key(f.idB), f.fieldB, 2) : slots[0].texture.get();
         const bool hasMotion = hasSalt && f.motion;
-        MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idA), f.motion, 4) : motionSlots[0].texture.get();
-        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idA - 1), f.motionBefore, 4) : motion;
-        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idB), f.motionAfter, 4) : motion;
+        MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idMotion), f.motion, 4) : motionSlots[0].texture.get();
+        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idBefore), f.motionBefore, 4) : motion;
+        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idAfter), f.motionAfter, 4) : motion;
         for (MTL::Texture *t : {a, b, ramps[f.layer].get(), motion, before, after}) encoder->setFragmentTexture(t, first++);
         return hasMotion;
     }
@@ -108,7 +108,7 @@ struct SaltRenderer {
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
-                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, 0.0f, 0.0f};
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, layer.linear ? 1.0f : 0.0f, 0.0f, 0.0f};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
@@ -164,7 +164,7 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
         for (int i = 0; i < 512; ++i) {
             const float t = i / 511.0f;
             float c[4];
-            salt_color(SaltLayer(layer), salt_layer_top(SaltLayer(layer)) * t * t, c);
+            salt_color(SaltLayer(layer), salt_scale_value(SaltLayer(layer), t), c);
             for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<__fp16>(k < 3 ? toLinear(c[k]) : c[k]);
         }
         auto &ramp = r->ramps[size_t(layer)];

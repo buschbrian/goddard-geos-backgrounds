@@ -11,10 +11,11 @@ extern "C" {
 enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_ROWS };
 
 // Each kind of field has its own variable, scale and colors, set in Layers.cpp.
-typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_COUNT } SaltLayer;
+typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_WATER_VAPOR, SALT_LAYER_COUNT } SaltLayer;
 const char *salt_layer_variable(SaltLayer layer);
-// The end of the layer's color scale.
+// The two ends of the layer's color scale.
 float salt_layer_top(SaltLayer layer);
+float salt_layer_bottom(SaltLayer layer);
 
 typedef enum {
     SALT_DECODE_OK = 0,
@@ -27,18 +28,20 @@ typedef enum {
 // timeValue receives the server's own time coordinate for the field.
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
 
-// Color for an optical depth, as straight-alpha sRGB. Used by the globe and the on-screen scale.
-void salt_color(SaltLayer layer, float opticalDepth, float rgbaOut[4]);
-// Position on the fixed square-root scale, 0 to 1.
-float salt_scale_position(SaltLayer layer, float opticalDepth);
+// Color for a field value, as straight-alpha sRGB. Used by the globe and the on-screen scale.
+void salt_color(SaltLayer layer, float value, float rgbaOut[4]);
+// Position on the layer's fixed scale, 0 to 1, and the value at a position. Square root unless the layer is linear.
+float salt_scale_position(SaltLayer layer, float value);
+float salt_scale_value(SaltLayer layer, float position);
 
 typedef struct {
     float mean;                       // area-weighted global mean
     float max, maxLatitude, maxLongitude;
-    float shareAbove;                 // share of the globe above 0.1, 0 to 1
+    float shareAbove;                 // share of the globe above the level, 0 to 1
 } SaltStats;
 
-void salt_stats(const uint16_t *field, SaltStats *out);
+void salt_stats(const uint16_t *field, SaltStats *out);   // level 0.1, for optical depths
+void salt_stats_above(const uint16_t *field, float level, SaltStats *out);
 
 enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };
 
@@ -60,6 +63,7 @@ typedef struct SaltFrame {
     const uint16_t *fieldB;
     const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
     const uint16_t *motionBefore, *motionAfter;   // neighboring movements that curve the path; may be NULL
+    int64_t idMotion, idBefore, idAfter;          // identity of each movement, like idA
     float scaleTop;           // 0 keeps the layer's own scale. Otherwise the scale ends here, and color stops here too
     const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;
