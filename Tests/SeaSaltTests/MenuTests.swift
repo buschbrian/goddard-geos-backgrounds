@@ -212,7 +212,7 @@ private func blank(at file: URL) throws {
     }
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
-                 "clear below 15 kg/m²", "clear below 0.1 mm/h", "1.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
+                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "1.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
