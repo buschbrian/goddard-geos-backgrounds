@@ -29,6 +29,9 @@ struct NaturalEvent: Equatable, Sendable {
     /// A label comes and goes over this much of the data's time, always inside the time of the reports.
     static let fade = 3 * 3_600.0
 
+    /// An event with only a date is on screen for a day. At the fastest speed that is too short to read.
+    func isReadable(_ secondsPerDay: Double) -> Bool { kind == .storm || secondsPerDay >= 5 }
+
     static func point(latitude: Double, longitude: Double) -> SIMD3<Double> {
         let a = latitude * .pi / 180, o = longitude * .pi / 180
         return SIMD3(cos(a) * sin(o), sin(a), cos(a) * cos(o))
@@ -209,10 +212,12 @@ final class EventStore {
         if let new, !Task.isCancelled { events = new }
     }
 
-    func has(_ layers: [Species], in window: FieldWindow?) -> Bool {
+    /// Whether there is anything to show. Unknown, so true, until a first list is here.
+    func has(_ layers: [Species], in window: FieldWindow?, secondsPerDay: Double = 14) -> Bool {
+        guard !events.isEmpty else { return true }
         let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
         guard let window else { return false }
         let start = window.oldest.date.timeIntervalSince1970, end = window.last.date.timeIntervalSince1970
-        return events.contains { kinds.contains($0.kind) && $0.spans.contains { $0.end > start && $0.start < end } }
+        return events.contains { kinds.contains($0.kind) && $0.isReadable(secondsPerDay) && $0.spans.contains { $0.end > start && $0.start < end } }
     }
 }

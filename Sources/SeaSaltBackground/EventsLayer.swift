@@ -128,12 +128,10 @@ final class EventsLayer: CALayer {
         let pair = window.bracket(at: moment.phase)
         let now = pair.a.date.timeIntervalSince1970 + pair.mix * Double(ModelStep.seconds)
         let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: Double(look.tilt.latitude))
-        // An event with only a date is on screen for a day. At the fastest speed that is too short to read.
-        let skipsDays = secondsPerDay < 5
 
         for i in held.indices.reversed() {
             let label = held[i]
-            guard !(skipsDays && label.event!.kind != .storm), let at = spot(label.event!, now, sight) else { release(i); continue }
+            guard label.event!.isReadable(secondsPerDay), let at = spot(label.event!, now, sight) else { release(i); continue }
             (label.anchor, label.box) = (at.anchor, at.box)
             label.text.opacity = Float(at.strength)
         }
@@ -151,7 +149,7 @@ final class EventsLayer: CALayer {
         }
         for event in wanted {
             if held.count == Self.most && gone.isEmpty { break }
-            guard !(skipsDays && event.kind != .storm), !held.contains(where: { $0.event!.id == event.id }) else { continue }
+            guard event.isReadable(secondsPerDay), !held.contains(where: { $0.event!.id == event.id }) else { continue }
             guard let at = spot(event, now, sight) else { gone.remove(event.id); continue }
             // Neighboring fires often share one name, which is worth saying once.
             guard held.count < Self.most, !gone.contains(event.id),

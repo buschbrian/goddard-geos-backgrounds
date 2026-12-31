@@ -156,6 +156,8 @@ private actor Server {
     await offline.load()
     #expect(offline.events.map(\.id) == ["a"])
     // The menu says when a layer has none in the days shown.
+    #expect(!offline.has([.sulfateNitrate], in: window, secondsPerDay: 1.4), "too fast to read")
+    #expect(EventStore(file: file).has([.rain], in: window), "not known before there is a list")
     #expect(offline.has([.sulfateNitrate], in: window) && !offline.has([.rain], in: window))
     #expect(!offline.has([.sulfateNitrate], in: FieldWindow(newest: newest.advanced(by: 200))))
 }
