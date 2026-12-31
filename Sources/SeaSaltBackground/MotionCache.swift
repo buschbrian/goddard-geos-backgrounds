@@ -29,14 +29,19 @@ final class MotionCache {
         }
     }
 
-    func computeNow(_ step: ModelStep) {
-        guard self[step] == nil, let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { return }
-        keep(step, Self.compute(a, b))
+    /// Works it out on the spot if it is not ready. Nil only where a field is missing.
+    func now(_ step: ModelStep) -> NSData? {
+        if let known = self[step] { return known }
+        guard let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { return nil }
+        let motion = Self.compute(a, b)
+        keep(step, motion)
+        return motion
     }
 
     private func keep(_ step: ModelStep, _ motion: NSData) {
+        guard self[step] == nil else { return }
         ready.append((step, motion))
-        if ready.count > 4 { ready.removeFirst() }
+        if ready.count > 8 { ready.removeFirst() }
     }
 
     nonisolated static func compute(_ a: NSData, _ b: NSData) -> NSData {

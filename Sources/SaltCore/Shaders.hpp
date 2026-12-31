@@ -48,17 +48,24 @@ static float sampleField(texture2d<float> field, float2 cell) {
 }
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
-static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, constant Uniforms &u,
-                       float2 cell, float2 across) {
+static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, texture2d<float> before,
+                       texture2d<float> after, constant Uniforms &u, float2 cell, float2 across) {
     constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
+    // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
+    float s = u.mix, e = 1.0 - s;
+    float whole = s * s * (3.0 - 2.0 * s), leave = 0.5 * s * e * e, reach = -0.5 * s * s * e;
+    // Halfway to an eased blend, so growth and decay do not switch rate abruptly at a field.
+    float blend = 0.5 * (s + whole);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
     for (int i = 0; i < taps; ++i) {
         float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
-        // Slide both real fields along the estimated movement. At mix 0 and 1 this is exactly NASA's field.
+        // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
         float2 at = (float2((c.x - 0.5) * 0.5, (c.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
-        float2 moved = u.hasMotion * motion.sample(ms, at, level(0)).rg;
-        sum += mix(sampleField(a, c - moved * u.mix), sampleField(b, c + moved * (1.0 - u.mix)), u.mix);
+        float2 full = u.hasMotion * motion.sample(ms, at, level(0)).rg;
+        float2 last = u.hasMotion * before.sample(ms, at, level(0)).rg, next = u.hasMotion * after.sample(ms, at, level(0)).rg;
+        float2 moved = whole * full + leave * (last + full) + reach * (full + next);
+        sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
     }
     return sum / float(taps);
 }
@@ -69,7 +76,9 @@ fragment float4 globe(Varying in [[stage_in]],
                       texture2d<float> fieldA [[texture(1)]],
                       texture2d<float> fieldB [[texture(2)]],
                       texture2d<float> ramp [[texture(3)]],
-                      texture2d<float> motion [[texture(4)]]) {
+                      texture2d<float> motion [[texture(4)]],
+                      texture2d<float> before [[texture(5)]],
+                      texture2d<float> after [[texture(6)]]) {
     float2 p = (in.position.xy - u.center) / u.radius;
     p.y = -p.y;
     float r = length(p);
@@ -118,7 +127,7 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
         cell.x -= 1152.0 * floor(cell.x / 1152.0);
         float2 cx = dx * float2(1152.0, -720.0), cy = dy * float2(1152.0, -720.0);
-        float depth = saltDepth(fieldA, fieldB, motion, u, cell, dot(cx, cx) > dot(cy, cy) ? cx : cy);
+        float depth = saltDepth(fieldA, fieldB, motion, before, after, u, cell, dot(cx, cx) > dot(cy, cy) ? cx : cy);
         float t = sqrt(saturate(depth / 0.25));
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
