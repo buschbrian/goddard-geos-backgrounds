@@ -26,18 +26,18 @@ func snapshot(_ all: [String]) throws {
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
     let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34))
-    let labels = LabelsLayer(pixelsPerPoint: scale)
-    labels.frame = CGRect(origin: .zero, size: size)
+    let labels = LabelsLayer(pixelsPerPoint: scale * layout.zoom)
+    layout.cover(labels, size: size)
     labels.place(layout)
     labels.update(moment, status: nil)
-    let panels = PanelsLayer(pixelsPerPoint: scale)
-    panels.frame = labels.frame
+    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom)
+    layout.cover(panels, size: size)
     panels.place(layout)
     let statistics = moment.layers.map { engine[$0].statistics }
     if let window = engine.window { statistics.forEach { $0.computeNow(window) } }
     panels.update(moment, stats: statistics)
     let overlay = CALayer()
-    overlay.frame = labels.frame
+    overlay.frame = CGRect(origin: .zero, size: size)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let painter = try Painter(earth: App.earth, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)

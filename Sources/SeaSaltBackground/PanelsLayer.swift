@@ -1,10 +1,10 @@
 import AppKit
 import SaltCore
 
-/// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
+/// Upper left: what the data is. Upper right: numbers computed from the fields on screen. Above the color scale: how it is made.
 final class PanelsLayer: CALayer {
-    private let data = CALayer(), statistics = CALayer()
-    private var range, variable, collection, measure, measured, cadence, shareName, length, field, note: CATextLayer!
+    private let data = CALayer(), statistics = CALayer(), how = CALayer()
+    private var subject, range, variable, collection, measure, measured, cadence, shareName, length, field, note: CATextLayer!
     private var method: [CATextLayer] = []
     /// One layer's numbers and its line. The second is for a layer shown at the same time.
     private struct Column { let name, mean, peak, place, share: CATextLayer; let line = CAShapeLayer(), marker = CALayer() }
@@ -12,12 +12,13 @@ final class PanelsLayer: CALayer {
     private var layout: Layout?
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
     private static let computed = "Computed by this app, area-weighted"
-    private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
+    private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 44)
 
     init(pixelsPerPoint: CGFloat) {
         super.init()
         addSublayer(data)
         addSublayer(statistics)
+        addSublayer(how)
 
         /// y is measured down from the top of the panel.
         func text(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat, x: CGFloat = 0, size: CGFloat = 11,
@@ -38,45 +39,45 @@ final class PanelsLayer: CALayer {
             panel.addSublayer(r)
         }
 
-        heading("THE DATA", in: data, height: 240, y: 0)
-        _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 240, y: 17, size: 13, weight: .medium, alpha: 0.92)
-        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 240, y: 35, size: 11, alpha: 0.78)
-        rule(in: data, height: 240, y: 55)
+        subject = text("", in: data, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
+        heading("THE DATA", in: data, height: 204, y: 38)
+        _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 204, y: 55, size: 13, weight: .medium, alpha: 0.95)
+        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 204, y: 73, size: 11, alpha: 0.82)
+        rule(in: data, height: 204, y: 93)
         let rows = [("Collection", ""), ("Variable", ""),
                     ("", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
                     ("Cadence", ""), ("Window", "136 fields, 17 days")]
         var names: [CATextLayer] = [], values: [CATextLayer] = []
         for (i, row) in rows.enumerated() {
-            let y = 62 + CGFloat(i) * 17
-            names.append(text(row.0, in: data, height: 240, y: y, alpha: 0.72))
-            values.append(text(row.1, in: data, height: 240, y: y, x: 80))
+            let y = 100 + CGFloat(i) * 17
+            names.append(text(row.0, in: data, height: 204, y: y, alpha: 0.72))
+            values.append(text(row.1, in: data, height: 204, y: y, x: 80))
         }
         (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
         length = values[5]
-        rule(in: data, height: 240, y: 169)
-        heading("HOW IT IS MADE", in: data, height: 240, y: 177)
-        method = (0..<3).map { text("", in: data, height: 240, y: 194 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
+        heading("HOW IT IS MADE", in: how, height: 64, y: 0)
+        method = (0..<3).map { text("", in: how, height: 64, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
 
-        field = text("THIS FIELD", in: statistics, height: 190, y: 0, size: 11, weight: .semibold, alpha: 0.72)
+        field = text("THIS FIELD", in: statistics, height: 198, y: 0, size: 11, weight: .semibold, alpha: 0.72)
         func value(_ name: String?, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
             if let name {
-                let label = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
+                let label = text(name, in: statistics, height: 198, y: y + size - 11, alpha: 0.72)
                 if name.isEmpty { shareName = label }
             }
-            return (0..<2).map { _ in text("", in: statistics, height: 190, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
+            return (0..<2).map { _ in text("", in: statistics, height: 198, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
         }
         let titles = value(nil, y: 0, size: 11), mean = value("Global mean", y: 17), peak = value("Maximum", y: 36)
         let place = value("Maximum at", y: 55, size: 11), share = value("", y: 72)
         columns = (0..<2).map { Column(name: titles[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
-        rule(in: statistics, height: 190, y: 98)
-        heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
-        range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
-        note = text(Self.computed, in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
+        rule(in: statistics, height: 198, y: 98)
+        heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 198, y: 106)
+        range = text("", in: statistics, height: 198, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
+        note = text(Self.computed, in: statistics, height: 198, y: 183, size: 11, alpha: 0.72)
 
         for column in columns {
             let line = column.line
             line.fillColor = nil
-            line.lineWidth = 1.2
+            line.lineWidth = 1.6
             line.lineJoin = .round
             line.lineCap = .round
             line.contentsScale = pixelsPerPoint
@@ -97,7 +98,9 @@ final class PanelsLayer: CALayer {
         data.isHidden = layout.data == nil
         statistics.isHidden = layout.statistics == nil
         if let r = layout.data { data.frame = r }
-        if let r = layout.statistics(bars: max(drawn?.species.count ?? 1, 1)) { statistics.frame = r }
+        if let r = layout.statistics { statistics.frame = r }
+        how.isHidden = layout.method == nil
+        if let r = layout.method(bars: max(drawn?.species.count ?? 1, 1)) { how.frame = r }
         CATransaction.commit()
     }
 
@@ -106,6 +109,8 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         // Two layers shown together are of one collection and measured alike.
         let first = species[0], isShared = species.count > 1
+        subject.string = isShared ? Show.together.name : first.name
+        subject.foregroundColor = isShared ? CGColor(srgbRed: 0.92, green: 0.96, blue: 1, alpha: 1) : first.color(at: 0.85, alpha: 1)
         collection.string = first.collection
         variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ") : first.variableNote
         (measure.string, measured.string) = (first.measure.label, first.measure.value)
@@ -126,7 +131,7 @@ final class PanelsLayer: CALayer {
             column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9)
             column.marker.backgroundColor = species[i].color(at: 1, alpha: 1)
         }
-        if let r = layout?.statistics(bars: species.count) { statistics.frame = r }
+        if let r = layout?.method(bars: species.count) { how.frame = r }
         CATransaction.commit()
     }
 

@@ -126,7 +126,7 @@ fragment float4 globe(Varying in [[stage_in]],
     float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
-    float3 color = air * side * (0.17 * exp(-above * 75.0) + 0.012 * exp(-above * 14.0));
+    float3 color = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
     // The glow ends inside the drawn square, so the square's edge never shows.
     color *= 1.0 - smoothstep(1.06, 1.24, r);
 
@@ -163,7 +163,7 @@ fragment float4 globe(Varying in [[stage_in]],
         half bright = dot(texel, half3(0.2126h, 0.7152h, 0.0722h));
         half lit = smoothstep(0.035h, 0.16h, bright);
         texel = mix(bright * half3(0.55h, 0.95h, 1.90h), texel, max(lit, 0.08h));
-        lights += 0.25h * (texel * mix(1.25h, 1.7h, lit) + half3(0.0008h, 0.0020h, 0.0056h));
+        lights += 0.25h * (texel * mix(1.5h, 1.9h, lit) + half3(0.0008h, 0.0020h, 0.0056h));
     }
     float3 surface = float3(lights) * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
@@ -209,7 +209,7 @@ fragment float4 globe(Varying in [[stage_in]],
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
 
     float rim = pow(1.0 - facing, 5.0);
-    surface += air * side * rim * 0.24;
+    surface += air * side * rim * 0.34;
     color = mix(color, surface, coverage);
 
     // A fixed half-step of noise hides banding in the dark gradients.

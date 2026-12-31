@@ -21,8 +21,8 @@ final class Wallpaper: NSObject {
         self.painter = painter
         let size = screen.frame.size
         layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
-        labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor)
-        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor)
+        labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom)
+        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -45,7 +45,8 @@ final class Wallpaper: NSObject {
         view.layer?.backgroundColor = .black
         metal.frame = layout.drawn(in: size)
         metal.drawableSize = CGSize(width: metal.frame.width * screen.backingScaleFactor, height: metal.frame.height * screen.backingScaleFactor)
-        labels.frame = view.bounds
+        layout.cover(labels, size: size)
+        layout.cover(panels, size: size)
         view.layer?.addSublayer(metal)
         view.layer?.addSublayer(labels)
         labels.place(layout)

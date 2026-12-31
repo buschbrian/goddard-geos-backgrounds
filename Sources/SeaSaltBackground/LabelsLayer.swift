@@ -56,7 +56,7 @@ final class LabelsLayer: CALayer {
             t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint)
             addSublayer(t)
         }
-        style(date, 13, .medium, 0.92, .left)
+        style(date, 16, .medium, 0.96, .left)
         style(first, 11, .regular, 0.75, .left)
         style(last, 11, .regular, 0.75, .right)
         style(markDate, 11, .regular, 0.75, .center)
@@ -66,7 +66,7 @@ final class LabelsLayer: CALayer {
         banner.isHidden = true
         style(credit, 10, .regular, 0.72, .left)
         style(note, 11, .regular, 0.72, .left)
-        style(title, 12, .medium, 0.9, .left)
+        style(title, 13, .medium, 0.95, .left)
         style(scaleNote, 11, .regular, 0.72, .left)
         barNames.forEach { style($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
@@ -161,8 +161,8 @@ final class LabelsLayer: CALayer {
         self.layout = layout
         let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
-        date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 18)
-        run.frame = CGRect(x: l.minX, y: l.minY + 62, width: l.width, height: 15)
+        date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 22)
+        run.frame = CGRect(x: l.minX, y: l.minY + 66, width: l.width, height: 15)
         divide()
         first.frame = CGRect(x: l.minX, y: l.minY + 15, width: 100, height: 15)
         last.frame = CGRect(x: l.maxX - 100, y: l.minY + 15, width: 100, height: 15)
@@ -177,17 +177,17 @@ final class LabelsLayer: CALayer {
             note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
             credit.isHidden = false
         }
-        // Above the numbers, or above the color scale where there are none.
-        let above = (layout.statistics(bars: max(species.count, 1)) ?? r).maxY + 14
+        // Above how it is made, or above the color scale where there are none.
+        let above = (layout.method(bars: max(species.count, 1)) ?? r).maxY + 14
         banner.frame = CGRect(x: r.minX, y: above, width: r.width, height: 38)
-        title.frame = CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 16)
+        title.frame = CGRect(x: r.minX, y: r.maxY - 16, width: r.width, height: 18)
         scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 58 : r.minX, width = r.maxX - left
         for (i, bar) in bars.enumerated() {
             let y = r.minY + 34 + CGFloat(max(species.count - 1 - i, 0)) * Layout.barHeight
-            bar.frame = CGRect(x: left, y: y, width: width, height: 9)
-            barNames[i].frame = CGRect(x: r.minX, y: y - 3, width: 56, height: 15)
+            bar.frame = CGRect(x: left, y: y, width: width, height: 12)
+            barNames[i].frame = CGRect(x: r.minX, y: y - 2, width: 56, height: 15)
         }
         for (value, line, text) in ticks {
             let x = left + width * CGFloat(species.count == 1 ? salt_scale_position(species[0].core, value) : cbrt(value / top))

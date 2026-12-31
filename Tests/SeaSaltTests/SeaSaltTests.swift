@@ -210,22 +210,22 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 }
 
 @Test func panelsStayClearOfTheGlobe() {
-    for size in [CGSize(width: 1512, height: 982), CGSize(width: 1800, height: 1169), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
+    for (size, hasPanels) in [(CGSize(width: 1512, height: 982), true), (CGSize(width: 1800, height: 1169), true), (CGSize(width: 1470, height: 956), true),
+                              (CGSize(width: 3440, height: 1440), true), (CGSize(width: 1920, height: 1080), true), (CGSize(width: 1080, height: 1920), true),
+                              (CGSize(width: 1024, height: 768), false), (CGSize(width: 800, height: 600), false)] {
         let l = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104))
-        #expect((l.data == nil) == (size.height > size.width))
-        for r in [l.data, l.statistics, l.sources].compactMap({ $0 }) {
-            let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
-            #expect(hypot(x - l.center.x, y - l.center.y) > l.radius)
-            #expect(r.maxY <= size.height - 34)
+        #expect((l.data != nil) == hasPanels, "\(size)")
+        #expect(l.zoom >= 1 && l.zoom <= 1.6)
+        for bars in 1...2 {
+            let all = [l.timeline, l.scale(bars: bars), l.sources, l.data, l.statistics, l.method(bars: bars)].compactMap { $0 }
+            for (i, label) in all.enumerated() {
+                let r = l.onScreen(label)
+                let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
+                #expect(hypot(x - l.center.x, y - l.center.y) > l.radius, "\(size) \(i)")
+                #expect(r.minX >= 0 && r.maxX <= size.width && r.minY >= 70 && r.maxY <= size.height - 34, "\(size) \(i)")
+                #expect(!all[(i + 1)...].contains { $0.intersects(label) }, "\(size) \(i)")
+            }
         }
-        // The taller scale of two layers.
-        let two = [l.scale(bars: 2), l.statistics(bars: 2)].compactMap { $0 }
-        for r in two {
-            let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
-            #expect(hypot(x - l.center.x, y - l.center.y) > l.radius && r.maxY <= size.height - 34)
-        }
-        #expect(two.count < 2 || !two[0].intersects(two[1]))
-        #expect(l.scale(bars: 1) == l.scale && l.statistics(bars: 1) == l.statistics)
     }
 }
 

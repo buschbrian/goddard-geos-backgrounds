@@ -1,27 +1,44 @@
 import CoreGraphics
+import QuartzCore
 
-/// Places the globe and labels, in points from the bottom left.
+/// Places the globe, in points from the bottom left, and the text around it.
 struct Layout {
     static let labelWidth: CGFloat = 300
-    static let labelHeight: CGFloat = 62
-    static let margin: CGFloat = 32
+    static let labelHeight: CGFloat = 66
+    static let margin: CGFloat = 24
 
     let center: CGPoint
     let radius: CGFloat
+    /// How much larger than its design size the text is drawn: as large as the corners beside the globe allow.
+    let zoom: CGFloat
+
+    // Everything below is in text points, which are zoom screen points each.
     let timeline: CGRect
     let scale: CGRect
-    /// The full credit and the two panels. Nil where the corners beside the globe are too small.
+    /// The full credit and the three panels. Nil where the corners beside the globe are too small.
     let sources: CGRect?
     let data: CGRect?
     let statistics: CGRect?
+    let method: CGRect?
 
-    /// A second color bar makes the scale this much taller and moves the statistics up.
-    static let barHeight: CGFloat = 14
+    /// A second color bar makes the scale this much taller and moves what is above it up.
+    static let barHeight: CGFloat = 17
 
-    func scale(bars: Int) -> CGRect {
-        CGRect(x: scale.minX, y: scale.minY, width: scale.width, height: scale.height + CGFloat(bars - 1) * Self.barHeight)
+    func scale(bars: Int) -> CGRect { Self.taller(scale, bars) }
+    func method(bars: Int) -> CGRect? { method?.offsetBy(dx: 0, dy: CGFloat(bars - 1) * Self.barHeight) }
+    private static func taller(_ r: CGRect, _ bars: Int) -> CGRect {
+        CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + CGFloat(bars - 1) * barHeight)
     }
-    func statistics(bars: Int) -> CGRect? { statistics?.offsetBy(dx: 0, dy: CGFloat(bars - 1) * Self.barHeight) }
+
+    func onScreen(_ r: CGRect) -> CGRect { r.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
+
+    /// Makes a layer cover the screen while its contents are placed in text points.
+    func cover(_ layer: CALayer, size: CGSize) {
+        layer.anchorPoint = .zero
+        layer.position = .zero
+        layer.bounds = CGRect(x: 0, y: 0, width: size.width / zoom, height: size.height / zoom)
+        layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+    }
 
     /// The globe and its glow. Only this part of the screen is redrawn.
     func drawn(in size: CGSize) -> CGRect {
@@ -32,29 +49,50 @@ struct Layout {
 
     /// free is the part of the screen not covered by the menu bar or Dock.
     init(size: CGSize, free: CGRect) {
-        let m = Self.margin
-        let y = free.minY + 24
-        timeline = CGRect(x: free.minX + m, y: y, width: Self.labelWidth, height: Self.labelHeight)
-        scale = CGRect(x: free.maxX - m - Self.labelWidth, y: y, width: Self.labelWidth, height: Self.labelHeight)
-
-        var area = free.insetBy(dx: 24, dy: 24)
-        // On screens too narrow for labels beside the globe, lift it above them.
-        if (free.width - min(area.width, area.height)) / 2 < m + Self.labelWidth + 12 {
-            let strip = Self.labelHeight + 24
-            area.origin.y += strip
-            area.size.height -= strip
+        var area = free.insetBy(dx: 14, dy: 14)
+        func clears(_ rects: [CGRect], _ zoom: CGFloat) -> Bool {
+            let r = min(area.width, area.height) / 2 + 10
+            return rects.allSatisfy { label in
+                let s = label.applying(CGAffineTransform(scaleX: zoom, y: zoom))
+                let x = min(max(area.midX, s.minX), s.maxX), y = min(max(area.midY, s.minY), s.maxY)
+                return hypot(x - area.midX, y - area.midY) > r
+            }
+        }
+        /// The four corners at a zoom: timeline and sources, scale and method, data, statistics.
+        func corners(_ zoom: CGFloat) -> (timeline: CGRect, scale: CGRect, sources: CGRect, method: CGRect, data: CGRect, statistics: CGRect) {
+            let f = free.applying(CGAffineTransform(scaleX: 1 / zoom, y: 1 / zoom)), w = Self.labelWidth
+            let left = f.minX + Self.margin, right = f.maxX - Self.margin - w, y = f.minY + 20, top = f.maxY - 20
+            let timeline = CGRect(x: left, y: y, width: w, height: Self.labelHeight)
+            let scale = CGRect(x: right, y: y, width: w, height: Self.labelHeight)
+            return (timeline, scale,
+                    CGRect(x: left, y: timeline.maxY + 20, width: w, height: 80),
+                    CGRect(x: right, y: scale.maxY + 20, width: w, height: 64),
+                    CGRect(x: left, y: top - 204, width: w, height: 204),
+                    CGRect(x: right, y: top - 198, width: w, height: 198))
+        }
+        func fits(_ zoom: CGFloat) -> Bool {
+            let c = corners(zoom)
+            guard c.data.minY > c.sources.maxY + 20, c.statistics.minY > c.method.maxY + 74, c.scale.minX > c.timeline.maxX + 24 else { return false }
+            // Two color bars, and the forecast's name above the method.
+            let tall = CGRect(x: c.method.minX, y: c.method.minY, width: c.method.width, height: c.method.height + Self.barHeight + 54)
+            return clears([c.timeline, Self.taller(c.scale, 2), c.sources, tall, c.data, c.statistics], zoom)
+        }
+        let best = stride(from: 1.6, to: 0.99, by: -0.05).map { CGFloat($0) }.first(where: fits)
+        zoom = best ?? 1
+        let c = corners(zoom)
+        (timeline, scale) = (c.timeline, c.scale)
+        if best != nil {
+            (sources, data, statistics, method) = (c.sources, c.data, c.statistics, c.method)
+        } else {
+            (sources, data, statistics, method) = (nil, nil, nil, nil)
+            // On screens too narrow for labels beside the globe, lift it above them.
+            if !clears([c.timeline, Self.taller(c.scale, 2)], 1) {
+                let strip = Self.labelHeight + 24
+                area.origin.y += strip
+                area.size.height -= strip
+            }
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
-
-        // Measured from the globe as placed, which may have been lifted.
-        if area.midX - radius - free.minX < m + Self.labelWidth + 8 || free.height < 640 {
-            (sources, data, statistics) = (nil, nil, nil)
-        } else {
-            sources = CGRect(x: timeline.minX, y: timeline.maxY + 20, width: Self.labelWidth, height: 80)
-            data = CGRect(x: timeline.minX, y: free.maxY - 28 - 240, width: Self.labelWidth, height: 240)
-            // Low on the right, because desktop icons stack down from the top there.
-            statistics = CGRect(x: scale.minX, y: scale.maxY + 24, width: Self.labelWidth, height: 190)
-        }
     }
 }
