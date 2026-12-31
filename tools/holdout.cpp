@@ -21,7 +21,8 @@ static float sample(const Field &f, int w, int h, int channels, int c, float x, 
     return (at(x0, y0) * (1 - tx) + at(x1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x1, y0 + 1) * tx) * ty;
 }
 
-// The shader's sampleField.
+// The shader's sampleField. Soft above 0 works on a logarithm, for rain.
+static float soft = 0;
 static float salt(const Field &f, float x, float y, float contrast = 0) {
     const int x1 = int(std::floor(x)), y1 = int(std::floor(y));
     auto weights = [contrast](float f, float w[4]) {
@@ -30,13 +31,19 @@ static float salt(const Field &f, float x, float y, float contrast = 0) {
         const float soft[4] = {g * g * g / 6, (4 + f * f * (3 * f - 6)) / 6, (4 + g * g * (3 * g - 6)) / 6, f * f * f / 6};
         for (int i = 0; i < 4; ++i) w[i] = sharp[i] + contrast * (sharp[i] - soft[i]);
     };
-    float wx[4], wy[4], sum = 0;
+    float wx[4], wy[4], sum = 0, low = INFINITY, high = 0;
     weights(x - x1, wx);
     weights(y - y1, wy);
     for (int j = 0; j < 4; ++j) {
         const uint16_t *row = &f[size_t(std::clamp(y1 - 1 + j, 0, SALT_ROWS - 1)) * SALT_COLUMNS];
-        for (int i = 0; i < 4; ++i) sum += wy[j] * wx[i] * half(row[(x1 - 1 + i + SALT_COLUMNS) % SALT_COLUMNS]);
+        for (int i = 0; i < 4; ++i) {
+            float v = half(row[(x1 - 1 + i + SALT_COLUMNS) % SALT_COLUMNS]);
+            if (soft > 0) v = std::log(1 + v / soft);
+            sum += wy[j] * wx[i] * v;
+            if ((i == 1 || i == 2) && (j == 1 || j == 2)) { low = std::min(low, v); high = std::max(high, v); }
+        }
     }
+    if (soft > 0) return (std::exp(std::clamp(sum, low, high)) - 1) * soft;
     return std::max(sum, 0.0f);
 }
 static float move(const Field &m, int c, float x, float y) {
@@ -49,6 +56,7 @@ int main(int count, char **paths) {
     while (layerNumber < SALT_LAYER_COUNT && std::strcmp(paths[1], salt_layer_variable(SaltLayer(layerNumber)))) ++layerNumber;
     if (layerNumber == SALT_LAYER_COUNT) { fprintf(stderr, "No layer uses %s\n", paths[1]); return 1; }
     const SaltLayer layer = SaltLayer(layerNumber);
+    if (layer == SALT_LAYER_RAIN) soft = salt_layer_bottom(layer);
     std::vector<Field> fields;
     for (int i = 2; i < count; ++i) {
         Field f(SALT_CELLS);

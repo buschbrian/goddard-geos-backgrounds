@@ -103,7 +103,7 @@ enum Species: String, CaseIterable, Sendable {
         case .vapor: [15, 30, 40, 50, 60, 70]
         case .sulfateNitrate: [0, 0.05, 0.1, 0.2, 0.4, 0.75]
         case .allAerosols: [0, 0.1, 0.25, 0.5, 1, 1.5]
-        case .rain: [0.1, 0.3, 1, 3, 10, 30]
+        case .rain: [0.03, 0.1, 0.3, 1, 3, 10, 30]
         }
     }
 

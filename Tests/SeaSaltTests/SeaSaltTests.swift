@@ -544,17 +544,26 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 }
 
 @Test func rainScaleIsLogarithmic() {
-    #expect(Species.rain.bottom == 0.1 && Species.rain.top == 30 && Species.rain.name == "Rain and snow")
+    #expect(Species.rain.bottom == 0.03 && Species.rain.top == 30 && Species.rain.name == "Rain and snow")
     // Equal ratios take equal lengths of the bar.
     let a = salt_scale_position(SALT_LAYER_RAIN, 0.3), b = salt_scale_position(SALT_LAYER_RAIN, 3)
     #expect(abs((b - a) - (salt_scale_position(SALT_LAYER_RAIN, 30) - b)) < 1e-6)
     #expect(salt_scale_position(SALT_LAYER_RAIN, 0) == 0 && salt_scale_position(SALT_LAYER_RAIN, 200) == 1)
-    for value in [Float(0.1), 0.3, 1, 3, 10, 30] {
+    for value in [Float(0.03), 0.1, 0.3, 1, 3, 10, 30] {
         #expect(abs(salt_scale_value(SALT_LAYER_RAIN, salt_scale_position(SALT_LAYER_RAIN, value)) - value) < value * 1e-5)
     }
-    var color = [Float](repeating: 1, count: 4)
-    salt_color(Style().core(layers: 1), SALT_LAYER_RAIN, 0.05, &color)
-    #expect(color[3] == 0)
+    // Drizzle shows faintly and fades to nothing at the start of the scale, so showers have no hard edge.
+    for theme in [Theme.night, .day] {
+        for palette in Palette.allCases {
+            func cover(_ value: Float) -> Float {
+                var color = [Float](repeating: 1, count: 4)
+                salt_color(Style(theme: theme, palette: palette).core(layers: 1), SALT_LAYER_RAIN, value, &color)
+                return color[3]
+            }
+            #expect(cover(0.02) == 0 && cover(0.035) < 0.12, "\(theme) \(palette)")
+            #expect(cover(0.07) > 0.05 && cover(0.07) < cover(0.2) - 0.1, "\(theme) \(palette)")
+        }
+    }
 }
 
 @Test func rainAsksItsOwnCollection() throws {
