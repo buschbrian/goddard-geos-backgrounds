@@ -23,7 +23,7 @@ void salt_stats_above(const uint16_t *field, float level, SaltStats *out) {
         }
         sum += weight * rowSum;
         above += weight * double(rowAbove);
-        weights += weight * SALT_COLUMNS;
+        weights += weight * double(SALT_COLUMNS);
     }
     out->mean = float(sum / weights);
     out->shareAbove = float(above / weights);

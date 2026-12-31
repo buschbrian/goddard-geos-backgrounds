@@ -187,7 +187,7 @@ struct SaltRenderer {
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
-                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast};
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, {}};
 
         for (int i = 0; i < 3; ++i) u.page[i] = toLinear(f.page[i]);
         // Past the scale's end the color goes on the same way: lighter on the dark globe, darker on the pale one.
