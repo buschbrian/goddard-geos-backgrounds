@@ -64,8 +64,9 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 | Motion estimate (coarse-to-fine Lucas-Kanade) | `Sources/SaltCore/Motion.cpp` |
 | Data decoding and color scale | `Sources/SaltCore/Field.cpp` |
 | Statistics | `Sources/SaltCore/Stats.cpp` |
-| NASA catalog and downloads | `Sources/SeaSaltBackground/NASAFeed.swift` |
-| Loop timing and updates | `Sources/SeaSaltBackground/Engine.swift` |
+| NASA catalog and requests | `Sources/SeaSaltBackground/NASAFeed.swift` |
+| Loop timing | `Sources/SeaSaltBackground/Engine.swift` |
+| Checks for new data and downloads | `Sources/SeaSaltBackground/Updater.swift` |
 | Desktop window, labels and menu | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift`, `App.swift` |
 
 The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second, or up to 120 on power where the screen allows it, and fewer at the slowest speed or in Low Power Mode. It stops while windows cover the desktop.
