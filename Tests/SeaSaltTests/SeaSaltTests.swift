@@ -825,6 +825,16 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     engine.show = .dust
     #expect(engine.advance(to: 0).window == old)
     #expect(dust.missing(in: old).isEmpty)
+    // It still gets its turn.
+    engine.show = .together
+    _ = engine.advance(to: 1)
+    engine.show = .turns
+    #expect(engine.advance(to: 2).species == .salt)
+    engine.paused = false
+    engine.seek(0.9999)
+    _ = engine.advance(to: 3)
+    let turn = engine.advance(to: 3.2)
+    #expect(turn.species == .dust && turn.window == old)
 }
 
 @MainActor @Test func anOfferThatChangesNothingDoesNotRestartTheLoop() throws {

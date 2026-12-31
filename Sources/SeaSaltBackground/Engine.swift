@@ -159,7 +159,10 @@ final class Engine {
     /// Only while the layer on screen is invisible.
     private func change(to next: [Species]) {
         if next != layers {
-            for layer in layers where !next.contains(layer) { tracks[layer]!.motions.clear() }
+            for layer in layers where !next.contains(layer) {
+                tracks[layer]!.motions.clear()
+                tracks[layer]!.leaveOther()
+            }
             layers = next
             shown = nil
             paths = []

@@ -56,12 +56,7 @@ final class Track {
     /// Only while nothing of this layer is on screen.
     func takePending() {
         if !includesForecast { dropForecast() }
-        if isBeside {
-            // Beside another layer it may have moved to days it has not loaded, or left out its own forecast.
-            isBeside = false
-            if !isReady, let best = store.bestWindow, isNearlyWhole(best) { window = best }
-            window = window.map(complete)
-        }
+        leaveOther()
         guard let next = pending else { return }
         window = next
         pending = nil
@@ -84,6 +79,14 @@ final class Track {
         guard isNearlyWhole(next) else { return }
         store.prune(before: next.oldest)
         store.pruneForecasts(for: next)
+    }
+
+    /// Beside another layer it may have moved to days it has not loaded, or left out its own forecast.
+    func leaveOther() {
+        guard isBeside else { return }
+        isBeside = false
+        if !isReady, let best = store.bestWindow, isNearlyWhole(best) { window = best }
+        window = window.map(complete)
     }
 
     func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
