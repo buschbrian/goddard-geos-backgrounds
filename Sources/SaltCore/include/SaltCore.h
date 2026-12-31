@@ -72,8 +72,8 @@ typedef struct SaltFrame {
 SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *error, size_t errorLength);
 void salt_renderer_destroy(SaltRenderer *renderer);
 bool salt_renderer_set_earth(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
-// Draws to a drawable and presents it, or to a texture and waits.
-void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
+// Draws to a drawable and presents it for the time it was drawn for, or to a texture and waits.
+void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame, double time);
 void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);
 
 #ifdef __cplusplus

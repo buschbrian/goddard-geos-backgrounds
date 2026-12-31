@@ -78,10 +78,10 @@ final class Painter {
         return [a, b]
     }
 
-    func present(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, on layer: CAMetalLayer) {
+    func present(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, on layer: CAMetalLayer, at time: CFTimeInterval) {
         guard let drawable = layer.nextDrawable() else { return }
         frame(moment, store, second, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
-            salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
+            salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0, time)
         }
     }
 

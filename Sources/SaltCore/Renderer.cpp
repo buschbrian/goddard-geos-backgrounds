@@ -193,12 +193,13 @@ bool salt_renderer_set_earth(SaltRenderer *r, const uint8_t *rgba, uint32_t widt
     return buffer->status() == MTL::CommandBufferStatusCompleted;
 }
 
-void salt_renderer_present(SaltRenderer *r, void *metalDrawable, const SaltFrame *frame) {
+void salt_renderer_present(SaltRenderer *r, void *metalDrawable, const SaltFrame *frame, double time) {
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     auto *drawable = static_cast<CA::MetalDrawable *>(metalDrawable);
     auto *buffer = r->queue->commandBuffer();
     r->encode(buffer, drawable->texture(), *frame);
-    buffer->presentDrawable(drawable);
+    // Not as soon as drawn: one 120 Hz refresh of slack keeps a busy compositor from showing frames late.
+    buffer->presentDrawableAtTime(drawable, time + 1.0 / 120 - 0.002);
     buffer->commit();
 }
 
