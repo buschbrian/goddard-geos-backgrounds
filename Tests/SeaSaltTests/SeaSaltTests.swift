@@ -1420,6 +1420,25 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
 }
 
+/// While paused nothing moves on, so a layer that arrives must show at once.
+@MainActor @Test func aLayerArrivingWhilePausedIsVisible() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.salt, in: folder), try FieldStore(species: .dust, folder: folder.appending(path: "none"))])
+        engine.seek(0.4)
+        _ = engine.advance(to: 0)
+        engine.paused = true
+        engine.show = .dust
+        let before = engine.advance(to: 1)
+        #expect(before.species == .dust && before.saltOpacity == 0)
+        let blank = Data(count: FieldStore.fileSize)
+        for s in FieldWindow(newest: step).steps { try engine[.dust].store.save(blank, for: s) }
+        engine.offer(FieldWindow(newest: step), for: .dust)
+        let after = engine.advance(to: 60)
+        #expect(after.saltOpacity > 0.99 && after.pair != nil)
+        #expect(abs((after.longitude - before.longitude).remainder(dividingBy: 360)) < 0.001)
+    }
+}
+
 @Test func aScreenIsRebuiltOnlyWhenItsShapeChanges() {
     let built = ScreenShape(id: 1, frame: CGRect(x: 0, y: 0, width: 1800, height: 1169), visible: CGRect(x: 0, y: 70, width: 1800, height: 1065),
                             scale: 2, framesPerSecond: 120)

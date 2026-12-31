@@ -141,8 +141,9 @@ final class Engine {
             if window == before { return }
         }
         // The loop restarts. The globe stays where it is.
-        turned = (turned + position).truncatingRemainder(dividingBy: 1)
-        phase = 0
+        // While paused nothing moves on from the faded edge of the loop, so start just past it.
+        phase = paused ? 0.01 / span : 0
+        turned = (turned + position - phase * span).truncatingRemainder(dividingBy: 1)
     }
 
     func seek(_ phase: Double) {
@@ -221,7 +222,8 @@ final class Engine {
             shown = pair
             target = wanted == nil && !leaving ? 1 : 0
         }
-        opacity += (target - opacity) * (1 - exp(-max(elapsed, 0) * 2.5))
+        // While paused there is one picture and no later frame to finish a fade.
+        opacity = paused ? target : opacity + (target - opacity) * (1 - exp(-max(elapsed, 0) * 2.5))
 
         // The last field is 17 days or more from the first, so fade between them instead of blending them.
         let edge = min(phase, 1 - phase) * span / 0.01
