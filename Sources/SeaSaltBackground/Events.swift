@@ -172,7 +172,7 @@ final class EventStore {
     }
     var onChange: () -> Void = {}
 
-    init(file: URL? = nil, fetch: @escaping @Sendable () async throws -> Data = EventFeed.fetch) {
+    init(file: URL? = nil, fetch: @escaping @Sendable () async throws -> Data = { try await EventFeed.fetch() }) {
         self.file = file ?? Self.defaultFile
         self.fetch = fetch
     }
