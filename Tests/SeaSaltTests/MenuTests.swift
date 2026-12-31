@@ -237,3 +237,22 @@ private func blank(at file: URL) throws {
         }
     }
 }
+
+/// The menu says when NASA was last asked and will be asked again, for the least current layer shown.
+@MainActor @Test func theMenuSaysHowCurrentTheDataIs() throws {
+    let noon = Date(timeIntervalSince1970: 1_798_718_400), utc = TimeZone(identifier: "UTC")!
+    let step = ModelStep(index: Int(noon.timeIntervalSince1970) / ModelStep.seconds), old = step.advanced(by: -2)
+    let current = Freshness(newest: step, here: 136, checked: noon, next: noon + 3600, state: "Up to date")
+    let late = Freshness(newest: old, here: 136, checked: noon + 60, next: noon + 900, state: "NASA's next fields are late")
+    let words = try #require(Freshness.summary([current, late], in: utc))
+    #expect(words.title == "Data: NASA's next fields are late")
+    #expect(words.times.contains("12:00") && words.times.contains("12:15"))
+    var loading = current
+    loading.here = 40
+    #expect(Freshness.summary([loading]) == nil && Freshness.summary([]) == nil)
+    try withLayers([.salt: 136]) { stores in
+        let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
+        #expect(items.contains { $0.title == "Data: Up to date" })
+        #expect(items.contains { $0.action == #selector(App.checkForData) })
+    }
+}

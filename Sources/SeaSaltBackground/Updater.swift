@@ -12,6 +12,19 @@ struct Freshness: Equatable {
     var next: Date?
     /// One plain sentence without a period.
     var state: String
+
+    /// The least current of the layers shown, in words. Nil until one is whole, because its download then says more.
+    static func summary(_ all: [Freshness], in zone: TimeZone = .current) -> (title: String, times: String)? {
+        guard !all.isEmpty, all.allSatisfy({ $0.here == FieldWindow.count }), let oldest = all.min(by: { ($0.newest?.date ?? .distantPast) < ($1.newest?.date ?? .distantPast) }) else { return nil }
+        let clock = DateFormatter()
+        clock.locale = .current
+        clock.timeZone = zone
+        clock.setLocalizedDateFormatFromTemplate("jmm")
+        var times: [String] = []
+        if let checked = all.compactMap(\.checked).min() { times.append("Checked at \(clock.string(from: checked))") }
+        if let next = oldest.next { times.append("next check at \(clock.string(from: next))") }
+        return ("Data: " + oldest.state, times.isEmpty ? "Checking now" : times.joined(separator: ", "))
+    }
 }
 
 /// Keeps every layer in use current. Downloads a few fields at a time, in the order they will play.

@@ -170,7 +170,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, style: painter.style, theme: themeChoice, showsLabels: settings.bool(forKey: "showLabels"),
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsLabels: settings.bool(forKey: "showLabels"),
                      showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerTurn / 17), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
@@ -214,6 +214,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.set(value, forKey: key)
         applyStyle()
     }
+
+    @objc func checkForData() { updater.checkNow() }
 
     @objc func toggleForecast() {
         engine.includesForecast.toggle()

@@ -68,6 +68,8 @@ struct MenuContents {
     let engine: Engine
     /// Being downloaded now.
     var loading: Species?
+    /// How current the chosen layers are.
+    var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
     var showsLabels = true, showsPanels = true, showsEvents = false, hasEvents = true, opensAtLogin = false
 
@@ -122,6 +124,7 @@ struct MenuContents {
         var all = [item((engine.paused ? "Paused: " : "On screen: ") + names,
                         under: engine.window.map { plain("\($0.oldest.label) to \($0.newest.label)") } ?? "No data yet")]
         all += engine.statuses.map { item($0) }
+        if let words = Freshness.summary(freshness) { all.append(item(engine.statuses.isEmpty ? words.title : "Data", under: words.times)) }
         if engine.includesForecast, let window = engine.window {
             let words = if !engine.layers.allSatisfy(\.hasForecast) { "none for \(engine.species.name.lowercased())" }
                 else if let run = window.run { plain("to \(window.last.label), run started \(run.label)") }
@@ -137,7 +140,8 @@ struct MenuContents {
         let next = next
         all += [item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n",
                      tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
-                item("Include Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast)]
+                item("Include Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
+                item("Check for New Data Now", #selector(App.checkForData), key: "u")]
 
         let colors = choices("Colors", style.palette, #selector(App.setColors), name: \.name)
         for (item, palette) in zip(colors.submenu!.items, Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
