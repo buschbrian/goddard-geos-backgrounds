@@ -176,17 +176,20 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     #expect((0..<Int(SALT_MOTION_VALUES)).allSatisfy { values[$0].isFinite })
 }
 
-@MainActor @Test func keepsWhatItHasUntilTheNextWindowIsBetter() throws {
+/// Downloads go to the newest days only, so a layer still loading must move there with them.
+@MainActor @Test func aPartialLayerFollowsTheNewestDays() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = try FieldStore(folder: folder)
     let partial = FieldWindow(newest: step), later = FieldWindow(newest: step.advanced(by: 60))
     for s in partial.steps.dropFirst(20) { try store.save(Data(count: FieldStore.fileSize), for: s) }
     let engine = Engine(stores: [store])
-    engine.offer(later, for: .salt)
     #expect(engine.window == partial)
-    for s in store.missing(in: later) { try store.save(Data(count: FieldStore.fileSize), for: s) }
     engine.offer(later, for: .salt)
+    #expect(engine.window == later)
+    // A whole one waits for the end of the loop with whole days.
+    for s in store.missing(in: later) { try store.save(Data(count: FieldStore.fileSize), for: s) }
+    engine.offer(FieldWindow(newest: later.newest.advanced(by: 60)), for: .salt)
     #expect(engine.window == later)
 }
 
@@ -1422,7 +1425,9 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(Updater.reason(for: FeedError.badReply("x")).contains("no usable data"))
     #expect(Updater.reason(for: URLError(.timedOut)).contains("not answering"))
     #expect(Updater.reason(for: URLError(.notConnectedToInternet)).contains("No internet"))
-    #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("could not be saved"))
+    #expect(Updater.reason(for: CocoaError(.fileWriteNoPermission)).contains("could not be saved"))
+    #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("disk is nearly full"))
+    #expect(Updater.reason(for: URLError(.serverCertificateUntrusted)).contains("sign-in page"))
 }
 
 /// Paused for weeks, new data keeps arriving but only the days on screen and the newest 17 days stay.
@@ -1655,4 +1660,54 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
 @Test func dayNeverPromisesCityLights() {
     #expect(Globe.lights.name(in: .night) == "City Lights" && Globe.lights.name(in: .dusk) == "City Lights")
     #expect(Globe.lights.name(in: .day) != "City Lights" && Globe.outlines.name(in: .day) == Globe.outlines.name)
+}
+
+/// The app was quit with 63 fields and opened again after NASA published more.
+@MainActor @Test func aRelaunchedFirstLoadGoesOn() throws {
+    try withFolder { folder in
+        let window = FieldWindow(newest: own(.rain)), field = Data(count: FieldStore.fileSize), before = try FieldStore(species: .rain, folder: folder)
+        for s in window.steps.prefix(65).map({ $0.advanced(by: -2) }) { try before.save(field, for: s) }
+        let engine = Engine(stores: [try FieldStore(species: .rain, folder: folder)], show: .rain)
+        #expect(engine.window?.newest == window.oldest.advanced(by: 62))
+        _ = engine.advance(to: 0)
+        engine.offer(window, for: .rain)
+        #expect(engine.window == window && engine.status == "Loading rain and snow, 63 of 136 fields")
+        for i in 1...60 { _ = engine.advance(to: Double(i) / 60) }
+        #expect(!engine.advance(to: 1.02).isWaiting)
+    }
+}
+
+/// NASA stops answering after 45 fields: the last tries fail and the rest is never asked for.
+@MainActor @Test func anOutageNeverLeavesAnEmptyGlobe() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try FieldStore(species: .rain, folder: folder)], show: .rain), window = FieldWindow(newest: own(.rain))
+        for s in window.steps.prefix(45) { try engine[.rain].store.save(Data(count: FieldStore.fileSize), for: s) }
+        engine.offer(window, for: .rain)
+        engine[.rain].failed = Set((45..<56).map(window.oldest.advanced(by:)))
+        var dark = 0, time = 0.0
+        @MainActor func run(_ seconds: Int) { for _ in 0..<seconds * 20 { time += 0.05; if engine.advance(to: time).saltOpacity < 0.5 { dark += 1 } } }
+        run(300)
+        #expect(dark < 80 && engine.phase * 135 < 45, "\(Double(dark) / 20) seconds of a blank globe")
+        // Even from inside the gap it finds its way back.
+        engine.seek(50.0 / 135)
+        dark = 0
+        run(20)
+        #expect(dark < 120, "\(Double(dark) / 20) seconds of a blank globe")
+    }
+}
+
+/// Forecast fields that are missing were never promised, so the loop passes them even while analysis fields are still loading.
+@MainActor @Test func aMissingForecastFieldNeverStopsAFirstLoad() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder), window = FieldWindow(newest: step)
+        try save(run, into: store, after: step, skipping: [20])
+        let missing = (40..<46).map(window.oldest.advanced(by:))
+        for s in missing { try FileManager.default.removeItem(at: store.folder.appending(path: s.fileName)) }
+        let engine = Engine(stores: [try FieldStore(folder: store.folder)], includesForecast: true)
+        engine[.salt].failed = Set(missing)
+        #expect(engine.window?.run == run)
+        engine.seek(150.0 / 175)
+        for i in 0..<1200 { _ = engine.advance(to: Double(i) / 20) }
+        #expect(engine.phase < 0.5, "the loop went on past the hole and started again")
+    }
 }

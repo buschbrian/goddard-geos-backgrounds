@@ -1,0 +1,114 @@
+import AppKit
+import SaltCore
+
+/// The About window: what the data is, how it is drawn and who made it.
+@MainActor
+enum About {
+    private static func number(_ value: Float) -> String { String(format: "%g", value) }
+
+    /// Headings and their paragraphs. **Bold** and [links](https://nasa.gov) are Markdown.
+    static var sections: [(heading: String, paragraphs: [String])] {
+        [
+            ("What you see", [
+                "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements.",
+                "This app is not made or endorsed by NASA.",
+            ]),
+            ("The layers", [
+                "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
+                "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
+                "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
+                "**Sulfate and nitrate.** Their optical depths, added together. Both come from people and from nature. SUEXTTAU plus NIEXTTAU in tavg3_2d_aer_Nx.",
+                "**All aerosols.** Optical depth of every kind of particle in total. TOTEXTTAU in tavg3_2d_aer_Nx.",
+                "**Rain and snow.** Total precipitation as millimeters of water per hour. PRECTOT in tavg3_2d_smp_Nx, three-hour averages.",
+            ]),
+            ("Color", [
+                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h. The others use square-root scales.",
+                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
+                "Shown together, salt and dust share one cube-root scale. Equal position on the two color bars means equal amounts, and overlapping color is an average of the two. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
+                "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
+            ]),
+            ("The numbers", [
+                "This app computes the numbers at the upper right and beside the globe from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.",
+            ]),
+            ("Movement", [
+                "The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind.",
+                "Blending softens fine detail, so the app restores that contrast on average. That is also an estimate, not detail from NASA.",
+                "Each layer fades out where a field is missing and at the end of each loop.",
+            ]),
+            ("Forecast", [
+                "Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
+                "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.",
+            ]),
+            ("The globe", [
+                "City Lights is a fixed picture from 2016, so with it every place is shown at night all the time. There the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
+                "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",
+            ]),
+            ("On this Mac", [
+                "A layer is downloaded when you first choose it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate and \(LayerState.size(Species.carbon.downloadBytes)) for carbon. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
+                "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",
+            ]),
+            ("Credit and sources", [
+                "The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.",
+                "Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
+                "[NASA Global Modeling and Assimilation Office](https://gmao.gsfc.nasa.gov/)",
+                "[GEOS near-real-time data and NASA's notes on its use](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/)",
+                "[NASA Center for Climate Simulation](https://www.nccs.nasa.gov/)",
+                "[NASA Earth Observatory: the night lights picture](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/)",
+            ]),
+        ]
+    }
+
+    static var text: NSAttributedString {
+        let all = NSMutableAttributedString()
+        func add(_ words: NSAttributedString, before: CGFloat, after: CGFloat) {
+            let style = NSMutableParagraphStyle()
+            (style.paragraphSpacingBefore, style.paragraphSpacing, style.lineSpacing) = (before, after, 3)
+            let start = all.length
+            all.append(words)
+            all.append(NSAttributedString(string: "\n"))
+            all.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: all.length - start))
+        }
+        for (i, section) in sections.enumerated() {
+            add(NSAttributedString(string: section.heading, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.labelColor]),
+                before: i == 0 ? 0 : 16, after: 6)
+            for paragraph in section.paragraphs {
+                let markdown = try! AttributedString(markdown: paragraph, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+                let line = NSMutableAttributedString()
+                for run in markdown.runs {
+                    let isBold = run.inlinePresentationIntent?.contains(.stronglyEmphasized) ?? false
+                    var look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: isBold ? .semibold : .regular), .foregroundColor: NSColor.labelColor]
+                    look[.link] = run.link
+                    line.append(NSAttributedString(string: String(markdown[run.range].characters), attributes: look))
+                }
+                add(line, before: 0, after: 8)
+            }
+        }
+        return all
+    }
+
+    static func makeWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        window.title = "About the Data"
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 420, height: 300)
+        let scroll = NSTextView.scrollableTextView(), words = scroll.documentView as! NSTextView
+        words.isEditable = false
+        words.isSelectable = true
+        words.textContainerInset = NSSize(width: 26, height: 24)
+        words.textStorage!.setAttributedString(text)
+        words.setAccessibilityLabel("About the data")
+        window.contentView = scroll
+        window.initialFirstResponder = words
+        return window
+    }
+
+    /// Never shown, because the app has no menu bar of its own. It gives the window the usual keys.
+    static func makeKeys() -> NSMenu {
+        let edit = NSMenu(title: "Edit"), main = NSMenu()
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        return main
+    }
+}

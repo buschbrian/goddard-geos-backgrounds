@@ -84,7 +84,7 @@ final class Updater {
         return Date(timeIntervalSince1970: end + lag[hour, default: 7] * 3600)
     }
     /// Hours from the end of a set to its fields on the server.
-    nonisolated private static let lag: [Int: Double] = [3: 7.75, 9: 5.75, 15: 6.5, 21: 5.75]
+    nonisolated private static let lag: [Int: Double] = [3: 8, 9: 5.75, 15: 6.5, 21: 5.75]
 
     /// Seconds to the next check: when the next field is due, then every 15 minutes, and hourly once it is 3 hours late.
     /// Never more than 3 hours, in case NASA's times change or the Mac's clock is wrong.
@@ -160,7 +160,7 @@ final class Updater {
 
     /// Gets these fields, a few at once, in this order. True if nothing is left to ask for now, and any problem for each layer.
     /// Stops when the choice of layers changes, a field cannot be saved, or six fail with none arriving between them.
-    private func download(_ steps: [(job: Job, step: ModelStep)], isShown: Bool, each: () -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
+    private func download(_ steps: [(job: Job, step: ModelStep)], while goesOn: () -> Bool, each: () -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
         guard let first = steps.first else { return (true, [:]) }
         let jobs = Dictionary(steps.map { ($0.job.species, $0.job) }) { a, _ in a }, feed = feed
         // Leave the Mac 1 GB, and never download what cannot be saved.
@@ -194,7 +194,7 @@ final class Updater {
                     if id.run == nil { track.failed.insert(id.step) }
                 }
                 each()
-                if inARow < 6, !Task.isCancelled, !isShown || jobs.keys.contains(where: engine.show.species.contains) { addNext() }
+                if inARow < 6, !Task.isCancelled, goesOn() { addNext() }
             }
         }
         if Task.isCancelled { return (false, [:]) }
@@ -225,7 +225,7 @@ final class Updater {
             }
             let window = FieldWindow(newest: newest, run: run), job = Job(species: species, track: track, catalog: catalog, window: window, run: run)
             let steps = track.queue(window.forecast.filter { !fields.available.contains($0.step) }, now: now()).map { (job: job, step: $0.step) }
-            let (isWhole, problems) = await download(steps, isShown: true) { say("Loading the forecast") }
+            let (isWhole, problems) = await download(steps, while: { engine.includesForecast && engine.show.species.contains(species) }) { say("Loading the forecast") }
             if Task.isCancelled { return false }
             engine.offer(FieldWindow(newest: newest), for: species)
             store.pruneForecasts(keeping: [track.window?.run, track.pending?.run].compactMap { $0 })
@@ -278,7 +278,7 @@ final class Updater {
             guard let next, jobs.allSatisfy({ $0.window.newest == engine.window?.newest }) else { return all }
             return all.filter { $0.step >= next } + all.filter { $0.step < next }
         }
-        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), isShown: isShown) {
+        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { !isShown || layers.contains(where: engine.show.species.contains) }) {
             // Days that are no longer loaded give way to the new ones.
             for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest { engine.offer(job.window, for: job.species) }
             onChange()

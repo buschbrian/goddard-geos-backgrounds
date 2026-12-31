@@ -100,35 +100,18 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     }
 }
 
-/// Left at 60 of 136 fields and opened days later. The loop must move to the days being loaded as soon as they show as much.
+/// Left at 60 of 136 fields and opened days later. The loop moves to the days being loaded, and the count goes on.
 @MainActor @Test func aPartLoadedLayerMovesToTheDaysBeingLoaded() async throws {
     try await inFolder { folder in
         let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-135 ... -76) + [0])
         nasa.newest = 100
         let engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
         #expect(engine.window?.newest == base)
-        var here = 0, words: [String] = []
-        updater.onChange = {
-            if engine.window?.newest != base.advanced(by: 100) { here = store.available.filter { $0 > base }.count; engine.status.map { words.append($0) } }
-        }
+        var words = Set<String>()
+        updater.onChange = { engine.status.map { _ = words.insert($0) } }
         #expect(await updater.update())
-        #expect(here < 70, "moved after \(here) new fields")
-        #expect(Set(words).count > 40, "the count goes on meanwhile: \(Set(words).count)")
+        #expect(words.count > 40 && words.contains("Loading sea salt, 100 of 136 fields"))
         #expect(engine.window?.newest == base.advanced(by: 100) && engine.status == nil)
-    }
-}
-
-/// While the old days show, fields that nobody is loading any more must not stop the loop.
-@MainActor @Test func theLoopPassesDaysNoLongerLoaded() async throws {
-    try await inFolder { folder in
-        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-135 ... -76) + [0])
-        nasa.newest = 300
-        nasa.fault = { _, _ in throw URLError(.timedOut) }
-        let engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
-        #expect(await updater.update() == false)
-        var last = 0.0
-        for i in 0..<(20 * 200) { last = max(last, engine.advance(to: Double(i) / 20).phase) }
-        #expect(last > 0.7, "stopped at \(last)")
     }
 }
 
@@ -449,5 +432,22 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         nasa.catalogFault = { if nasa.pages == 5 { engine.show = .vapor }; return nil }
         _ = await updater.update()
         #expect(nasa.pages >= 5 && engine.forecastStatus == nil)
+    }
+}
+
+/// Against NASA's own server, into a temporary folder: TEST_NASA=1 ./test.sh. At most three fields at once.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_NASA"] != nil)) func theRealServer() async throws {
+    try await inFolder { folder in
+        for (species, wanted) in [(Species.salt, 3), (.vapor, 1), (.rain, 1)] {
+            let catalog = try await NASAFeed().catalog(of: species), newest = catalog.newest.index - base.index
+            let store = try stored(species, in: folder, Array(newest - 135 ... newest - wanted))
+            let engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!), updater = Updater(engine: engine)
+            #expect(await updater.update() && store.available.count == 136)
+            let first = try #require(store.field(catalog.newest)), again = Date.now
+            #expect(Set(UnsafeBufferPointer(start: first.bytes.assumingMemoryBound(to: UInt16.self), count: Int(SALT_CELLS))).count > 1000, "a real field varies")
+            #expect(await updater.update() && Date.now.timeIntervalSince(again) < 5, "nothing is downloaded twice")
+            let run = species.hasForecast ? try await NASAFeed().run(of: species, after: catalog.newest)?.0.label : nil
+            print("NASA, \(Date.now.formatted(.iso8601)): \(species.name) to \(catalog.newest.label), forecast run \(run ?? "none"), next due \(Updater.due(after: catalog.newest).formatted(.iso8601)), \(updater.freshness(of: species))")
+        }
     }
 }

@@ -32,7 +32,7 @@ final class Engine {
     /// Movement across the pair, and across the intervals on both sides, which only bend the path.
     struct Path { let before: NSData?, across: NSData?, after: NSData? }
 
-    private let tracks: [Species: Track]
+    private var tracks: [Species: Track]
     /// On screen now: one layer, or two at the same time.
     private(set) var layers: [Species]
     var species: Species { layers[0] }
@@ -46,6 +46,8 @@ final class Engine {
 
     var secondsPerTurn = 240.0
     var paused = false
+    /// Off keeps the globe still while the data goes on.
+    var turnsGlobe = true
     /// About what is on screen.
     var status: String? { layers.lazy.compactMap { self.tracks[$0]!.status }.first }
     /// About every layer in use.
@@ -119,11 +121,21 @@ final class Engine {
     private var shownTracks: [Track] { layers.map { tracks[$0]! } }
     private var isFilling: Bool { shownTracks.contains(where: \.isFilling) }
 
-    /// Both fields of an interval are here, or will not come.
-    private func isHere(_ i: Int, in window: FieldWindow, orFailed: Bool) -> Bool {
+    /// Both fields of an interval are here. With orFailed, or NASA would not give them. A run is used only with a few forecast fields missing.
+    private func isHere(_ i: Int, in window: FieldWindow, orFailed: Bool = false) -> Bool {
         [i, i + 1].map(window.oldest.advanced(by:)).allSatisfy { step in
-            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && $0.willNotCome(step) }
+            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && (step > window.newest || $0.willNotCome(step)) }
         }
+    }
+
+    /// The loop passes a gap only when there is something on the other side.
+    private func isPassable(_ i: Int, in window: FieldWindow) -> Bool {
+        let n = window.intervals
+        for j in i..<i + n {
+            if isHere(j % n, in: window) { return true }
+            if !isHere(j % n, in: window, orFailed: true) { return false }
+        }
+        return false
     }
 
     /// How fast the date moves, where 1 is the chosen speed. During a first load it eases down to the pace at which fields arrive
@@ -133,7 +145,7 @@ final class Engine {
         guard let window else { return 0 }
         let n = window.intervals, position = phase * Double(n), i = min(Int(position), n - 1)
         // The ends of the loop are faded, so its start must be here before it goes into them.
-        func canPlay(_ i: Int) -> Bool { ([i % n] + (i % n >= n - 2 ? [0, 1, 2] : [])).allSatisfy { isHere($0, in: window, orFailed: true) } }
+        func canPlay(_ i: Int) -> Bool { ([i % n] + (i % n >= n - 2 ? [0, 1, 2] : [])).allSatisfy { isPassable($0, in: window) } }
         let ahead = (0...Self.ease).first { !canPlay(i + $0) } ?? Self.ease + 1
         return min(max(Double(ahead) - (position - Double(i)), 0) / Double(Self.ease), 1)
     }
@@ -143,8 +155,8 @@ final class Engine {
     private func settle() {
         guard isFilling, let window else { return }
         let n = window.intervals, i = min(Int(phase * Double(n)), n - 1), old = phase
-        if i < n - 2, (i...max(i, 2)).allSatisfy({ isHere($0, in: window, orFailed: false) }) { return }
-        let here = (0..<n).lazy.map { (i + $0) % n }.first { (2..<n - 2).contains($0) && self.isHere($0, in: window, orFailed: false) }
+        if i < n - 2, (i...max(i, 2)).allSatisfy({ isHere($0, in: window) }) { return }
+        let here = (0..<n).lazy.map { (i + $0) % n }.first { (2..<n - 2).contains($0) && self.isHere($0, in: window) }
         phase = (Double(here ?? min(max(i, 2), n - 3)) + 0.001) / Double(n)
         turned += (old - phase) * span
     }
@@ -206,7 +218,7 @@ final class Engine {
         // During a first load the same field stays on screen, if the new days have it.
         if wasFilling, let before, let window {
             let pair = before.bracket(at: phase), i = window.oldest.distance(to: pair.a), n = window.intervals
-            if (2..<n - 2).contains(i), isHere(i, in: window, orFailed: false) {
+            if (2..<n - 2).contains(i), isHere(i, in: window) {
                 phase = (Double(i) + pair.mix) / Double(n)
                 turned = (turned + position - phase * span).truncatingRemainder(dividingBy: 1)
                 return
@@ -224,6 +236,32 @@ final class Engine {
         self.phase = phase
         lastTime = nil
         opacity = 1
+    }
+
+    /// From the menu, to a place in the loop. The globe stays where it is and the layer fades in there.
+    func jump(to place: Double) {
+        turned += (phase - place) * span
+        phase = place
+        opacity = 0
+        settle()
+        prepareMotion(of: layers, at: phase)
+    }
+    /// Just past the faded edge, so that a paused loop is not blank.
+    func jumpToStart() { jump(to: 0.01 / span) }
+    /// The last 24 hours of analysis. A forecast comes after them.
+    func jumpToNewestDay() {
+        guard let window else { return }
+        jump(to: Double(FieldWindow.count - 1 - 8) / Double(window.intervals))
+    }
+
+    /// Deletes a layer's data, forecasts included. Does nothing to a layer in use.
+    func remove(_ species: Species) throws {
+        guard !show.species.contains(species), !layers.contains(species) else { return }
+        let folder = self[species].store.folder
+        let result = Result { try FileManager.default.removeItem(at: folder) }
+        // Reads the folder again, whatever is left in it.
+        tracks[species] = Track(store: try FieldStore(species: species, folder: folder), includesForecast: includesForecast)
+        try result.get()
     }
 
     /// The layer after this one, if it has its data.
@@ -260,6 +298,8 @@ final class Engine {
         let gap = now - (lastTime ?? now)
         let elapsed = gap > 0.25 ? 1.0 / 60 : max(gap, -0.05)
         lastTime = now
+        // Left in a gap, as after an outage, the loop goes on from what is here.
+        if isFilling, !paused, wanted == nil, opacity < 0.01 { settle() }
         captions += ((wanted == nil ? 1 : 0) - captions) * (1 - exp(-max(elapsed, 0) * 8))
         if wanted != nil || leaving, paused || opacity < 0.01 && (wanted == nil || captions < 0.01) {
             keepingDate { change(to: wanted ?? layers) }
@@ -271,8 +311,11 @@ final class Engine {
             captions = 1
         } else {
             let pace = pace
+            let before = phase
             phase = max(phase + elapsed * pace / (secondsPerTurn * span), 0)
-            if pace < 1 { turned = (turned + elapsed * (1 - pace) / secondsPerTurn).truncatingRemainder(dividingBy: 1) }
+            if !turnsGlobe {
+                turned -= (phase - before) * span
+            } else if pace < 1 { turned = (turned + elapsed * (1 - pace) / secondsPerTurn).truncatingRemainder(dividingBy: 1) }
             if phase >= 1 {
                 phase -= 1
                 turned = (turned + span).truncatingRemainder(dividingBy: 1)

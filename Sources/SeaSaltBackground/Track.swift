@@ -37,7 +37,7 @@ final class Track {
     private func isGone(_ id: FieldID) -> Bool { seriesStart.map { id.step < $0 } ?? false || refusals[id]?.count ?? 0 >= Self.tries }
     /// Nobody is waiting for this field.
     func willNotCome(_ step: ModelStep) -> Bool {
-        failed.contains(step) || target.map { !$0.steps.contains(step) } ?? false || isGone(FieldID(step: step))
+        failed.contains(step) || isGone(FieldID(step: step))
     }
 
     /// A new check found these days. What was refused before is asked for last, so the loop does not wait for it.
@@ -105,8 +105,8 @@ final class Track {
     func offer(_ next: FieldWindow) -> Bool {
         let next = complete(next)
         guard next != window else { pending = nil; return false }
-        let holes = window.map(holes) ?? .max
-        if holes > Self.holesAllowed, next.newest != window?.newest, self.holes(in: next) <= holes {
+        // Downloads go only to the newest days, so a first load must follow them there or it never ends.
+        if isFilling, next.newest != window?.newest {
             window = next
             pending = nil
             return true
