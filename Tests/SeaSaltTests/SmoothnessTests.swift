@@ -52,7 +52,7 @@ private let window = FieldWindow(newest: newest)
 /// At 24 seconds a turn the date passes several fields while the old layer fades out.
 @MainActor @Test func theNextLayerIsReadyWhenTheOldOneIsGone() async throws {
     try await withEngine([.salt, .dust], show: .salt) { engine in
-        engine.secondsPerTurn = 24
+        engine.secondsPerDay = 2
         engine.seek(0.3)
         _ = engine.advance(to: 0)
         engine.show = .dust

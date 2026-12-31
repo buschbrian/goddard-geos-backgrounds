@@ -78,7 +78,8 @@ extension Species {
         case .salt, .vapor, .rain: [.storm]
         case .carbon: [.fire]
         case .allAerosols: [.storm, .fire]
-        case .dust: []
+        // Its volcanic part is an average of past years, so an eruption does not explain it.
+        case .dust, .sulfateNitrate: []
         }
     }
 }

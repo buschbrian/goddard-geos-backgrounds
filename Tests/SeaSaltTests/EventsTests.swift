@@ -114,9 +114,9 @@ private let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
         entry("later", "Wildfire in C", "wildfires", [("2027-02-01T00:00:00Z", 0, 0)]),
         entry("small", "Wildfire in D", "wildfires", [(day, 0, 0)], hectares: 4_000),
         entry("other", "Iceberg A81", "seaLakeIce", [(day, 0, 0)]),
-        entry("blank", " ", "severeStorms", [(day, 0, 0)]),
+        entry("blank", " ", "wildfires", [(day, 0, 0)]),
         entry("good", "Wildfire twice", "wildfires", [(day, 0, 0)]),
-        entry("long", String(repeating: "Long name ", count: 30), "severeStorms", [(day, 0, 0)]),
+        entry("long", String(repeating: "Long name ", count: 30), "wildfires", [(day, 0, 0)], hectares: 90_000),
         entry("number", "Tropical Cyclone 08", "severeStorms", [("2026-12-20T00:00:00Z", 10, 0), ("2026-12-20T06:00:00Z", 11, 0)]),
         entry("area", "Wildfire in E", "wildfires", [(day, 0, 0)]).replacingOccurrences(of: #""type": "Point", "coordinates": [0.0, 0.0]"#, with: #""type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 0]]]"#),
     ])
@@ -141,7 +141,7 @@ private actor Server {
 @MainActor @Test func theLastListIsKeptWhenNASADoesNotAnswer() async throws {
     let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }
-    let list = Data("{\"events\": [\(entry("a", "Storm A", "severeStorms", [("2026-12-20T00:00:00Z", 0, 0)])), \(entry("b", "Fire B", "wildfires", [("2026-12-20T00:00:00Z", 0, 0)]))]}".utf8)
+    let list = Data("{\"events\": [\(entry("a", "Storm A", "severeStorms", [("2026-12-20T00:00:00Z", 0, 0), ("2026-12-21T00:00:00Z", 0, 0)])), \(entry("b", "Fire B", "wildfires", [("2026-12-20T00:00:00Z", 0, 0)]))]}".utf8)
     let server = Server([list, nil, Data("<html>".utf8)])
     let store = EventStore(file: file) { try await server.next() }
     await store.refresh()

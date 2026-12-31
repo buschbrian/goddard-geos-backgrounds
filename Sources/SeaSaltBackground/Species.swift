@@ -48,6 +48,7 @@ enum Species: String, CaseIterable, Sendable {
         case .sulfateNitrate: "Sulfate + nitrate optical depth (dimensionless)"
         case .allAerosols: "Total aerosol optical depth (dimensionless)"
         case .rain: "Rain and snow (mm per hour)"
+        case .carbon: "Carbon aerosol optical depth (dimensionless)"
         default: "\(name) aerosol optical depth (dimensionless)"
         }
     }
