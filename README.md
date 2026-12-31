@@ -13,7 +13,7 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
     ./make-app.sh
     open "build/Goddard GEOS Backgrounds.app"
 
-The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
+The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
 
 A globe icon in the menu bar has pause, show, theme, colors, globe, forecast, speed, labels, data panels, open at login and quit. If the icon is hidden, open the app again and the menu comes up at the pointer. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
@@ -53,7 +53,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 - Brown carbon is a large part of the carbon layer. At five times between March and December 2026, its global mean in the `seamless` dataset was 0.3 to 1.6 times that of organic plus black carbon. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
 - Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, 0.75 for sulfate and nitrate, 1.5 for all aerosols, 70 kg/m² for water vapor, and 30 mm/h for rain and snow, get slightly paler, or darker in the Day theme.
-- The lights are one fixed picture from 2016, and every place is shown at night. On the dark themes land is cooled and Antarctica is darkened, so that the data stands out. The Day theme has no lights and plain land.
+- The lights are one fixed picture from 2016, and every place is shown at night. On the dark themes land is cooled and Antarctica is darkened, so that the data stands out. The Day theme is a sunlit globe with plain land. City lights are left out there on purpose.
 - A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in.
 
 ## How it is built

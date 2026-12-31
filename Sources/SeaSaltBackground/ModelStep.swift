@@ -100,6 +100,8 @@ struct FieldWindow: Equatable {
     /// The last field in the loop, forecast included.
     var last: ModelStep { run == nil ? newest : newest.advanced(by: Self.forecastCount) }
     var forecast: [FieldID] { run == nil ? [] : (1...Self.forecastCount).map { id(newest.advanced(by: $0)) } }
+    /// Steps from each field to the next in the whole loop.
+    var intervals: Int { oldest.distance(to: last) }
     /// Length of the loop, where 1 is the 17 days.
     var span: Double { Double(oldest.distance(to: last)) / Double(Self.count - 1) }
     /// Where the analysis ends, in the loop.
@@ -118,7 +120,6 @@ struct FieldWindow: Equatable {
 
     /// The two adjacent fields around a point in the loop, and the blend between them.
     func bracket(at phase: Double) -> (a: ModelStep, b: ModelStep, mix: Double) {
-        let intervals = oldest.distance(to: last)
         let position = min(max(phase, 0), 1) * Double(intervals)
         let i = min(Int(position), intervals - 1)
         return (oldest.advanced(by: i), oldest.advanced(by: i + 1), position - Double(i))

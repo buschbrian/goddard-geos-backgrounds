@@ -41,11 +41,14 @@ struct NASAFeed {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/\(species.collection)/\(species.collection).\(run.name)"
     }
 
+    /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three, and each was as quick. Browsers use six.
+    static let atOnce = 6
+
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 90
         c.timeoutIntervalForResource = 240
-        c.httpMaximumConnectionsPerHost = 3
+        c.httpMaximumConnectionsPerHost = atOnce
         // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.
         c.allowsExpensiveNetworkAccess = false
         c.allowsConstrainedNetworkAccess = false

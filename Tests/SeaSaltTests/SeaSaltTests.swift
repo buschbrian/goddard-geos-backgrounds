@@ -250,7 +250,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 @MainActor @Test func twoScreensKeepTheSameClock() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let engine = Engine(stores: [try FieldStore(folder: folder)])
+    let engine = Engine(stores: [try filled(.salt, in: folder)])
     _ = engine.advance(to: 100)
     for i in 1...600 {
         let time = 100 + Double(i) / 60
@@ -1205,8 +1205,11 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let engine = Engine(stores: [salt, dust], show: .together), new = FieldWindow(newest: step.advanced(by: 8))
         for i in 1...8 { try salt.save(Data(count: FieldStore.fileSize), for: step.advanced(by: i)) }
         engine.seek(0.5)
+        let date = engine.window!.bracket(at: engine.phase).a
         engine.offer(new, for: .salt)
-        #expect(engine[.salt].window == new && engine[.dust].window == new && engine.phase == 0)
+        #expect(engine[.salt].window == new && engine[.dust].window == new)
+        // Both were still loading, so the date on screen stays.
+        #expect(new.bracket(at: engine.phase + 1e-9).a == date)
     }
 }
 
@@ -1459,7 +1462,8 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         #expect(last.species == .dust && last.window == nil && numbers(last) == 0)
         engine.offer(FieldWindow(newest: step), for: .dust)
         let next = engine.advance(to: 301.0 / 60)
-        #expect(next.phase < 0.001 && numbers(next) == 1)
+        // No field has arrived, so there are no numbers to show, and the date waits clear of the faded start.
+        #expect(next.phase < 0.02 && next.isWaiting && numbers(next) == 0)
         #expect(abs((next.longitude - last.longitude).remainder(dividingBy: 360)) < 0.1)
     }
 }
@@ -1545,4 +1549,110 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(motions.isPreparing && motions[pair] == nil)
     await motions.prepared()
     #expect(!motions.isPreparing && motions[pair] != nil)
+}
+
+/// A layer's first load at the pace measured from NASA: three fields at a time, each 6.6 seconds, against a loop that plays one every 1.8.
+@MainActor private func firstLoad(_ engine: Engine, _ species: Species, from start: Double, seconds: Double, failing: Set<ModelStep> = [],
+                                  each: (Engine.Moment, Double) -> Void) throws {
+    let track = engine[species], window = FieldWindow(newest: own(species)), field = [Float16](repeating: 0.1, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+    engine.offer(window, for: species)
+    let next = window.bracket(at: engine.phase).a, missing = track.store.missing(in: window)
+    var queue = missing.filter { $0 >= next } + missing.filter { $0 < next }, arrived = 0.0
+    for i in 0..<Int(seconds * 20) {
+        let time = Double(i) / 20
+        while !queue.isEmpty, arrived + 2.2 <= time {
+            arrived += 2.2
+            let step = queue.removeFirst()
+            if failing.contains(step) { track.failed.insert(step) } else { try track.store.save(field, for: step) }
+        }
+        each(engine.advance(to: start + time), time)
+    }
+}
+
+@MainActor @Test func aFirstLoadNeverPlaysAheadOfItsData() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try FieldStore(species: .rain, folder: folder.appending(path: "rain"))], show: .rain)
+        var dark = 0, dates = Set<String>()
+        try firstLoad(engine, .rain, from: 0, seconds: 400) { moment, time in
+            if time > 10, moment.saltOpacity < 0.9 { dark += 1 }
+            if let label = moment.label { dates.insert(label) }
+        }
+        #expect(dark < 160, "\(Double(dark) / 20) seconds of a blank globe")
+        #expect(dates.count > 100, "the dates go on as fields arrive")
+    }
+}
+
+/// Fields NASA will not give must not stop a first load.
+@MainActor @Test func aFirstLoadPassesFieldsThatFail() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try FieldStore(species: .carbon, folder: folder.appending(path: "carbon"))], show: .carbon)
+        let oldest = FieldWindow(newest: own(.carbon)).oldest
+        var dates = Set<String>(), last = 0.0
+        try firstLoad(engine, .carbon, from: 0, seconds: 120, failing: Set([10, 11, 25].map(oldest.advanced(by:)))) { moment, _ in
+            if let label = moment.label { dates.insert(label) }
+            last = moment.phase
+        }
+        #expect(last * 135 > 27 && dates.count > 25)
+    }
+}
+
+/// Rain was left at 63 fields. Coming back must show them at once, not wait where the last layer was.
+@MainActor @Test func aHalfLoadedLayerStartsWhereItHasData() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), whole = try filled(.rain, in: folder), window = FieldWindow(newest: own(.rain))
+        for s in window.steps.dropFirst(63) { try FileManager.default.removeItem(at: whole.folder.appending(path: s.fileName)) }
+        // The newest field anchors the same 17 days.
+        try whole.save(Data(count: FieldStore.fileSize), for: window.newest)
+        let engine = Engine(stores: [salt, try FieldStore(species: .rain, folder: whole.folder)])
+        engine.seek(0.8)
+        var last = engine.advance(to: 0)
+        let turn = last.longitude
+        engine.show = .rain
+        for i in 1...120 {
+            let moment = engine.advance(to: Double(i) / 60)
+            #expect(abs((moment.longitude - last.longitude).remainder(dividingBy: 360)) < 0.2, "the globe never jumps")
+            last = moment
+        }
+        #expect(last.species == .rain && last.pair != nil && last.saltOpacity > 0.9 && !last.isWaiting && last.label != nil)
+        #expect(last.loaded == [0...62, 135...135])
+        #expect(engine.status == "Loading rain and snow, 64 of 136 fields" && engine.statuses.count == 1)
+        #expect(abs((last.longitude - turn).remainder(dividingBy: 360) + 3) < 0.2, "and turns at its usual speed")
+    }
+}
+
+/// The words of a layer go with its picture, and the next layer's never stand beside the last one's globe.
+@MainActor @Test func wordsLeaveWithTheirLayer() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.vapor, in: folder), try FieldStore(species: .sulfateNitrate, folder: folder.appending(path: "none"))], show: .vapor)
+        engine.seek(0.4)
+        var last = engine.advance(to: 0), changed = 0.0
+        engine.show = .sulfateNitrate
+        for i in 1...120 {
+            let moment = engine.advance(to: Double(i) / 60)
+            if moment.species != last.species { #expect(last.captions < 0.02 && last.saltOpacity < 0.02); changed = Double(i) / 60 }
+            if moment.species == .vapor { #expect(moment.captions < moment.saltOpacity + 0.05) }
+            last = moment
+        }
+        #expect(changed > 0 && changed < 0.8, "and the change is quick")
+        #expect(last.isWaiting && last.label == nil && last.captions > 0.99)
+        #expect(engine.status == "Loading sulfate and nitrate, 0 of 136 fields")
+        engine[.sulfateNitrate].problem = "No internet connection. Trying again soon"
+        #expect(engine.status == "No internet connection. Trying again soon")
+    }
+}
+
+/// Everything here: no status, no marks on the timeline, and one missing field still only fades.
+@MainActor @Test func aWholeLayerSaysNothingAboutLoading() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.rain, in: folder)], show: .rain)
+        engine[.rain].problem = "NASA's server is not answering. Trying again soon"
+        let moment = engine.advance(to: 0)
+        #expect(engine.status == nil && moment.loaded == nil && !moment.isWaiting && moment.captions == 1)
+    }
+}
+
+/// City lights are left out of the Day globe on purpose, so nothing there may say they are shown.
+@Test func dayNeverPromisesCityLights() {
+    #expect(Globe.lights.name(in: .night) == "City Lights" && Globe.lights.name(in: .dusk) == "City Lights")
+    #expect(Globe.lights.name(in: .day) != "City Lights" && Globe.outlines.name(in: .day) == Globe.outlines.name)
 }

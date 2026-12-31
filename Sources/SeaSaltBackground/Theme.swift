@@ -63,6 +63,15 @@ enum Globe: String, CaseIterable, Sendable {
         case .outlines: "Outlines"
         }
     }
+    /// The Day globe is a sunlit one, so it has no lights to show.
+    func name(in theme: Theme) -> String {
+        guard theme == .day else { return name }
+        return switch self {
+        case .lights: "City Lights (Night and Dusk only)"
+        case .dark: "Plain Land"
+        case .outlines: name
+        }
+    }
     var core: SaltGlobe {
         switch self {
         case .lights: SALT_GLOBE_LIGHTS

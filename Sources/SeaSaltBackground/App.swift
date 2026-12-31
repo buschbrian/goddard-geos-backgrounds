@@ -158,7 +158,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 add(engine.nextRun != nil ? "Forecast: starts when the loop restarts" : engine.forecastStatus ?? "No forecast to show yet", nil)
             }
         }
-        if let status = engine.status { add(status, nil) }
+        for status in engine.statuses { add(status, nil) }
         menu.addItem(.separator())
         add(engine.paused ? "Resume" : "Pause", #selector(togglePause))
         let showMenu = NSMenu()
@@ -180,7 +180,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = choices("Theme", ThemeChoice.self, themeChoice, #selector(setTheme), name: \.name)
         let colors = choices("Colors", Palette.self, now.palette, #selector(setColors), name: \.name)
         for (item, palette) in zip(colors.items, Palette.allCases) { item.image = Self.swatch(Style(theme: now.theme, palette: palette), engine.species) }
-        let globe = choices("Globe", Globe.self, now.globe, #selector(setGlobe), name: \.name)
+        let globe = choices("Globe", Globe.self, now.globe, #selector(setGlobe), name: { $0.name(in: now.theme) })
         globe.addItem(.separator())
         _ = choices("", Tilt.self, now.tilt, #selector(setTilt), name: \.name, in: globe)
         add("Include Forecast", #selector(toggleForecast), on: engine.includesForecast)

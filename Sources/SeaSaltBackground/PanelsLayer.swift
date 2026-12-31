@@ -237,8 +237,14 @@ final class PanelsLayer: CALayer {
         guard !isHidden else { return }
         let species = moment.layers
         if drawn?.species != species { show(species) }
+        if opacity != Float(moment.captions) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            opacity = Float(moment.captions)
+            CATransaction.commit()
+        }
         // With no data yet, the numbers still there belong to another layer.
-        let opacity: Float = moment.window == nil ? 0 : 1
+        let opacity: Float = moment.window == nil || moment.isWaiting ? 0 : 1
         if statistics.opacity != opacity {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -246,7 +252,7 @@ final class PanelsLayer: CALayer {
             CATransaction.commit()
             drawn = nil
         }
-        guard !statistics.isHidden, let window = moment.window else { return }
+        guard !statistics.isHidden, !moment.isWaiting, let window = moment.window else { return }
         stats.forEach { $0.prepare(window) }
         let revisions = stats.map(\.revision)
         let shown = window.shown(at: moment.phase), step = shown.step
@@ -276,6 +282,7 @@ final class PanelsLayer: CALayer {
         // Two lines share one axis, so their heights compare.
         let all = stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
         let known = all.joined().compactMap { $0 }
+        if moment.loaded != nil { note.string = "From \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) of \(FieldWindow.count) fields so far" }
         guard let low = known.min(), let high = known.max() else {
             for column in columns { column.line.path = nil; column.marker.isHidden = true }
             range.string = ""

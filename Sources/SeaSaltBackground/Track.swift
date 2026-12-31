@@ -11,6 +11,27 @@ final class Track {
 
     var species: Species { store.species }
 
+    /// Fields NASA would not give on the last try. The loop passes them instead of waiting.
+    var failed: Set<ModelStep> = []
+    /// Why the last download stopped, in words for the desktop.
+    var problem: String?
+
+    private var counted: (window: FieldWindow, stored: Int, missing: Int)?
+    private var missing: Int {
+        guard let window else { return FieldWindow.count }
+        if let counted, counted.window == window, counted.stored == store.available.count { return counted.missing }
+        let missing = store.missing(in: window).count
+        counted = (window, store.available.count, missing)
+        return missing
+    }
+    /// Too few fields yet for the whole loop. A few new ones a day are routine and do not count.
+    var isFilling: Bool { missing > Self.holesAllowed }
+    /// Shown on the desktop only while there is something to say.
+    var status: String? {
+        guard isFilling else { return nil }
+        return problem ?? "Loading \(species.name.lowercased()), \(FieldWindow.count - missing) of \(FieldWindow.count) fields"
+    }
+
     /// Attached only here, and only to a window that is not on screen yet.
     var includesForecast: Bool
 

@@ -22,6 +22,9 @@ final class LabelsLayer: CALayer {
     private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
+    /// Only during a first load: which fields are here.
+    private let loaded = CAShapeLayer()
+    private var drawnLoaded: [ClosedRange<Int>]?
     /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
     private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer(), banner = CATextLayer()
     private var needsBanner = false
@@ -39,16 +42,17 @@ final class LabelsLayer: CALayer {
     private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat, look: Style
     private var theme: Theme { look.theme }
-    private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
+    /// The land outline also comes from the picture of the lights.
+    private static func earthCredit(_ look: Style) -> String { look.theme != .day && look.globe == .lights ? "Lights" : "Land" }
     private static let estimate = "Model output. Motion between fields is estimated."
     private static let experimental = "Experimental forecast, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
-    private static let shownCredit = [
+    private static func shownCredit(_ look: Style) -> [String] { [
         "GEOS-FP: Global Modeling and Assimilation Office,",
         "NASA Goddard Space Flight Center, through NCCS",
-        "Lights: NASA Earth Observatory, Black Marble 2016",
+        "\(earthCredit(look)): NASA Earth Observatory, Black Marble 2016",
         "This app is not made or endorsed by NASA",
-    ]
+    ] }
     private var isFull = false
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
@@ -72,10 +76,11 @@ final class LabelsLayer: CALayer {
         add(scaleNote, 11, .regular, 0.84, .left)
         barNames.forEach { add($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
-        for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
+        let shownCredit = Self.shownCredit(look)
+        for (i, line) in (["SOURCES"] + shownCredit).enumerated() {
             let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.84, align: .left, scale: pixelsPerPoint, theme: theme)
             t.string = line
-            t.frame = CGRect(x: 0, y: CGFloat(Self.shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
+            t.frame = CGRect(x: 0, y: CGFloat(shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
             sources.addSublayer(t)
         }
         track.backgroundColor = theme.rule(0.22)
@@ -87,7 +92,9 @@ final class LabelsLayer: CALayer {
         }
         ahead.strokeColor = theme.rule(0.5)
         mark.backgroundColor = theme.ink(0.9)
-        [track, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
+        loaded.lineWidth = 2
+        loaded.contentsScale = pixelsPerPoint
+        [track, loaded, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
 
         for bar in bars {
             bar.startPoint = CGPoint(x: 0, y: 0.5)
@@ -109,6 +116,8 @@ final class LabelsLayer: CALayer {
         scaleNote.string = isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
+        loaded.strokeColor = first.color(at: 0.8, alpha: 0.75, in: colors)
+        if isShared { loaded.strokeColor = theme.ink(0.65) }
         aheadFill.strokeColor = end.copy(alpha: 0.9)
         knob.borderColor = end
         knob.backgroundColor = end
@@ -205,6 +214,8 @@ final class LabelsLayer: CALayer {
     private func divide() {
         let l = timeline, end = l.width * (window?.boundary ?? 1)
         track.frame = CGRect(x: l.minX, y: l.minY + 34, width: end, height: 2)
+        loaded.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
+        drawnLoaded = nil
         let hidden = window?.run == nil
         for layer in [ahead, aheadFill, mark, markDate] { layer.isHidden = hidden }
         guard !hidden else { return }
@@ -233,6 +244,20 @@ final class LabelsLayer: CALayer {
             divide()
             drawnTo = nil
         }
+        if opacity != Float(moment.captions) { opacity = Float(moment.captions) }
+        if moment.loaded != drawnLoaded {
+            drawnLoaded = moment.loaded
+            let path = CGMutablePath(), step = timeline.width / CGFloat(moment.window?.intervals ?? 1)
+            for range in moment.loaded ?? [] {
+                // A field alone is a short mark.
+                path.move(to: CGPoint(x: max(CGFloat(range.lowerBound) - 0.4, 0) * step, y: 1))
+                path.addLine(to: CGPoint(x: min((CGFloat(range.upperBound) + 0.4) * step, timeline.width), y: 1))
+            }
+            loaded.path = path
+        }
+        // What has played says nothing about what is here, so only one of the two is drawn.
+        fill.isHidden = moment.loaded != nil
+        knob.isHidden = moment.isWaiting
         let forecast = moment.run != nil
         banner.isHidden = !(forecast && needsBanner)
         // Dates are formatted only when something they say has changed, not on every frame.
@@ -246,7 +271,7 @@ final class LabelsLayer: CALayer {
             set(markDate, moment.window?.newest.dayLabel ?? "")
             set(first, moment.window?.oldest.dayLabel ?? "")
             set(last, moment.window?.last.dayLabel ?? "")
-            set(credit, Self.shortCredit)
+            set(credit, "GEOS-FP: NASA Goddard GMAO · \(Self.earthCredit(look)): NASA Earth Observatory")
             set(note, forecast ? Self.experimental : status ?? Self.estimate)
         }
         if drawnTo != snapped {
