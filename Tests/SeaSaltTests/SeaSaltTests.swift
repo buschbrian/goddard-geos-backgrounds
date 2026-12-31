@@ -496,20 +496,24 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 @MainActor @Test func extremesNeverLookWeaker() throws {
     try withFolder { folder in
         let earth = URL(filePath: "Resources/black-marble-2016.jpg"), painter = try Painter(earth: earth, widestGlobe: 200, format: .bgra8Unorm)
-        let size = CGSize(width: 100, height: 100), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        let size = CGSize(width: 400, height: 400), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        // The renderer keeps fields by their time, so each picture needs a time of its own.
+        var time = step
         @MainActor func green(_ species: Species, _ value: Float) throws -> Int {
+            time = time.advanced(by: 1)
             let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString))
             let cells = [Float16](repeating: Float16(value), count: Int(SALT_CELLS))
-            try store.save(cells.withUnsafeBytes { Data($0) }, for: step)
-            let moment = Engine.Moment(species: species, phase: 0, longitude: -150, saltOpacity: 1, pair: (step, step, 0))
+            try store.save(cells.withUnsafeBytes { Data($0) }, for: time)
+            let moment = Engine.Moment(species: species, phase: 0, longitude: -150, saltOpacity: 1, pair: (time, time, 0))
             let data = painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
-            return Int(data[(50 * 100 + 50) * 4 + 1])
+            return Int(data[(Int(size.height - layout.center.y) * 400 + Int(layout.center.x)) * 4 + 1])
         }
         for theme in [Theme.night, .day] {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {
-                    let end = try green(species, species.top), beyond = try green(species, species.top * 4)
+                    let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, species.top * 4)
+                    #expect(abs(end - start) > 40, "\(theme) \(palette) \(species): the field is not in the picture")
                     #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
                 }
             }
