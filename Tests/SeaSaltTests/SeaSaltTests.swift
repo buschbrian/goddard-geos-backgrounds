@@ -1434,7 +1434,9 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(Updater.reason(for: FeedError.badReply("x")).contains("no usable data"))
     #expect(Updater.reason(for: URLError(.timedOut)).contains("not answering"))
     #expect(Updater.reason(for: URLError(.notConnectedToInternet)).contains("No internet"))
-    #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("could not be saved"))
+    #expect(Updater.reason(for: CocoaError(.fileWriteNoPermission)).contains("could not be saved"))
+    #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("disk is nearly full"))
+    #expect(Updater.reason(for: URLError(.serverCertificateUntrusted)).contains("sign-in page"))
 }
 
 /// Paused for weeks, new data keeps arriving but only the days on screen and the newest 17 days stay.

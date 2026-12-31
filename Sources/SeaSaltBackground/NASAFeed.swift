@@ -2,9 +2,12 @@ import Foundation
 import SaltCore
 
 enum FeedError: Error, CustomStringConvertible {
+    /// The server did not send a field: a page, an error, or a reply cut short.
     case badReply(String)
+    /// The server sent this field, and it is no good.
+    case badField(String)
     var description: String {
-        switch self { case .badReply(let what): what }
+        switch self { case .badReply(let what), .badField(let what): what }
     }
 }
 
@@ -47,7 +50,8 @@ struct NASAFeed {
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 90
-        c.timeoutIntervalForResource = 240
+        // Six carbon fields at once on a slow line. A connection that sends nothing ends after 90 seconds anyway.
+        c.timeoutIntervalForResource = 900
         c.httpMaximumConnectionsPerHost = atOnce
         // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.
         c.allowsExpensiveNetworkAccess = false
@@ -55,7 +59,8 @@ struct NASAFeed {
         return URLSession(configuration: c)
     }()
 
-    private static func get(_ address: String, timeout: TimeInterval = 90) async throws -> Data {
+    /// An address and a time limit in seconds. Tests put a server of their own here.
+    var get: @Sendable (String, TimeInterval) async throws -> Data = { address, timeout in
         let (data, response) = try await session.data(for: URLRequest(url: URL(string: address)!, timeoutInterval: timeout))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw FeedError.badReply("NASA's server returned an error")
@@ -63,24 +68,24 @@ struct NASAFeed {
         return data
     }
 
-    static func catalog(of species: Species) async throws -> Catalog {
-        try Catalog(das: String(decoding: await get(base(species) + ".das", timeout: 25), as: UTF8.self), offset: species.timeOffset)
+    func catalog(of species: Species) async throws -> Catalog {
+        try Catalog(das: String(decoding: await get(Self.base(species) + ".das", 25), as: UTF8.self), offset: species.timeOffset)
     }
 
     /// The newest run that covers the 5 days after an analysis field. Nil if NASA has none yet.
-    static func run(of species: Species, after newest: ModelStep, now: Date = .now) async throws -> (ForecastRun, Catalog)? {
-        let today = ModelStep(index: Int(now.timeIntervalSince1970) / ModelStep.seconds)
+    func run(of species: Species, after newest: ModelStep) async throws -> (ForecastRun, Catalog)? {
         for daysAgo in 0...3 {
-            let run = ForecastRun(dayOf: today.advanced(by: -8 * daysAgo))
+            // The latest run that can still meet the analysis starts up to two fields after it. The Mac's clock has no part in this.
+            let run = ForecastRun(dayOf: newest.advanced(by: 2 - 8 * daysAgo))
             // A run that is not there answers with an error page, which is not a catalog.
-            let page = String(decoding: try await get(address(of: run, for: species) + ".das", timeout: 25), as: UTF8.self)
+            let page = String(decoding: try await get(Self.address(of: run, for: species) + ".das", 25), as: UTF8.self)
             if let catalog = try? Catalog(das: page), catalog.covers(run, after: newest) { return (run, catalog) }
         }
         return nil
     }
 
-    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
-        try decode(await get(query(step, of: species, in: catalog, at: address)), of: species, expecting: step)
+    func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
+        try Self.decode(await get(Self.query(step, of: species, in: catalog, at: address), 90), of: species, expecting: step)
     }
 
     /// address is a forecast run's. Without one, the analysis.
@@ -103,8 +108,9 @@ struct NASAFeed {
                             out.bindMemory(to: UInt16.self).baseAddress, &days)
             }
         }
-        guard result == SALT_DECODE_OK else { throw FeedError.badReply("\(step.label) failed its data check") }
-        guard abs(days - step.serverDays) < 0.001 else { throw FeedError.badReply("\(step.label) came back with another date") }
+        guard result != SALT_DECODE_MALFORMED else { throw FeedError.badReply("\(step.label) did not come whole") }
+        guard result == SALT_DECODE_OK else { throw FeedError.badField("\(step.label) failed its data check") }
+        guard abs(days - step.serverDays) < 0.001 else { throw FeedError.badField("\(step.label) came back with another date") }
         return field
     }
 }
@@ -112,10 +118,11 @@ struct NASAFeed {
 /// A named type on purpose. Swift 6.4.4's optimizer zeroes the step if a task group returns this pair as a tuple.
 struct Download: Sendable {
     let step: ModelStep
+    let species: Species
     let result: Result<Data, Error>
 
-    init(_ step: ModelStep, using fetch: (ModelStep) async throws -> Data) async {
-        self.step = step
+    init(_ step: ModelStep, of species: Species = .salt, using fetch: (ModelStep) async throws -> Data) async {
+        (self.step, self.species) = (step, species)
         do { result = .success(try await fetch(step)) } catch { result = .failure(error) }
     }
 }
