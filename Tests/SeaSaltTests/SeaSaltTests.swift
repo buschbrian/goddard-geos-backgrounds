@@ -456,6 +456,36 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     for word in ["aerosol", "optical", "550", "salt", "dust"] { #expect(!words.contains(word), "\(word)") }
 }
 
+@Test func theTwoWiderAerosolLayersSayWhatTheyAre() {
+    let pair = Species.sulfateNitrate, all = Species.allAerosols
+    #expect(pair.variable == "suexttau,niexttau" && all.variable == "totexttau")
+    #expect(pair.top == 0.75 && all.top == 1.5 && pair.hasForecast && all.hasForecast)
+    #expect(pair.method.last == "Assimilates total aerosol depth, not these alone")
+    // The total is what NASA assimilates, so it must not carry the parts' caveat.
+    #expect(all.method.last == "Assimilates observations of this total")
+    for layer in Species.allCases {
+        #expect(Show(rawValue: layer.rawValue)?.species == [layer])
+        #expect(!(layer.method + [layer.name, layer.title, layer.variableNote]).joined().lowercased().contains("pollution"))
+    }
+}
+
+/// More always looks like more: over dark ocean, each step up a scale is lighter, and no layer is fully opaque.
+@Test func everyScaleRisesInLightness() {
+    func light(_ c: [Float]) -> Float {
+        let linear = c[0..<3].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return (0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]) * c[3] + 0.0044 * (1 - c[3])
+    }
+    for species in Species.allCases {
+        var last: Float = 0
+        for i in 0...100 {
+            var c = [Float](repeating: 0, count: 4)
+            salt_color(species.core, salt_scale_value(species.core, Float(i) / 100), &c)
+            #expect(light(c) > last && c[3] < 0.95, "\(species) at \(i)")
+            last = light(c)
+        }
+    }
+}
+
 // MARK: Forecast
 
 private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step is 13:30 that day
@@ -876,6 +906,47 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(draw(9, 10) == bare && draw(10, 12) == bare)
 }
 
+/// Lights of one texel, at a texel to the pixel, look as they would drawn four times as large and averaged down.
+@MainActor @Test func smallLightsDoNotTwinkle() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    var message = [CChar](repeating: 0, count: 512)
+    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
+    defer { salt_renderer_destroy(renderer) }
+    var earth = [UInt8](repeating: 0, count: 1024 * 512 * 4)
+    for y in 0..<512 { for x in 0..<1024 {
+        let lit = x % 5 == 0 && y % 5 == 0
+        for c in 0..<3 { earth[(y * 1024 + x) * 4 + c] = (lit ? [255, 225, 180] : [5, 8, 20])[c] }
+    } }
+    #expect(salt_renderer_set_earth(renderer, earth, 1024, 512))
+    /// Linear green of the middle 100 pixels square, each the mean of its samples.
+    func middle(samples: Int, longitude: Float) throws -> [Double] {
+        let width = 100 * samples
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: width, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        let texture = try #require(device.makeTexture(descriptor: d))
+        var frame = SaltFrame()
+        (frame.centerX, frame.centerY, frame.radius) = (Float(width / 2), Float(width / 2), Float(138 * samples))
+        frame.centerLongitude = longitude
+        salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &frame)
+        var bytes = [UInt8](repeating: 0, count: width * width * 4)
+        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, width), mipmapLevel: 0)
+        var out = [Double](repeating: 0, count: 100 * 100)
+        for y in 0..<width { for x in 0..<width {
+            let c = Double(bytes[(y * width + x) * 4 + 1]) / 255
+            out[(y / samples) * 100 + x / samples] += (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)) / Double(samples * samples)
+        } }
+        return out
+    }
+    func encoded(_ c: Double) -> Double { 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055) }
+    var squares = 0.0
+    for longitude: Float in [0, 0.1, 0.2, 0.3] {
+        let one = try middle(samples: 1, longitude: longitude), many = try middle(samples: 4, longitude: longitude)
+        squares += zip(one, many).reduce(0) { $0 + pow(encoded($1.0) - encoded($1.1), 2) } / 40_000
+    }
+    #expect(squares.squareRoot() < 8)
+}
+
 /// Offline, a look at both layers must not cost the older one the days it has.
 @MainActor @Test func lookingAtBothKeepsAStaleLayersDays() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -1266,4 +1337,81 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     for run in runs { try #require(store.forecast(run)).save(blank, for: run.first) }
     store.pruneForecasts(keeping: [runs[0]])
     #expect(runs.map { store.has(FieldID(step: $0.first, run: $0)) } == [true, false, false, true, true])
+}
+
+/// A layer chosen for the first time gets its window while the globe is turning.
+@MainActor @Test func aLayerArrivingDoesNotJumpTheGlobeOrKeepOldNumbers() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        let engine = Engine(stores: [salt, try FieldStore(species: .dust, folder: folder.appending(path: "none"))])
+        let panels = PanelsLayer(pixelsPerPoint: 1), size = CGSize(width: 1800, height: 1169)
+        panels.place(Layout(size: size, free: CGRect(origin: .zero, size: size)))
+        // The second of its two panels holds the numbers.
+        @MainActor func numbers(_ moment: Engine.Moment) -> Float {
+            panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
+            return panels.sublayers![1].opacity
+        }
+        engine.seek(0.4)
+        #expect(numbers(engine.advance(to: 0)) == 1)
+        engine.show = .dust
+        var last = engine.advance(to: 0)
+        for i in 1...300 { last = engine.advance(to: Double(i) / 60) }
+        #expect(last.species == .dust && last.window == nil && numbers(last) == 0)
+        engine.offer(FieldWindow(newest: step), for: .dust)
+        let next = engine.advance(to: 301.0 / 60)
+        #expect(next.phase < 0.001 && numbers(next) == 1)
+        #expect(abs((next.longitude - last.longitude).remainder(dividingBy: 360)) < 0.1)
+    }
+}
+
+@Test func aScreenIsRebuiltOnlyWhenItsShapeChanges() {
+    let built = ScreenShape(id: 1, frame: CGRect(x: 0, y: 0, width: 1800, height: 1169), visible: CGRect(x: 0, y: 70, width: 1800, height: 1065),
+                            scale: 2, framesPerSecond: 120)
+    var docked = built
+    #expect(docked == built)
+    docked.visible.size.width -= 80
+    #expect(docked != built)
+    #expect(built.widestGlobe == 2338)
+}
+
+/// Black Marble's sea has faint noise near coasts. Only real land may be outlined under vapor.
+@MainActor @Test func noiseAtSeaIsNotOutlined() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    var message = [CChar](repeating: 0, count: 512)
+    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
+    defer { salt_renderer_destroy(renderer) }
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 400, mipmapped: false)
+    d.usage = .renderTarget
+    d.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: d))
+    let cells = [Float16](repeating: 60, count: Int(SALT_CELLS))
+    let (w, h) = (1024, 512)
+    /// Green channel of a vapor globe over a sea of Black Marble's color.
+    func draw(_ change: (inout [UInt8]) -> Void) -> [Int] {
+        var earth = [UInt8](repeating: 255, count: w * h * 4)
+        for i in 0..<w * h { (earth[4 * i], earth[4 * i + 1], earth[4 * i + 2]) = (5, 5, 15) }
+        change(&earth)
+        #expect(salt_renderer_set_earth(renderer, earth, UInt32(w), UInt32(h)))
+        cells.withUnsafeBytes { raw in
+            var frame = SaltFrame()
+            frame.layer = SALT_LAYER_WATER_VAPOR
+            (frame.centerX, frame.centerY, frame.radius, frame.saltOpacity) = (200, 200, 180, 1)
+            frame.fieldA = raw.bindMemory(to: UInt16.self).baseAddress
+            (frame.fieldB, frame.idA, frame.idB) = (frame.fieldA, 1, 2)
+            salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &frame)
+        }
+        var out = [UInt8](repeating: 0, count: 640_000)
+        texture.getBytes(&out, bytesPerRow: 1600, from: MTLRegionMake2D(0, 0, 400, 400), mipmapLevel: 0)
+        return stride(from: 1, to: out.count, by: 4).map { Int(out[$0]) }
+    }
+    func darkened(_ a: [Int], from b: [Int]) -> Int { zip(a, b).filter { $0 < $1 - 8 }.count }
+    let clean = draw { _ in }
+    let noisy = draw { earth in
+        for y in stride(from: 100, to: 400, by: 12) { for x in stride(from: 300, to: 700, by: 12) { earth[4 * (y * w + x) + 1] = 7 } }
+    }
+    let land = draw { earth in
+        for y in 200..<300 { for x in 450..<580 { earth[4 * (y * w + x) + 1] = 14 } }
+    }
+    #expect(darkened(noisy, from: clean) == 0)
+    #expect(darkened(land, from: clean) > 100)
 }

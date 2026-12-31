@@ -143,6 +143,7 @@ final class LabelsLayer: CALayer {
             addSublayer(text)
             return (value, line, text)
         }
+        drawnTo = nil
         if let layout { place(layout) }
     }
 

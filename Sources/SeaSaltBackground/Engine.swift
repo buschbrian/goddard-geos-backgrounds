@@ -134,12 +134,14 @@ final class Engine {
     subscript(species: Species) -> Track { tracks[species]! }
 
     func offer(_ next: FieldWindow, for species: Species) {
-        let before = window
+        let before = window, position = phase * span
         guard tracks[species]!.offer(next), layers.contains(species) else { return }
         if layers.count > 1 {
             align()
             if window == before { return }
         }
+        // The loop restarts. The globe stays where it is.
+        turned = (turned + position).truncatingRemainder(dividingBy: 1)
         phase = 0
     }
 
@@ -180,7 +182,8 @@ final class Engine {
     func advance(to now: CFTimeInterval) -> Moment {
         // Hidden or asleep time does not count, so the loop resumes where it was.
         // A second screen may ask for a slightly earlier moment. Stepping back for it keeps both on time.
-        let elapsed = min(max(now - (lastTime ?? now), -0.05), 0.25)
+        let gap = now - (lastTime ?? now)
+        let elapsed = gap > 0.25 ? 1.0 / 60 : max(gap, -0.05)
         lastTime = now
         if wanted != nil || leaving, paused || opacity < 0.01 {
             keepingDate { change(to: wanted ?? layers) }

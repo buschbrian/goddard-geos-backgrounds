@@ -65,11 +65,6 @@ static float sampleField(texture2d<float> field, float2 cell, float contrast) {
     return max(sum, 0.0);
 }
 
-// Black Marble's sea is one flat color, so any green above it is land.
-static float isLand(texture2d<float> earth, sampler s, float2 uv, float2 dx, float2 dy) {
-    return smoothstep(0.0017, 0.0026, earth.sample(s, uv, gradient2d(dx, dy)).g);
-}
-
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
 static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, texture2d<float> before,
                        texture2d<float> after, constant Uniforms &u, float hasMotion, float2 cell, float2 across) {
@@ -97,6 +92,12 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     return sum / float(taps);
 }
 
+// A fixed half-step of noise hides banding in the dark gradients.
+static float4 encodeColor(float3 color, float noise, float colorStep) {
+    float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
+    return float4(encoded + noise * colorStep, 1.0);
+}
+
 fragment float4 globe(Varying in [[stage_in]],
                       constant Uniforms &u [[buffer(0)]],
                       texture2d<float> earth [[texture(0)]],
@@ -111,7 +112,8 @@ fragment float4 globe(Varying in [[stage_in]],
                       texture2d<float> secondRamp [[texture(9)]],
                       texture2d<float> secondMotion [[texture(10)]],
                       texture2d<float> secondBefore [[texture(11)]],
-                      texture2d<float> secondAfter [[texture(12)]]) {
+                      texture2d<float> secondAfter [[texture(12)]],
+                      texture2d<float> land [[texture(13)]]) {
     float2 p = (in.position.xy - u.center) / u.radius;
     p.y = -p.y;
     float r = length(p);
@@ -126,6 +128,9 @@ fragment float4 globe(Varying in [[stage_in]],
 
     float edge = 1.0 / u.radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
+    // No pixel of this quad touches the globe: only the glow is left.
+    if (r > 1.0 + 3.0 * edge) return encodeColor(color, noise, u.colorStep);
 
     // Derivatives need every pixel of a quad to run this, so clamp to the disc instead of branching.
     float2 q = p * min(1.0, 0.9999 / max(r, 1e-4));
@@ -144,12 +149,17 @@ fragment float4 globe(Varying in [[stage_in]],
     dx.x -= round(dx.x);
     dy.x -= round(dy.x);
     constexpr sampler es(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
-    float3 surface = earth.sample(es, uv, gradient2d(dx, dy)).rgb;
-    // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
-    float bright = dot(surface, float3(0.2126, 0.7152, 0.0722));
-    float lit = smoothstep(0.035, 0.16, bright);
-    surface = mix(bright * float3(0.55, 0.95, 1.90), surface, max(lit, 0.08));
-    surface = surface * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056);
+    // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
+    float3 surface = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
+        float3 texel = earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb;
+        // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
+        float bright = dot(texel, float3(0.2126, 0.7152, 0.0722));
+        float lit = smoothstep(0.035, 0.16, bright);
+        texel = mix(bright * float3(0.55, 0.95, 1.90), texel, max(lit, 0.08));
+        surface += 0.25 * (texel * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056));
+    }
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
@@ -181,10 +191,9 @@ fragment float4 globe(Varying in [[stage_in]],
         surface = mix(surface, body, cover);
         haze = cover;
         if (u.coast > 0.0) {
-            float2 h = dx * 1.8, v = dy * 1.8;
-            float4 around = float4(isLand(earth, es, uv + h, dx, dy), isLand(earth, es, uv - h, dx, dy),
-                                   isLand(earth, es, uv + v, dx, dy), isLand(earth, es, uv - v, dx, dy));
-            float line = max(abs(around.x - around.y), abs(around.z - around.w));
+            // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
+            float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+            float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
             surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
         }
     }
@@ -199,8 +208,6 @@ fragment float4 globe(Varying in [[stage_in]],
     color = mix(color, surface, coverage);
 
     // A fixed half-step of noise hides banding in the dark gradients.
-    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
-    float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
-    return float4(encoded + noise * u.colorStep, 1.0);
+    return encodeColor(color, noise, u.colorStep);
 }
 )MSL";

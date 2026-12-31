@@ -3,6 +3,25 @@ import IOKit.ps
 import Network
 import ServiceManagement
 
+/// What a wallpaper is built from. macOS also reports a screen change when none of this has changed.
+struct ScreenShape: Equatable {
+    var id: UInt32
+    var frame: CGRect
+    var visible: CGRect
+    var scale: CGFloat
+    var framesPerSecond: Int
+
+    /// The globe's largest width in pixels, which sets the size of the earth picture.
+    var widestGlobe: CGFloat { min(frame.width, frame.height) * scale }
+}
+
+extension ScreenShape {
+    init(_ screen: NSScreen) {
+        self.init(id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0,
+                  frame: screen.frame, visible: screen.visibleFrame, scale: screen.backingScaleFactor, framesPerSecond: screen.maximumFramesPerSecond)
+    }
+}
+
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let speeds: [(name: String, seconds: Double)] = [
@@ -11,6 +30,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = UserDefaults.standard
     private var engine: Engine!
     private var painter: Painter!
+    private var widestGlobe: CGFloat = 2000
+    private var shapes: [ScreenShape] = []
     private var updater: Updater!
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
@@ -22,8 +43,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
-            let widest = NSScreen.screens.map { min($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 2000
-            painter = try Painter(earth: Self.earth, widestGlobe: widest)
+            widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
+            painter = try Painter(earth: Self.earth, widestGlobe: widestGlobe)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Sea Salt Background could not start"
@@ -67,11 +88,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func rebuild() {
+        let now = NSScreen.screens.map { ScreenShape($0) }
+        guard wallpapers.isEmpty || now != shapes else { return }
+        shapes = now
+        // A wider screen than any before needs a larger earth picture, or the lights are soft.
+        if let widest = now.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, widestGlobe: widest) {
+            (painter, widestGlobe) = (larger, widest)
+        }
         let first = wallpapers.isEmpty
         wallpapers.forEach { $0.close() }
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        // A window made while covered is never told so, and would draw unseen.
+        wallpapers.forEach { $0.visibilityChanged() }
         matchPower()
     }
 
@@ -169,15 +199,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "About the data"
         alert.informativeText = """
-        NASA GEOS Forward Processing (GEOS-FP). Salt and dust: tavg3_2d_aer_Nx, SSEXTTAU and DUEXTTAU, optical depth at 550 nm, three-hour averages. Carbon: the same collection, OCEXTTAU plus BCEXTTAU plus BREXTTAU, organic, black and brown carbon optical depth. It comes from fire smoke, plants and pollution, so it is not all smoke. Water vapor: inst3_2d_asm_Nx, TQV, total water vapor in the air column in kg/m², instants three hours apart. All are output of a model that takes in observations, not measurements.
+        NASA GEOS Forward Processing (GEOS-FP). Salt and dust: tavg3_2d_aer_Nx, SSEXTTAU and DUEXTTAU, optical depth at 550 nm, three-hour averages. Carbon: the same collection, OCEXTTAU plus BCEXTTAU plus BREXTTAU, organic, black and brown carbon optical depth. It comes from fire smoke, plants and pollution, so it is not all smoke. Sulfate and nitrate: SUEXTTAU plus NIEXTTAU, which come from people and from nature. All aerosols: TOTEXTTAU, the total of every kind. Water vapor: inst3_2d_asm_Nx, TQV, total water vapor in the air column in kg/m², instants three hours apart. All are output of a model that takes in observations, not measurements.
 
         The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt, dust, vapor or carbon moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
 
-        Include Forecast adds 5 days of salt, dust or carbon after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only. The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.
+        Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only. The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.
 
-        Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Salt, dust and carbon use square-root scales. Shown together, salt and dust share one cube-root scale, where equal position on the two color bars means equal amounts and overlapping color is an average of the two. Water vapor uses a linear scale that is clear below \(String(format: "%g", Species.vapor.bottom)) kg/m². Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust, \(String(format: "%g", Species.carbon.top)) for carbon and \(String(format: "%g", Species.vapor.top)) kg/m² for vapor, the color only gets slightly lighter. Coastlines are darkened in the water vapor view and in salt and dust together, where color can hide the land. On the shared scale it stops changing at \(String(format: "%g", Species.sharedTop)).
+        Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(String(format: "%g", Species.vapor.bottom)) kg/m². The others use square-root scales. Shown together, salt and dust share one cube-root scale, where equal position on the two color bars means equal amounts and overlapping color is an average of the two. Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust, \(String(format: "%g", Species.carbon.top)) for carbon, \(String(format: "%g", Species.sulfateNitrate.top)) for sulfate and nitrate, \(String(format: "%g", Species.allAerosols.top)) for all aerosols and \(String(format: "%g", Species.vapor.top)) kg/m² for vapor, the color only gets slightly lighter. Coastlines are darkened in the water vapor view and in salt and dust together, where color can hide the land. On the shared scale it stops changing at \(String(format: "%g", Species.sharedTop)).
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
