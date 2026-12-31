@@ -122,13 +122,17 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         CATransaction.commit()
     }
 
-    /// The slowest speed looks the same with fewer frames. onBattery holds a 120 Hz screen to 60.
-    func setFrameRate(saving onBattery: Bool) {
-        let slow = engine.secondsPerDay > 20
-        let rate: Float = if ProcessInfo.processInfo.isLowPowerModeEnabled { slow ? 15 : 30 }
-            else if slow { 30 }
-            else if onBattery { 60 }
-            else { (window.screen?.maximumFramesPerSecond ?? 60) >= 120 ? 120 : 60 }
+    /// Every frame a fast screen can show. The slowest speed looks the same with fewer.
+    nonisolated static func framesPerSecond(screen: Int, slow: Bool, saving: Bool, lowPower: Bool) -> Float {
+        if lowPower { return slow ? 15 : 30 }
+        if slow { return 30 }
+        return screen >= 120 && !saving ? Float(screen) : 60
+    }
+
+    /// Saving holds a fast screen to about 60.
+    func setFrameRate(saving: Bool) {
+        let rate = Self.framesPerSecond(screen: window.screen?.maximumFramesPerSecond ?? 60, slow: engine.secondsPerDay > 20,
+                                        saving: saving, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
         link?.preferredFrameRateRange = frameRate
     }

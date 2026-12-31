@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsPanels = true, showsEvents = false, hasEvents = true, opensAtLogin = false
+    var showsPlaces = true, showsPanels = true, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -171,6 +171,7 @@ struct MenuContents {
                     item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
                     item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n", tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
                     item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe),
+                    item("Smoothest Motion on Battery", #selector(App.toggleFullRate), on: fullRateOnBattery),
                     heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
                 submenu("Data", [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),

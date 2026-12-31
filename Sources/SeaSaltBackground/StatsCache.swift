@@ -50,7 +50,8 @@ final class StatsCache {
     }
 
     private func keep(_ stats: SaltStats?, for id: FieldID) {
-        guard let stats else { return }
+        // Not worked out, it is tried again with the next field that arrives.
+        guard let stats else { asked.remove(id); return }
         if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
         revision += 1
     }

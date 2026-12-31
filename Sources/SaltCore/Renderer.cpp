@@ -198,10 +198,13 @@ struct SaltRenderer {
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
         color->setTexture(target);
-        color->setLoadAction(MTL::LoadActionDontCare);
+        auto *state = pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0);
+        color->setLoadAction(state ? MTL::LoadActionDontCare : MTL::LoadActionClear);
         color->setStoreAction(MTL::StoreActionStore);
         auto *encoder = buffer->renderCommandEncoder(pass);
-        encoder->setRenderPipelineState(pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0));
+        // A look the GPU refused is an empty picture, not a crash.
+        if (!state) return encoder->endEncoding();
+        encoder->setRenderPipelineState(state);
         if (f.style.look == SALT_LOOK_NIGHT && f.globe == SALT_GLOBE_LIGHTS) encoder->setFragmentTexture(earth.get(), 0);
         encoder->setFragmentTexture(land.get(), 13);
         u.hasMotion = bind(encoder, pools[0], f, hasSalt, f.style, 1);

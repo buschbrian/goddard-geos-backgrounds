@@ -107,3 +107,12 @@ private let window = FieldWindow(newest: newest)
     #expect(FieldStore.step(for: URL(filePath: "/x/20261215_1330.f16"))?.fileName == "20261215_1330.f16")
     #expect(FieldStore.step(for: URL(filePath: "/x/20261215_1330.f32")) == nil)
 }
+
+@Test func aFastScreenGetsEveryFrame() {
+    func rate(_ screen: Int, slow: Bool = false, saving: Bool = false, lowPower: Bool = false) -> Float {
+        Wallpaper.framesPerSecond(screen: screen, slow: slow, saving: saving, lowPower: lowPower)
+    }
+    #expect([60, 120, 144].map { rate($0) } == [60, 120, 144])
+    #expect([60, 120, 144].map { rate($0, saving: true) } == [60, 60, 60])
+    #expect(rate(144, slow: true) == 30 && rate(144, lowPower: true) == 30 && rate(144, slow: true, lowPower: true) == 15)
+}

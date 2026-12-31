@@ -169,7 +169,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func matchPower() {
         let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
-        let saving = source == kIOPMBatteryPowerKey || ProcessInfo.processInfo.isLowPowerModeEnabled
+        let saving = source == kIOPMBatteryPowerKey && !settings.bool(forKey: "fullRateOnBattery")
         wallpapers.forEach { $0.setFrameRate(saving: saving) }
     }
 
@@ -190,7 +190,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"),
                      showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), opensAtLogin: SMAppService.mainApp.status == .enabled)
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -245,6 +245,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func setSpeed(_ item: NSMenuItem) {
         engine.secondsPerDay = MenuContents.speeds[item.tag].seconds
         settings.set(engine.secondsPerDay, forKey: "secondsPerDay")
+        matchPower()
+    }
+
+    @objc func toggleFullRate() {
+        settings.set(!settings.bool(forKey: "fullRateOnBattery"), forKey: "fullRateOnBattery")
         matchPower()
     }
 

@@ -51,8 +51,9 @@ struct NASAFeed {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/\(species.collection)/\(species.collection).\(run.name)"
     }
 
-    /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three, and each was as quick. Browsers use six.
-    static let atOnce = 6
+    /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three,
+    /// and ten took about half as many again as six, with none refused.
+    static let atOnce = 10
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral

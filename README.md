@@ -93,11 +93,12 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 | Statistics | `Sources/SaltCore/Stats.cpp` |
 | NASA catalog and requests | `Sources/SeaSaltBackground/NASAFeed.swift` |
 | Loop timing | `Sources/SeaSaltBackground/Engine.swift` |
-| Checks for new data and downloads | `Sources/SeaSaltBackground/Updater.swift` |
+| Checks for new data and downloads | `Updater.swift`, `Track.swift`, `FieldStore.swift` |
+| Storms and wildfires | `Events.swift`, `EventsLayer.swift` |
 | Desktop window and labels | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift`, `PlacesLayer.swift` |
 | Menu, About window and icon | `App.swift`, `Menu.swift`, `About.swift`, `Icon.swift`, `tools/icon.sh` |
 
-The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second, or up to 120 on power where the screen allows it, and fewer at the slowest speed or in Low Power Mode. It stops while windows cover the desktop.
+The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. On power the app draws every frame the screen can show, such as 120 or 144 a second. On battery it holds a fast screen to 60 or 72, unless Smoothest Motion on Battery is on under Playback. The slowest speed gets 30, and Low Power Mode 30 or 15. It stops while windows cover the desktop.
 
 `./test.sh` runs the tests on the optimized build. Swift 6.4.4 has an optimizer bug that debug builds hide.
 
