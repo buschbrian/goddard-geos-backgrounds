@@ -8,12 +8,12 @@ The idea and the look start from [a sea salt globe that Matt Mullin posted](http
 
 ## Run it
 
-You need an Apple silicon Mac with macOS 14 or later, and Xcode 26 or later.
+You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
 
     ./make-app.sh
     open "build/Sea Salt Background.app"
 
-The first run downloads about 450 MB from NASA's public server, which took a few minutes in our test. The globe appears right away and the salt follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
+The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the salt follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
 A globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
@@ -50,7 +50,7 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 ### Try another variable
 
-Dust (`DUEXTTAU`) and the other optical depths in the same collection share this grid. Change the variable name in `NASAFeed.swift` and in the header check in `Field.cpp`. Then set the scale and colors in `Field.cpp` and `Shaders.hpp`, and the wording in the labels, panels and About text. Move the stored fields out of the way first, because file names hold only the date.
+Dust (`DUEXTTAU`) and the other optical depths in the same collection share this grid. Change the variable name in `NASAFeed.swift` and in the header check in `Field.cpp`. Then set the scale and colors in `Field.cpp`, `Renderer.cpp` and `Shaders.hpp`, and the wording in the labels, panels and About text. Move the stored fields out of the way first, because file names hold only the date.
 
 ### Draw a still
 
