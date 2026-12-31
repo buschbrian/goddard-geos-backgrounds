@@ -96,7 +96,7 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 The menu's Layers list picks sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, rain and snow, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only once it is chosen: about 450 MB the first time (900 MB for sulfate and nitrate, which has two variables, and 1.4 GB for carbon, which has three), and about 225 MB of disk per layer. Taking turns loads every layer, about 4.5 GB.
 
-![Four globes: sea salt in neon blue, water vapor from blue to yellow, carbon from purple to yellow with outlined coasts, and sea salt in teal and navy on a cream page.](docs/looks.jpg)
+![Four globes: sea salt in neon blue, water vapor in violet, carbon in red with outlined coasts, and sea salt in blue on a cream page.](docs/looks.jpg)
 
 ![The same globe centered on Africa, with orange and gold dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
 
