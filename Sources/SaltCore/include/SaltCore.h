@@ -60,6 +60,7 @@ typedef struct {
     const uint16_t *fieldB;
     const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
     const uint16_t *motionBefore, *motionAfter;   // neighboring movements that curve the path; may be NULL
+    int64_t idMotion, idBefore, idAfter;          // identity of each movement, like idA
 } SaltFrame;
 
 // device is an id<MTLDevice>. On failure returns NULL and writes a message.

@@ -4,9 +4,10 @@ import SaltCore
 /// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
-    private var mean, peak, place, share, range, variable, assimilates: CATextLayer!
+    private var mean, peak, place, share, range, variable, assimilates, length, field, note: CATextLayer!
     private let line = CAShapeLayer(), marker = CALayer()
     private var drawn: (species: Species, step: ModelStep, window: FieldWindow, revision: Int)?
+    private static let computed = "Computed by this app, area-weighted"
     private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
 
     init(pixelsPerPoint: CGFloat) {
@@ -45,6 +46,7 @@ final class PanelsLayer: CALayer {
             _ = text(row.0, in: data, height: 240, y: y, alpha: 0.72)
             let value = text(row.1, in: data, height: 240, y: y, x: 80)
             if row.0 == "Variable" { variable = value }
+            if row.0 == "Window" { length = value }
         }
         rule(in: data, height: 240, y: 169)
         heading("HOW IT IS MADE", in: data, height: 240, y: 177)
@@ -53,7 +55,7 @@ final class PanelsLayer: CALayer {
             assimilates = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
         }
 
-        heading("THIS FIELD", in: statistics, height: 190, y: 0)
+        field = text("THIS FIELD", in: statistics, height: 190, y: 0, size: 11, weight: .semibold, alpha: 0.72)
         func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> CATextLayer {
             _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
             return text("", in: statistics, height: 190, y: y, x: 100, size: size, weight: .medium, alpha: 0.94, align: .right)
@@ -65,7 +67,7 @@ final class PanelsLayer: CALayer {
         rule(in: statistics, height: 190, y: 98)
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
         range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
-        _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
+        note = text(Self.computed, in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
 
         line.fillColor = nil
         line.lineWidth = 1.2
@@ -107,15 +109,17 @@ final class PanelsLayer: CALayer {
         if drawn?.species != moment.species { show(moment.species) }
         guard !statistics.isHidden, let window = moment.window else { return }
         stats.prepare(window)
-        let pair = window.bracket(at: moment.phase)
-        let step = pair.mix < 0.5 ? pair.a : pair.b
+        let shown = window.shown(at: moment.phase), step = shown.step
         if let drawn, drawn == (moment.species, step, window, stats.revision) { return }
         drawn = (moment.species, step, window, stats.revision)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let now = stats.values[step]
+        let now = stats.value(shown)
+        field.string = shown.run == nil ? "THIS FIELD" : "THIS FORECAST FIELD"
+        length.string = "136 fields, 17 days" + (window.run == nil ? "" : ", then 5 of forecast")
+        note.string = window.run == nil ? Self.computed : "Area-weighted by this app. Line is analysis only"
         mean.string = now.map { String(format: "%.4f", $0.mean) } ?? "—"
         peak.string = now.map { String(format: "%.3f", $0.max) } ?? "—"
         place.string = now.map {
@@ -147,8 +151,9 @@ final class PanelsLayer: CALayer {
             open = true
         }
         line.path = path
-        marker.isHidden = now == nil
-        if let now {
+        // The line is analysis only, so a forecast field has no place on it.
+        marker.isHidden = now == nil || shown.run != nil
+        if let now, shown.run == nil {
             let p = point(window.oldest.distance(to: step), now.mean)
             marker.frame = CGRect(x: p.x - 3, y: Self.sparkline.minY + p.y - 3, width: 6, height: 6)
         }

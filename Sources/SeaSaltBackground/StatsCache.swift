@@ -6,9 +6,11 @@ import SaltCore
 final class StatsCache {
     private let store: FieldStore
     private let queue = DispatchQueue(label: "sea-salt.statistics", qos: .utility)
-    private var asked: Set<ModelStep> = []
+    private var asked: Set<FieldID> = []
     private var last: (window: FieldWindow, stored: Int)?
+    /// Analysis only. Forecast fields are kept apart, so they cannot reach the 17-day numbers.
     private(set) var values: [ModelStep: SaltStats] = [:]
+    private var forecasts: [FieldID: SaltStats] = [:]
     private(set) var revision = 0
 
     init(store: FieldStore) { self.store = store }
@@ -20,30 +22,35 @@ final class StatsCache {
         return stats
     }
 
+    func value(_ id: FieldID) -> SaltStats? { id.run == nil ? values[id.step] : forecasts[id] }
+
+    private func fields(in window: FieldWindow) -> [FieldID] { window.steps.map(window.id) + window.forecast }
+
     func prepare(_ window: FieldWindow) {
-        guard last?.window != window || last?.stored != store.available.count else { return }
-        last = (window, store.available.count)
-        for step in window.steps where store.available.contains(step) && !asked.contains(step) {
-            asked.insert(step)
-            let file = store.folder.appending(path: step.fileName)
+        let stored = store.available.count + (window.run.flatMap(store.forecast)?.available.count ?? 0)
+        guard last?.window != window || last?.stored != stored else { return }
+        last = (window, stored)
+        for id in fields(in: window) where store.has(id) && !asked.contains(id) {
+            guard let file = store.file(id) else { continue }
+            asked.insert(id)
             queue.async {
                 let stats = autoreleasepool { Self.compute(file) }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(stats, for: step) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(stats, for: id) } }
             }
         }
     }
 
     /// For stills, which cannot wait.
     func computeNow(_ window: FieldWindow) {
-        for step in window.steps where store.available.contains(step) {
-            asked.insert(step)
-            keep(Self.compute(store.folder.appending(path: step.fileName)), for: step)
+        for id in fields(in: window) where store.has(id) {
+            asked.insert(id)
+            keep(store.file(id).flatMap(Self.compute), for: id)
         }
     }
 
-    private func keep(_ stats: SaltStats?, for step: ModelStep) {
+    private func keep(_ stats: SaltStats?, for id: FieldID) {
         guard let stats else { return }
-        values[step] = stats
+        if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
         revision += 1
     }
 }

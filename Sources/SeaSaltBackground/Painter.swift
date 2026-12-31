@@ -49,11 +49,16 @@ final class Painter {
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
         f.centerLatitude = -14
         f.saltOpacity = Float(moment.saltOpacity)
-        let a = moment.pair.flatMap { store.field($0.a) }, b = moment.pair.flatMap { store.field($0.b) }
+        func field(_ step: ModelStep) -> NSData? { store.field(moment.window?.id(step) ?? FieldID(step: step)) }
+        let a = moment.pair.flatMap { field($0.a) }, b = moment.pair.flatMap { field($0.b) }
         if let pair = moment.pair, let a, let b {
             f.mix = Float(pair.mix)
-            f.idA = Int64(pair.a.index)
-            f.idB = Int64(pair.b.index)
+            let window = moment.window ?? FieldWindow(newest: pair.b)
+            f.idA = window.id(pair.a).number
+            f.idB = window.id(pair.b).number
+            f.idMotion = window.pair(pair.a).number
+            f.idBefore = window.pair(pair.a.advanced(by: -1)).number
+            f.idAfter = window.pair(pair.b).number
             f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
             f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
             f.motion = moment.path?.across?.bytes.assumingMemoryBound(to: UInt16.self)

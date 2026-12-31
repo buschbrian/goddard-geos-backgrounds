@@ -14,6 +14,11 @@ struct Catalog: Equatable {
     let count: Int
     var newest: ModelStep { first.advanced(by: count - 1) }
 
+    /// The run starts when its name says, and has every field from the next one on.
+    func covers(_ run: ForecastRun, after analysis: ModelStep) -> Bool {
+        first == run.first && first <= analysis.advanced(by: 1) && newest >= analysis.advanced(by: FieldWindow.forecastCount)
+    }
+
     init(das: String) throws {
         guard let block = das.firstMatch(of: /\n\s*time \{(.*?)\}/.dotMatchesNewlines())?.1,
               let size = block.firstMatch(of: /grads_size "(\d+)"/).flatMap({ Int($0.1) }), size > 0,
@@ -29,6 +34,9 @@ struct Catalog: Equatable {
 
 struct NASAFeed {
     static let base = "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx"
+
+    private static let forecasts = "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/tavg3_2d_aer_Nx/tavg3_2d_aer_Nx."
+    static func address(of run: ForecastRun) -> String { forecasts + run.name }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -53,7 +61,19 @@ struct NASAFeed {
         try Catalog(das: String(decoding: await get(base + ".das", timeout: 25), as: UTF8.self))
     }
 
-    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog) async throws -> Data {
+    /// The newest run that covers the 5 days after an analysis field. Nil if NASA has none yet.
+    static func run(after newest: ModelStep, now: Date = .now) async throws -> (ForecastRun, Catalog)? {
+        let today = ModelStep(index: Int(now.timeIntervalSince1970) / ModelStep.seconds)
+        for daysAgo in 0...3 {
+            let run = ForecastRun(dayOf: today.advanced(by: -8 * daysAgo))
+            // A run that is not there answers with an error page, which is not a catalog.
+            let page = String(decoding: try await get(address(of: run) + ".das", timeout: 25), as: UTF8.self)
+            if let catalog = try? Catalog(das: page), catalog.covers(run, after: newest) { return (run, catalog) }
+        }
+        return nil
+    }
+
+    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at base: String = base) async throws -> Data {
         let t = catalog.first.distance(to: step)
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
         let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"

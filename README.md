@@ -15,13 +15,27 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
 
 The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the salt follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
-A globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
+A globe icon in the menu bar has pause, forecast, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
 ## What it shows
 
 - **Data:** `SSEXTTAU` from `tavg3_2d_aer_Nx`, 136 three-hourly fields, on a fixed square-root color scale from 0 to 0.25.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
 - **Time:** each field is exact at its own time. Between fields the app estimates how the salt moved and slides both fields along that path.
+- **Forecast:** off unless you choose Include Forecast in the menu. See below.
+
+## Include Forecast
+
+This adds 5 days (40 fields) after the newest analysis, from NASA's GEOS-FP forecast. NASA says: "Forecasts using the GEOS system are experimental and are produced for research purposes only. Use of these forecasts for purposes other than research is not recommended."
+
+- **On screen:** the word Forecast, the time the run started, the time the field is for, a dashed timeline with a mark where the analysis ends, and a hollow marker. The label changes as soon as any forecast field starts to show.
+- **One run:** all forecast fields in a loop come from one run that starts at 00 UTC. That is the run that reaches 10 days. The 12 UTC run ends 5 days after its start, so it cannot give 5 days past an analysis that is newer than that start. A newer run waits for the loop to restart.
+- **Kept apart:** each run has its own folder, `forecast/20261231_00` inside the layer's folder. Once an analysis exists for an hour, the next loop uses it and the forecast field is deleted.
+- **No gap:** if the run does not carry on from the newest analysis, no forecast is shown.
+- **Numbers:** the 17-day line and range use analysis only. A forecast field's own numbers are headed This Forecast Field.
+- **Speed:** the salt and the globe move as before, so the loop is longer: about 5 minutes 11 seconds at the 4-minute setting.
+- **Where they join:** there is no fade. On December 31, 2026, the step from the last analysis to the first forecast field was 0.0155 (area-weighted root mean square), and ordinary 3-hour steps were about 0.0152. With a run a day older it was at most 0.0168. The motion across the join is an estimate between two model fields, as everywhere else.
+- **Download:** about 130 MB for each layer when a new run arrives, once a day, and then one 3 MB field for each new analysis field.
 
 ## How far to trust it
 
@@ -56,7 +70,7 @@ Dust (`DUEXTTAU`) and the other optical depths in the same collection share this
 
     "build/Sea Salt Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
-The last number is the point in the loop, from 0 to 1.
+The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk.
 
 ## Facts shown on screen
 
@@ -66,10 +80,12 @@ The last number is the point in the loop, from 0 to 1.
 | `tavg3_2d_aer_Nx`, three-hour time averages, 1152 x 721, `SSEXTTAU` sea salt optical depth, dimensionless | Same, sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
 | `SSEXTTAU` is at 550 nm | [File Specification 1.2](https://gmao.gsfc.nasa.gov/pubs/docs/Lucchesi1203.pdf). Version 2.0 does not restate the wavelength for this variable |
 | Total aerosol optical depth at 550 nm is assimilated (neural net retrievals from satellite images, and AERONET). The satellite source was MODIS. NASA announced a change to VIIRS on NOAA-20, tentatively set for November 18, 2026. This project has not confirmed that it took place | [GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf); File Specification 2.0, section 1; [GMAO upgrade notice](https://gmao.gsfc.nasa.gov/geos-system-news/aerosol-updates-in-the-geos-fp-upgrade-to-geos-5445/) |
+| GEOS forecasts are experimental and for research | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/), notice marked Important |
+| Forecast runs: 81 fields from 00 UTC, 41 from 12 UTC, 11 from 06 and 18 UTC, the first centered 90 minutes before the start | [Server listing](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/tavg3_2d_aer_Nx), read December 31, 2026 |
 | Data acknowledgement wording | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) |
 | Lights image credit | [Night Light Maps Open Up New Applications](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/) |
 
-The window of 136 fields is this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
+The window of 136 fields and the 40 forecast fields are this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
 
 ## Credit and license
 

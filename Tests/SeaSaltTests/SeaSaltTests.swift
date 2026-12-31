@@ -312,3 +312,270 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     _ = picture(shared, salt)
     #expect(picture(shared, dust) == picture(alone, dust))
 }
+
+// MARK: Forecast
+
+private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step is 13:30 that day
+
+@MainActor private func save(_ run: ForecastRun, into store: FieldStore, after newest: ModelStep, value: Float16 = 0.2, skipping: Set<Int> = []) throws {
+    let field = [Float16](repeating: value, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+    for i in 1...FieldWindow.forecastCount where !skipping.contains(i) { try store.forecast(run)!.save(field, for: newest.advanced(by: i)) }
+}
+
+@MainActor private func withFolder(_ body: @MainActor (URL) throws -> Void) rethrows {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try body(folder)
+}
+
+/// Runs to the end of the loop and just past it.
+@MainActor private func restart(_ engine: Engine, at time: Double) -> Engine.Moment {
+    engine.seek(0.99999)
+    _ = engine.advance(to: time)
+    return engine.advance(to: time + 0.2)
+}
+
+@Test func readsForecastRuns() throws {
+    #expect(run.name == "20261215_00" && run.label == "15 Dec 2026  00:00 UTC")
+    #expect(ForecastRun(name: "20261215_00") == run)
+    #expect(ForecastRun(name: "20261215_12") == nil && ForecastRun(name: ".DS_Store") == nil)
+    // The time block NASA served for this run on 31 Dec 2026.
+    let das = "Attributes {\n    time {\n        String grads_size \"81\";\n        String grads_min \"22:30z30dec2026\";\n        String grads_step \"180mn\";\n    }\n}"
+    let catalog = try Catalog(das: das), served = ForecastRun(name: "20261231_00")!
+    let analysis = served.first.advanced(by: 3)
+    #expect(analysis.label == "31 Dec 2026  07:30 UTC")
+    #expect(catalog.covers(served, after: analysis))
+    #expect(!catalog.covers(run, after: analysis), "another run's name")
+    #expect(!catalog.covers(served, after: served.first.advanced(by: -2)), "a gap after the analysis")
+    #expect(catalog.covers(served, after: served.first.advanced(by: 40)) && !catalog.covers(served, after: served.first.advanced(by: 41)))
+}
+
+@Test func theForecastFollowsTheAnalysisWithoutAGap() {
+    let w = FieldWindow(newest: step, run: run)
+    #expect(w.steps.count == 136 && w.forecast.count == 40 && w.oldest.distance(to: w.last) == 175)
+    #expect(w.steps.allSatisfy { w.id($0).run == nil } && w.forecast.allSatisfy { $0.run == run })
+    #expect(w.forecast[0].step == step.advanced(by: 1))
+    for phase in stride(from: 0.0, through: 1.0, by: 0.001) {
+        let p = w.bracket(at: phase)
+        #expect(p.a.distance(to: p.b) == 1 && p.a >= w.oldest && p.b <= w.last && (0...1).contains(p.mix))
+        // Any forecast on screen is called a forecast.
+        #expect((w.shown(at: phase).run != nil) == (p.a > step || p.b > step && p.mix > 0))
+    }
+    #expect(w.shown(at: w.boundary - 1e-6).step == step && w.shown(at: w.boundary + 1e-6).step == step.advanced(by: 1))
+    // The same hour from an analysis, a run and a newer run are three fields, to the renderer too.
+    let newer = ForecastRun(dayOf: step.advanced(by: 8)), next = step.advanced(by: 1)
+    let ids = [FieldID(step: next), FieldID(step: next, run: run), FieldID(step: next, run: newer)]
+    #expect(Set(ids.map(\.number)).count == 3)
+    let pairs = [FieldWindow(newest: step.advanced(by: 2)), FieldWindow(newest: next), FieldWindow(newest: step), w, FieldWindow(newest: next, run: run), FieldWindow(newest: step, run: newer)]
+    #expect(pairs[3].pair(step).number != pairs[1].pair(step).number && pairs[3].pair(step).number != pairs[5].pair(step).number)
+    #expect(pairs[3].pair(next).number != pairs[4].pair(next).number && pairs[4].pair(next).number != pairs[0].pair(next).number)
+}
+
+@MainActor @Test func forecastsNeverMixWithAnalysis() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        try save(run, into: store, after: step)
+        let next = step.advanced(by: 1)
+        #expect(!store.available.contains(next) && !store.has(FieldID(step: next)) && store.has(FieldID(step: next, run: run)))
+        #expect(store.bestWindow == FieldWindow(newest: step))
+        // An analysis for the same hour is another file, and it is the one shown.
+        try store.save([Float16](repeating: 0.3, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: next)
+        @MainActor func first(_ id: FieldID) -> Float16 { store.field(id)!.bytes.load(as: Float16.self) }
+        #expect(first(FieldID(step: next)) == 0.3 && first(FieldID(step: next, run: run)) == 0.2)
+        #expect(FieldWindow(newest: next, run: run).id(next).run == nil)
+
+        // Numbers: a forecast field has its own, and the 17 days have none of them.
+        let window = FieldWindow(newest: step, run: run)
+        let stats = StatsCache(store: store)
+        stats.computeNow(window)
+        #expect(stats.values.count == 136 && stats.values.keys.allSatisfy { $0 <= step })
+        #expect(stats.values.values.allSatisfy { abs($0.mean - 0.1) < 1e-3 })
+        #expect(abs(stats.value(window.forecast[0])!.mean - 0.2) < 1e-3 && stats.value(FieldID(step: next)) == nil)
+    }
+}
+
+@MainActor @Test func aForecastMustMeetTheAnalysis() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        let plain = FieldWindow(newest: step)
+        #expect(store.withForecast(plain) == plain, "no run yet")
+        try save(run, into: store, after: step, skipping: [1])
+        #expect(store.withForecast(plain) == plain, "the field after the analysis is missing")
+        #expect(Engine(stores: [store], includesForecast: true).window == plain)
+        let older = ForecastRun(dayOf: step.advanced(by: -8))
+        try save(older, into: store, after: step, skipping: [7, 20])
+        #expect(store.withForecast(plain).run == older, "a few later holes only fade")
+        try save(run, into: store, after: step)
+        #expect(store.withForecast(plain).run == run, "the newest run that fits")
+        // A run too incomplete to use.
+        let engine = Engine(stores: [store], includesForecast: true)
+        #expect(engine.window == FieldWindow(newest: step, run: run))
+        engine.offer(FieldWindow(newest: step.advanced(by: 20)), for: .salt)
+        #expect(restart(engine, at: 0).window == FieldWindow(newest: step, run: run))
+    }
+}
+
+@MainActor @Test func aNewRunWaitsForTheLoopToRestart() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        try save(run, into: store, after: step)
+        let engine = Engine(stores: [store], includesForecast: true)
+        engine.seek(0.9)
+        #expect(engine.advance(to: 0).run == run)
+        let newer = ForecastRun(dayOf: step.advanced(by: 8)), later = step.advanced(by: 4)
+        // Four hours of analysis replace four of forecast, and the rest is all from the newer run.
+        for i in 1...4 { try store.save(Data(count: FieldStore.fileSize), for: step.advanced(by: i)) }
+        try save(newer, into: store, after: later)
+        engine.offer(FieldWindow(newest: later), for: .salt)
+        #expect(engine.advance(to: 0.1).run == run && engine.window?.newest == step)
+        let window = try #require(restart(engine, at: 10).window)
+        #expect(window == FieldWindow(newest: later, run: newer))
+        #expect((1...4).allSatisfy { window.id(step.advanced(by: $0)).run == nil } && window.forecast.allSatisfy { $0.run == newer })
+        #expect(!store.has(FieldID(step: later.advanced(by: 1), run: run)), "the old run is cleared")
+        #expect(store.missing(in: window).isEmpty && window.forecast.allSatisfy(store.has))
+    }
+}
+
+@MainActor @Test func theForecastLengthensTheLoopWithoutSpeedingIt() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        let plain = Engine(stores: [store])
+        try save(run, into: store, after: step)
+        let off = Engine(stores: [store]), on = Engine(stores: [store], includesForecast: true)
+        var last = on.advance(to: 0)
+        _ = plain.advance(to: 0); _ = off.advance(to: 0)
+        for i in 1...2000 {
+            let t = Double(i) / 5
+            let a = plain.advance(to: t), b = off.advance(to: t), c = on.advance(to: t)
+            // Off is the same as having no forecast at all.
+            #expect(a.phase == b.phase && a.label == b.label && a.longitude == b.longitude && a.saltOpacity == b.saltOpacity && b.run == nil && b.window == FieldWindow(newest: step))
+            #expect(b.longitude == -150 - 360 * b.phase)
+            if t < 230 { #expect(abs(c.phase * 175 - a.phase * 135) < 1e-6 && abs(c.longitude - a.longitude) < 1e-6) }
+            // The globe turns evenly, through the restart of the longer loop too.
+            var turn = (last.longitude - c.longitude).truncatingRemainder(dividingBy: 360)
+            if turn < -1 { turn += 360 }
+            #expect(abs(turn - 0.3) < 1e-6)
+            last = c
+        }
+        #expect(last.phase * 175 / 135 < 1 && last.window?.run == run)
+    }
+}
+
+@MainActor @Test func theOptionWorksInTheMiddleOfTheLoop() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        try save(run, into: store, after: step)
+        let engine = Engine(stores: [store])
+        engine.seek(0.5)
+        var last = engine.advance(to: 0)
+        engine.includesForecast = true
+        #expect(engine.advance(to: 0).window == last.window, "waits for the restart")
+        #expect(restart(engine, at: 10).window?.run == run)
+
+        // Off during the analysis: only the length changes.
+        engine.seek(0.4)
+        last = engine.advance(to: 20)
+        engine.includesForecast = false
+        var now = engine.advance(to: 20)
+        #expect(now.window?.run == nil && now.label == last.label && now.pair?.a == last.pair?.a && abs(now.longitude - last.longitude) < 1e-6 && now.saltOpacity > 0.99)
+
+        // Off during the forecast: it fades out, then the loop restarts. No jump in the globe or the fields.
+        engine.includesForecast = true
+        _ = restart(engine, at: 30)
+        engine.seek(0.9)
+        last = engine.advance(to: 40)
+        #expect(last.run == run)
+        engine.includesForecast = false
+        for i in 1...300 {
+            now = engine.advance(to: 40 + Double(i) / 60)
+            #expect(abs(now.longitude - last.longitude) < 0.1 && abs(now.saltOpacity - last.saltOpacity) < 0.05)
+            if (now.window?.run == nil) != (last.window?.run == nil) { #expect(last.saltOpacity < 0.02 && now.phase < 0.001) }
+            last = now
+        }
+        #expect(last.window == FieldWindow(newest: step) && last.run == nil)
+
+        // Off while paused: the newest analysis, at once.
+        engine.includesForecast = true
+        _ = restart(engine, at: 50)
+        engine.seek(0.9)
+        _ = engine.advance(to: 60)
+        engine.paused = true
+        engine.includesForecast = false
+        now = engine.advance(to: 61)
+        #expect(now.run == nil && now.window?.run == nil && now.saltOpacity > 0.9 && now.pair!.b >= step.advanced(by: -1))
+    }
+}
+
+@MainActor @Test func layersWithAndWithoutAForecastTakeTurns() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+        try save(run, into: salt, after: step)
+        let engine = Engine(stores: [salt, dust], show: .turns, includesForecast: true)
+        #expect(engine.window?.run == run)
+        var moment = restart(engine, at: 0)
+        #expect(moment.species == .dust && moment.window?.run == nil && moment.saltOpacity < 0.05)
+        moment = restart(engine, at: 10)
+        #expect(moment.species == .salt && moment.window?.run == run)
+        // Choosing dust during salt's forecast starts dust from its first day.
+        engine.seek(0.9)
+        _ = engine.advance(to: 20)
+        engine.show = .dust
+        for i in 1...300 { moment = engine.advance(to: 20 + Double(i) / 60) }
+        #expect(moment.species == .dust && moment.run == nil && moment.phase < 0.02)
+        // Choosing salt in the middle keeps the date.
+        engine.seek(0.5)
+        let before = engine.advance(to: 30)
+        engine.paused = true
+        engine.show = .salt
+        moment = engine.advance(to: 30)
+        #expect(moment.species == .salt && moment.label == before.label && moment.window?.run == run)
+    }
+}
+
+@MainActor @Test func aMissingForecastFieldFades() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        try save(run, into: store, after: step, skipping: [10])
+        let engine = Engine(stores: [store], includesForecast: true)
+        engine.seek((135 + 9.5) / 175)
+        var moment = engine.advance(to: 0)
+        engine.secondsPerTurn = 1e9
+        for i in 1...100 { moment = engine.advance(to: Double(i) / 5) }
+        #expect(moment.saltOpacity < 0.01)
+    }
+}
+
+/// The hour drawn as a forecast, then as an analysis, by a renderer that keeps recent fields.
+@MainActor @Test func anAnalysisIsNeverDrawnFromAKeptForecast() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder), next = step.advanced(by: 1)
+        try save(run, into: store, after: step, value: 0.02)
+        try store.save([Float16](repeating: 0.2, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: next)
+        let earth = URL(filePath: "Resources/black-marble-2016.jpg")
+        let size = CGSize(width: 200, height: 200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        @MainActor func picture(_ painter: Painter, _ window: FieldWindow) -> Data {
+            let moment = Engine.Moment(phase: 0, window: window, longitude: 0, saltOpacity: 1, pair: (step, next, 1))
+            return painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+        }
+        let shared = try Painter(earth: earth, widestGlobe: 200), alone = try Painter(earth: earth, widestGlobe: 200)
+        let forecast = picture(shared, FieldWindow(newest: step, run: run)), analysis = picture(shared, FieldWindow(newest: next, run: run))
+        #expect(forecast != analysis && analysis == picture(alone, FieldWindow(newest: next)))
+    }
+}
+
+@MainActor @Test func twoScreensAgreeAcrossTheBoundary() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        try save(run, into: store, after: step)
+        let engine = Engine(stores: [store], includesForecast: true)
+        engine.seek(135.0 / 175 - 0.001)
+        let start = engine.advance(to: 100).phase
+        for i in 1...600 {
+            for time in [100 + Double(i) / 60, 100 + Double(i) / 60 - 0.006] {
+                let moment = engine.advance(to: time)
+                #expect(abs(moment.phase - start - (time - 100) / (240 * 175 / 135)) < 1e-9)
+                #expect((moment.run != nil) == (moment.phase > 135.0 / 175) && moment.saltOpacity > 0.99)
+            }
+        }
+    }
+}
