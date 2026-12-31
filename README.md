@@ -54,7 +54,7 @@ The menu's Show item picks sea salt, dust or take turns. Taking turns changes la
 
 ![The same globe centered on Africa, with pale sand-colored dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
 
-Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the salt. Its square-root scale runs from 0 to 1. In the 17 days ending December 31, 2026, about 0.02% of the globe's area and time was above 1, and the largest value was 4.1. Values above 1 get slightly paler. The motion test on those days, `tools/holdout.sh dust`, gave an error 27% lower than a plain blend, or 20% lower counting only places above 0.1. These figures come from one December and will differ in other seasons.
+Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the salt. Its square-root scale runs from 0 to 1. In the 17 days ending December 31, 2026, about 0.02% of the globe's area and time was above 1, and the largest value was 4.1. Values above 1 get slightly paler. The motion test on those days, `tools/holdout.sh dust`, gave an error 27% lower than a plain blend. These figures come from one December and will differ in other seasons.
 
 ### Draw a still
 
