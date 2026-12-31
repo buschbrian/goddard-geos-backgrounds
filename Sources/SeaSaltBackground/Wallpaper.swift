@@ -48,7 +48,7 @@ final class Wallpaper: NSObject {
 
         window.contentView = view
         window.setFrame(screen.frame, display: false)
-        if fadeIn { window.alphaValue = 0 }
+        window.animationBehavior = .none
         window.orderFront(nil)
 
         let link = view.displayLink(target: self, selector: #selector(tick))
@@ -58,12 +58,25 @@ final class Wallpaper: NSObject {
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         link.isPaused = engine.paused
         tick()
-        if fadeIn {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 2
-                window.animator().alphaValue = 1
-            }
+        if fadeIn { fade() }
+    }
+
+    /// Fades over the old desktop picture. The layer itself stays opaque, so a skipped animation still ends visible.
+    private func fade() {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = 0
+        animation.toValue = 1
+        animation.duration = 2
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [window] in
+            window.isOpaque = true
+            window.backgroundColor = .black
         }
+        view.layer?.add(animation, forKey: "fade")
+        CATransaction.commit()
     }
 
     /// Fast enough that the globe moves about a pixel per frame. More frames than that look the same.
