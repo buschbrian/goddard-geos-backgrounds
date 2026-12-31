@@ -42,6 +42,8 @@ final class Engine {
     private var lastTime: CFTimeInterval?
     private var opacity = 0.0, captions = 1.0
     private var paths: [Path] = []
+    /// Seconds the fade has waited for movement.
+    private var waited = 0.0
     private var shown: (a: ModelStep, b: ModelStep, mix: Double)?
 
     var secondsPerDay = 8.0
@@ -113,6 +115,8 @@ final class Engine {
         layers = show == .together ? show.species : [show.species.first { tracks[$0]?.isReady ?? false } ?? show.species[0]]
         if layers.count > 1 { align() }
         settle()
+        // Begun here, it goes on while the app sets up its drawing.
+        prepareMotion(of: layers, at: phase)
     }
 
     // MARK: First load
@@ -277,10 +281,9 @@ final class Engine {
     /// Only while the layer on screen is invisible.
     private func change(to next: [Species]) {
         if next != layers {
-            for layer in layers where !next.contains(layer) {
-                tracks[layer]!.motions.clear()
-                tracks[layer]!.leaveOther()
-            }
+            for layer in layers where !next.contains(layer) { tracks[layer]!.leaveOther() }
+            // One chosen and given up before it was shown has some too.
+            for track in tracks.values where !next.contains(track.species) { track.motions.clear() }
             layers = next
             shown = nil
             paths = []
@@ -294,11 +297,40 @@ final class Engine {
         }
     }
 
+    /// Sets the movement across a new pair, once. Arriving halfway through would make the salt jump.
+    /// While nothing is visible yet, it is worked out in the background and the fade waits for it: false until then.
+    /// The first frame never waits, because a still has no other.
+    private func takeMotion(from a: ModelStep, in window: FieldWindow, elapsed: Double, isFirst: Bool) -> Bool {
+        let around = (-1...1).map(a.advanced(by:)).filter { $0 >= window.oldest && $0 < window.last }.map(window.pair)
+        if opacity < 0.01, !paused, !isFirst, waited < 0.25 {
+            for track in shownTracks { track.motions.prepare(around) }
+            if shownTracks.contains(where: { $0.motions.isPreparing(around) }) {
+                waited += max(elapsed, 1.0 / 240)
+                paths = []
+                return false
+            }
+        }
+        waited = 0
+        MotionCache.fill(shownTracks.flatMap { track in around.map { (track.motions, $0) } })
+        paths = shownTracks.map(\.motions).map { motions in
+            Path(before: a > window.oldest ? motions.now(window.pair(a.advanced(by: -1))) : nil,
+                 across: motions.now(window.pair(a)),
+                 after: a.advanced(by: 1) < window.last ? motions.now(window.pair(a.advanced(by: 1))) : nil)
+        }
+        // Ready well before they are needed, including across the restart of the loop.
+        let ahead = (2...4).map(a.advanced(by:))
+        for track in shownTracks { track.motions.prepare(ahead.filter { $0 < window.last }.map(window.pair)) }
+        if ahead.contains(where: { $0 >= window.last }) { prepareMotion(of: next, at: 0) }
+        // The date moves on while the old layer fades out.
+        if let wanted { prepareMotion(of: wanted, at: phase) }
+        return true
+    }
+
     func advance(to now: CFTimeInterval) -> Moment {
         // Hidden or asleep time does not count, so the loop resumes where it was.
         // A second screen may ask for a slightly earlier moment. Stepping back for it keeps both on time.
         let gap = now - (lastTime ?? now)
-        let elapsed = gap > 0.25 ? 1.0 / 60 : max(gap, -0.05)
+        let elapsed = gap > 0.25 ? 1.0 / 60 : max(gap, -0.05), isFirst = lastTime == nil
         lastTime = now
         // Left in a gap, as after an outage, the loop goes on from what is here.
         if isFilling, !paused, wanted == nil, opacity < 0.01 { settle() }
@@ -330,23 +362,9 @@ final class Engine {
         // With two layers, a field missing from one hides both.
         if let window, case let pair = window.bracket(at: phase),
            shownTracks.allSatisfy({ $0.window == window && $0.store.has(window.id(pair.a)) && $0.store.has(window.id(pair.b)) }) {
-            if shown?.a != pair.a {
-                // Set once per pair. Arriving halfway through would make the salt jump.
-                let around = [pair.a.advanced(by: -1), pair.a, pair.b].filter { $0 >= window.oldest && $0 < window.last }.map(window.pair)
-                MotionCache.fill(shownTracks.flatMap { track in around.map { (track.motions, $0) } })
-                paths = shownTracks.map(\.motions).map { motions in
-                    Path(before: pair.a > window.oldest ? motions.now(window.pair(pair.a.advanced(by: -1))) : nil,
-                         across: motions.now(window.pair(pair.a)),
-                         after: pair.b < window.last ? motions.now(window.pair(pair.b)) : nil)
-                }
-                // Ready well before they are needed, including across the restart of the loop.
-                let ahead = (2...4).map { pair.a.advanced(by: $0) }
-                for track in shownTracks { track.motions.prepare(ahead.filter { $0 < window.last }.map(window.pair)) }
-                if ahead.contains(where: { $0 >= window.last }) { prepareMotion(of: next, at: 0) }
-            }
-            shown = pair
             isWaiting = false
-            target = wanted == nil && !leaving ? 1 : 0
+            if shown?.a == pair.a && waited == 0 || takeMotion(from: pair.a, in: window, elapsed: elapsed, isFirst: isFirst) { target = wanted == nil && !leaving ? 1 : 0 }
+            shown = pair
         }
         // While paused there is one picture and no later frame to finish a fade.
         opacity = paused ? target : opacity + (target - opacity) * (1 - exp(-max(elapsed, 0) * (wanted == nil ? 2.5 : 8)))

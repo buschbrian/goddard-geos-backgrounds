@@ -23,13 +23,14 @@ final class MotionCache {
             let layer = store.species.core, from = Frozen(data: a), to = Frozen(data: b)
             working[pair] = Task {
                 let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(layer, from.data, to.data)) }.value
-                working[pair] = nil
-                keep(pair, motion.data)
+                // Nil if the layer left the screen meanwhile.
+                if working.removeValue(forKey: pair) != nil { keep(pair, motion.data) }
             }
         }
     }
 
     var isPreparing: Bool { !working.isEmpty }
+    func isPreparing(_ pairs: [FieldPair]) -> Bool { pairs.contains { working[$0] != nil } }
 
     /// Returns once everything asked for has been worked out.
     func prepared() async {
@@ -56,7 +57,7 @@ final class MotionCache {
     }
 
     /// A layer that is not on screen needs none.
-    func clear() { ready = [] }
+    func clear() { (ready, working) = ([], [:]) }
 
     private func keep(_ pair: FieldPair, _ motion: NSData) {
         guard self[pair] == nil else { return }
