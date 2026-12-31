@@ -86,7 +86,7 @@ final class FieldStore {
     }
 
     static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
-        // Not with DateFormatter, which takes most of the app's start for the 136 names of each layer.
+        // Not with DateFormatter, which takes most of the app's start for the names of every field.
         let name = url.lastPathComponent
         var time = tm()
         guard name.utf8.count == 17, name.hasSuffix(".f16"), strptime(name, "%Y%m%d_%H%M", &time) != nil else { return nil }
