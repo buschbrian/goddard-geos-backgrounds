@@ -121,7 +121,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Colors use a fixed square-root scale. Everything above 0.25 looks the same.
 
-        Lights: NASA Earth Observatory, Black Marble 2016. They are a fixed picture, so every place is shown at night all the time.
+        Lights: NASA Earth Observatory, Black Marble 2016. Antarctica is dimmed. They are a fixed picture, so every place is shown at night all the time.
         """
         NSApp.activate()
         alert.runModal()

@@ -85,6 +85,9 @@ fragment float4 globe(Varying in [[stage_in]],
     surface = surface * 1.55 + float3(0.0010, 0.0022, 0.0060);
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
+    // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
+    surface *= mix(0.4, 1.0, smoothstep(-1.12, -1.02, lat));
+
     if (u.hasSalt > 0.5) {
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
         cell.x -= 1152.0 * floor(cell.x / 1152.0);

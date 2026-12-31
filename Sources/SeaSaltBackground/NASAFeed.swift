@@ -41,8 +41,8 @@ struct NASAFeed {
         return URLSession(configuration: c)
     }()
 
-    private static func get(_ address: String) async throws -> Data {
-        let (data, response) = try await session.data(from: URL(string: address)!)
+    private static func get(_ address: String, timeout: TimeInterval = 90) async throws -> Data {
+        let (data, response) = try await session.data(for: URLRequest(url: URL(string: address)!, timeoutInterval: timeout))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw FeedError.badReply("NASA's server returned an error")
         }
@@ -50,7 +50,7 @@ struct NASAFeed {
     }
 
     static func catalog() async throws -> Catalog {
-        try Catalog(das: String(decoding: await get(base + ".das"), as: UTF8.self))
+        try Catalog(das: String(decoding: await get(base + ".das", timeout: 25), as: UTF8.self))
     }
 
     static func field(_ step: ModelStep, in catalog: Catalog) async throws -> Data {

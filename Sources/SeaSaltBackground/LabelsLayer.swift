@@ -35,13 +35,15 @@ final class LabelsLayer: CALayer {
         [track, fill, knob].forEach(addSublayer)
 
         let stops = 48
-        // Shown over the globe's dark ocean color, as it appears on the map.
+        // Blended in linear light over the globe's own ocean color, as the shader does it.
+        func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         bar.colors = (0...stops).map { i -> CGColor in
             let t = Float(i) / Float(stops)
             var c = [Float](repeating: 0, count: 4)
             salt_color(0.25 * t * t, &c)
-            let under: [Float] = [0.02, 0.04, 0.09]
-            let mixed = (0..<3).map { k in CGFloat(under[k] + (c[k] - under[k]) * c[3]) }
+            let under: [Float] = [0.04, 0.05, 0.11]
+            let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
             return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
         }
         bar.startPoint = CGPoint(x: 0, y: 0.5)
