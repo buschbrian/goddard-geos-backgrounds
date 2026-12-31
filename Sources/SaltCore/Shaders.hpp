@@ -72,8 +72,8 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
     float s = u.mix, e = 1.0 - s;
     float whole = s * s * (3.0 - 2.0 * s), leave = 0.5 * s * e * e, reach = -0.5 * s * s * e;
-    // Halfway to an eased blend, so growth and decay do not switch rate abruptly at a field.
-    float blend = 0.5 * (s + whole);
+    // Mostly eased, so growth and decay barely switch rate at a field. Fully eased, they would pulse within each interval.
+    float blend = mix(s, whole, 0.75);
     // Two fields never line up exactly, so their blend loses fine contrast and the picture would soften and snap back at
     // every field. This gives back over half of what is lost: nothing at mix 0 and 1, most halfway.
     float contrast = 0.8 * blend * (1.0 - blend);
@@ -86,8 +86,9 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
         float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        // Not mix(), which rounds at blend 1 and could move a pixel by one step.
-        sum += sampleField(a, c - moved, contrast) * (1.0 - blend) + sampleField(b, c + full - moved, contrast) * blend;
+        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+        float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
+        sum += mix(sampleField(a, c - moved, contrast), sampleField(b, c + remain, contrast), blend);
     }
     return sum / float(taps);
 }
