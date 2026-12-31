@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>SeaSaltBackground</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>io.github.buschbrian.goddard-geos-backgrounds</string>
 	<key>CFBundleName</key><string>Goddard GEOS Backgrounds</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
