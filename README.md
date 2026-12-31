@@ -1,4 +1,4 @@
-# Sea Salt Background
+# Goddard GEOS Backgrounds
 
 A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow moving through the atmosphere over the last 17 days. All are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
@@ -11,11 +11,11 @@ The idea and the look start from [a sea salt globe that Matt Mullin posted](http
 You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
 
     ./make-app.sh
-    open "build/Sea Salt Background.app"
+    open "build/Goddard GEOS Backgrounds.app"
 
 The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
-A globe icon in the menu bar has pause, show, theme, colors, globe, forecast, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
+A globe icon in the menu bar has pause, show, theme, colors, globe, forecast, speed, labels, data panels, open at login and quit. If the icon is hidden, open the app again and the menu comes up at the pointer. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
 ## What it shows
 
@@ -84,7 +84,7 @@ Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the
 
 ### Draw a still
 
-    "build/Sea Salt Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
+    "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
 The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk.
 

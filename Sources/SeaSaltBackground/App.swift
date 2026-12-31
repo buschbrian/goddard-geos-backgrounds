@@ -52,7 +52,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             painter.style = style
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Sea Salt Background could not start"
+            alert.messageText = "Goddard GEOS Backgrounds could not start"
             alert.informativeText = String(describing: error)
             alert.runModal()
             return NSApp.terminate(nil)
@@ -60,10 +60,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.secondsPerTurn = settings.double(forKey: "secondsPerTurn")
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "Sea Salt Background")
+        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "Goddard GEOS Backgrounds")
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        // The menu is the only control, so the icon comes back even if it was removed before.
+        statusItem.isVisible = true
 
         rebuild()
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
@@ -89,6 +91,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.updater.checkSoon() }
         }
         network.start(queue: .main)
+    }
+
+    /// Opening the app again brings up the menu, for when the icon has no room or is turned off.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        DispatchQueue.main.async { [menu = statusItem.menu] in menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+        return false
     }
 
     static var earth: URL {
@@ -188,7 +196,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("About the Data", #selector(about))
-        add("Quit Sea Salt Background", #selector(quit))
+        add("Quit Goddard GEOS Backgrounds", #selector(quit))
     }
 
     @objc private func togglePause() {
