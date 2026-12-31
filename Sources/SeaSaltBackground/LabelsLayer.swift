@@ -222,8 +222,6 @@ final class LabelsLayer: CALayer {
         let words = Words(window: moment.window, label: moment.label, run: moment.run, status: status)
         // Whole half-points keep this from redrawing on every frame.
         let snapped = (timeline.width * moment.phase * 2).rounded() / 2
-        // Nearly every frame changes nothing here, so nothing is formatted or committed.
-        if moment.layers == species, words == written, drawnTo == snapped { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if moment.layers != species { show(moment.layers, top: moment.top) }
@@ -233,6 +231,8 @@ final class LabelsLayer: CALayer {
             drawnTo = nil
         }
         let forecast = moment.run != nil
+        banner.isHidden = !forecast
+        // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
             written = words
             func set(_ layer: CATextLayer, _ text: String) {
@@ -240,7 +240,6 @@ final class LabelsLayer: CALayer {
             }
             set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
             set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
-            banner.isHidden = !forecast
             set(markDate, moment.window?.newest.dayLabel ?? "")
             set(first, moment.window?.oldest.dayLabel ?? "")
             set(last, moment.window?.last.dayLabel ?? "")
