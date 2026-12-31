@@ -75,8 +75,8 @@ private let window = FieldWindow(newest: newest)
         engine.seek(0.3)
         _ = engine.advance(to: 0)
         engine.show = .dust
-        let end = ContinuousClock.now + .seconds(20)
-        while engine[.dust].statistics.values.count < FieldWindow.count, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+        // Counted in turns on the main thread, not in seconds, because other tests may hold it for long.
+        for _ in 0..<2000 where engine[.dust].statistics.values.count < FieldWindow.count { try await Task.sleep(for: .milliseconds(5)) }
         #expect(engine.species == .salt && engine[.dust].statistics.values.count == FieldWindow.count)
     }
 }
