@@ -20,6 +20,6 @@ print -l ${tests%%\(*} | xargs -n 4 -P 8 zsh -c '
 ' $logs || touch $logs/failed
 
 # Every test must have run, whatever the processes said.
-ran=$(cat $logs/*(.N) | sed -nE 's/.*Test run with ([0-9]+) tests? .* passed .*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+ran=$(cat /dev/null $logs/*(.N) | sed -nE 's/.*Test run with ([0-9]+) tests? .* passed .*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
 print "$ran of $#tests tests passed"
 [[ ! -e $logs/failed && $#tests -gt 0 && $ran -eq $#tests ]]
