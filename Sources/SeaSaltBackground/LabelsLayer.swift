@@ -25,6 +25,8 @@ final class LabelsLayer: CALayer {
     /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
     private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer(), banner = CATextLayer()
     private var window: FieldWindow?
+    private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String? }
+    private var written: Words?
     private var drawnTo: CGFloat?
     private let title = CATextLayer(), scaleNote = CATextLayer(), bars = [CAGradientLayer(), CAGradientLayer()]
     private let barNames = [CATextLayer(), CATextLayer()]
@@ -217,6 +219,11 @@ final class LabelsLayer: CALayer {
     }
 
     func update(_ moment: Engine.Moment, status: String?) {
+        let words = Words(window: moment.window, label: moment.label, run: moment.run, status: status)
+        // Whole half-points keep this from redrawing on every frame.
+        let snapped = (timeline.width * moment.phase * 2).rounded() / 2
+        // Nearly every frame changes nothing here, so nothing is formatted or committed.
+        if moment.layers == species, words == written, drawnTo == snapped { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if moment.layers != species { show(moment.layers, top: moment.top) }
@@ -225,22 +232,22 @@ final class LabelsLayer: CALayer {
             divide()
             drawnTo = nil
         }
-        func set(_ layer: CATextLayer, _ text: String) {
-            if layer.string as? String != text { layer.string = text }
-        }
         let forecast = moment.run != nil
-        set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
-        set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
-        banner.isHidden = !forecast
-        set(markDate, moment.window?.newest.dayLabel ?? "")
-        set(first, moment.window?.oldest.dayLabel ?? "")
-        set(last, moment.window?.last.dayLabel ?? "")
-        set(credit, Self.shortCredit)
-        set(note, forecast ? Self.experimental : status ?? Self.estimate)
-        let x = timeline.width * moment.phase
-        // Whole half-points keep this from redrawing on every frame.
-        let snapped = (x * 2).rounded() / 2
-        if drawnTo != snapped || fill.frame.minX != timeline.minX {
+        if words != written {
+            written = words
+            func set(_ layer: CATextLayer, _ text: String) {
+                if layer.string as? String != text { layer.string = text }
+            }
+            set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
+            set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
+            banner.isHidden = !forecast
+            set(markDate, moment.window?.newest.dayLabel ?? "")
+            set(first, moment.window?.oldest.dayLabel ?? "")
+            set(last, moment.window?.last.dayLabel ?? "")
+            set(credit, Self.shortCredit)
+            set(note, forecast ? Self.experimental : status ?? Self.estimate)
+        }
+        if drawnTo != snapped {
             drawnTo = snapped
             let end = track.frame.width
             fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: min(snapped, end), height: 2)
