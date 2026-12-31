@@ -111,7 +111,7 @@ fragment float4 globe(Varying in [[stage_in]],
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
-    surface *= mix(0.4, 1.0, smoothstep(-1.12, -1.02, lat));
+    surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
 
     float haze = 0.0;
     if (u.hasSalt > 0.5) {
@@ -125,7 +125,7 @@ fragment float4 globe(Varying in [[stage_in]],
         float cover = salt.a * u.saltOpacity;
         // Above the scale's top the hue holds and brightness eases up, so the strongest salt keeps its shape.
         float over = 1.0 - exp(-max(depth - 0.25, 0.0) * 3.5);
-        float3 body = mix(salt.rgb, float3(0.80, 0.97, 0.90), over * 0.75);
+        float3 body = mix(salt.rgb, float3(0.80, 0.97, 0.90), over * 0.85);
         surface = mix(surface, body, cover);
         haze = cover;
     }

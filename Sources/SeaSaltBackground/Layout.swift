@@ -10,7 +10,7 @@ struct Layout {
     let radius: CGFloat
     let timeline: CGRect
     let scale: CGRect
-    /// The full credit and the two upper panels. Nil where the corners beside the globe are too small.
+    /// The full credit and the two panels. Nil where the corners beside the globe are too small.
     let sources: CGRect?
     let data: CGRect?
     let statistics: CGRect?
@@ -43,10 +43,10 @@ struct Layout {
         if area.midX - radius - free.minX < m + Self.labelWidth + 8 || free.height < 640 {
             (sources, data, statistics) = (nil, nil, nil)
         } else {
-            sources = CGRect(x: timeline.minX, y: timeline.maxY + 20, width: Self.labelWidth, height: 120)
-            data = CGRect(x: timeline.minX, y: free.maxY - 28 - 232, width: Self.labelWidth, height: 232)
-            // Desktop icons stack down from the top right, so this one starts below the first two.
-            statistics = CGRect(x: scale.minX, y: free.maxY - 200 - 190, width: Self.labelWidth, height: 190)
+            sources = CGRect(x: timeline.minX, y: timeline.maxY + 20, width: Self.labelWidth, height: 80)
+            data = CGRect(x: timeline.minX, y: free.maxY - 28 - 240, width: Self.labelWidth, height: 240)
+            // Low on the right, because desktop icons stack down from the top there.
+            statistics = CGRect(x: scale.minX, y: scale.maxY + 24, width: Self.labelWidth, height: 190)
         }
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 import SaltCore
 
-/// Upper left: what the data is. Upper right: numbers computed from the fields on screen.
+/// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
     private var mean, peak, place, share, range: CATextLayer!
@@ -24,7 +24,7 @@ final class PanelsLayer: CALayer {
             return t
         }
         func heading(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat) {
-            _ = text(string, in: panel, height: height, y: y, size: 10, weight: .semibold, alpha: 0.55)
+            _ = text(string, in: panel, height: height, y: y, size: 11, weight: .semibold, alpha: 0.72)
         }
         func rule(in panel: CALayer, height: CGFloat, y: CGFloat) {
             let r = CALayer()
@@ -33,28 +33,28 @@ final class PanelsLayer: CALayer {
             panel.addSublayer(r)
         }
 
-        heading("THE DATA", in: data, height: 232, y: 0)
-        _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 232, y: 17, size: 13, weight: .medium, alpha: 0.92)
-        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 232, y: 35, size: 10, alpha: 0.62)
-        rule(in: data, height: 232, y: 55)
+        heading("THE DATA", in: data, height: 240, y: 0)
+        _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 240, y: 17, size: 13, weight: .medium, alpha: 0.92)
+        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 240, y: 35, size: 11, alpha: 0.78)
+        rule(in: data, height: 240, y: 55)
         let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", "SSEXTTAU, sea salt optical depth"),
                     ("Wavelength", "550 nm"), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
                     ("Cadence", "3-hourly time averages"), ("Window", "136 fields, 17 days")]
         for (i, row) in rows.enumerated() {
             let y = 62 + CGFloat(i) * 17
-            _ = text(row.0, in: data, height: 232, y: y, alpha: 0.55)
-            _ = text(row.1, in: data, height: 232, y: y, x: 80)
+            _ = text(row.0, in: data, height: 240, y: y, alpha: 0.72)
+            _ = text(row.1, in: data, height: 240, y: y, x: 80)
         }
-        rule(in: data, height: 232, y: 169)
-        heading("HOW IT IS MADE", in: data, height: 232, y: 177)
+        rule(in: data, height: 240, y: 169)
+        heading("HOW IT IS MADE", in: data, height: 240, y: 177)
         for (i, s) in ["Weather: hybrid 4D-EnVar data assimilation", "Aerosols: GOCART-2G module, ~12.5 km model grid",
                        "Assimilates total aerosol depth, not salt alone"].enumerated() {
-            _ = text(s, in: data, height: 232, y: 193 + CGFloat(i) * 13.5, size: 10, alpha: 0.7)
+            _ = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
         }
 
         heading("THIS FIELD", in: statistics, height: 190, y: 0)
         func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> CATextLayer {
-            _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.55)
+            _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
             return text("", in: statistics, height: 190, y: y, x: 100, size: size, weight: .medium, alpha: 0.94, align: .right)
         }
         mean = value("Global mean", y: 17)
@@ -63,8 +63,8 @@ final class PanelsLayer: CALayer {
         share = value("Globe above 0.1", y: 72)
         rule(in: statistics, height: 190, y: 98)
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
-        range = text("", in: statistics, height: 190, y: 106, x: 150, size: 10, alpha: 0.62, align: .right)
-        _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 10, alpha: 0.5)
+        range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
+        _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
 
         line.fillColor = nil
         line.strokeColor = CGColor(srgbRed: 0.55, green: 0.85, blue: 0.9, alpha: 0.85)

@@ -147,7 +147,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Colors use a fixed square-root scale. Everything above 0.25 looks the same.
 
-        \(LabelsLayer.fullCredit.joined(separator: " "))
+        The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
         Antarctica is dimmed. The lights are a fixed picture, so every place is shown at night all the time.
         """

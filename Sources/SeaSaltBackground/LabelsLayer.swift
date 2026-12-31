@@ -22,21 +22,17 @@ final class LabelsLayer: CALayer {
     private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
-    private let title = CATextLayer(), bar = CAGradientLayer()
+    private let title = CATextLayer(), scaleNote = CATextLayer(), bar = CAGradientLayer()
     private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
     private var timeline = CGRect.zero
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
-    private static let estimate = "Model output. Motion between fields is estimated by this app."
-    /// GMAO's requested acknowledgement, then the Earth Observatory's own image credit.
-    static let fullCredit = [
-        "The GEOS data used in this project have been provided by",
-        "the Global Modeling and Assimilation Office (GMAO) at",
-        "NASA Goddard Space Flight Center through the online data",
-        "portal in the NASA Center for Climate Simulation.",
-        "Lights (Black Marble 2016): NASA Earth Observatory images",
-        "by Joshua Stevens, using Suomi NPP VIIRS data from",
-        "Miguel Román, NASA GSFC.",
-        "This app is not made or endorsed by NASA.",
+    private static let estimate = "Model output. Motion between fields is estimated."
+    /// Short form. About the Data has the full acknowledgements.
+    private static let shownCredit = [
+        "GEOS-FP: Global Modeling and Assimilation Office,",
+        "NASA Goddard Space Flight Center, through NCCS",
+        "Lights: NASA Earth Observatory, Black Marble 2016",
+        "This app is not made or endorsed by NASA",
     ]
     private var isFull = false
 
@@ -47,16 +43,18 @@ final class LabelsLayer: CALayer {
             addSublayer(t)
         }
         style(date, 13, .medium, 0.92, .left)
-        style(first, 10, .regular, 0.62, .left)
-        style(last, 10, .regular, 0.62, .right)
-        style(credit, 10, .regular, 0.55, .left)
-        style(note, 10, .regular, 0.55, .left)
-        style(title, 11, .medium, 0.85, .left)
+        style(first, 11, .regular, 0.75, .left)
+        style(last, 11, .regular, 0.75, .right)
+        style(credit, 10, .regular, 0.72, .left)
+        style(note, 11, .regular, 0.72, .left)
+        style(title, 12, .medium, 0.9, .left)
+        style(scaleNote, 11, .regular, 0.72, .left)
+        scaleNote.string = "Fixed square-root scale, optical depth at 550 nm"
         addSublayer(sources)
-        for (i, line) in (["SOURCES"] + Self.fullCredit).enumerated() {
-            let t = CATextLayer.label(size: 10, weight: i == 0 ? .semibold : .regular, alpha: 0.55, align: .left, scale: pixelsPerPoint)
+        for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
+            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint)
             t.string = line
-            t.frame = CGRect(x: 0, y: CGFloat(Self.fullCredit.count - i) * 13 + (i == 0 ? 2 : 0), width: Layout.labelWidth, height: 14)
+            t.frame = CGRect(x: 0, y: CGFloat(Self.shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
             sources.addSublayer(t)
         }
         title.string = "Sea salt aerosol optical depth (dimensionless)"
@@ -82,14 +80,14 @@ final class LabelsLayer: CALayer {
         bar.startPoint = CGPoint(x: 0, y: 0.5)
         bar.endPoint = CGPoint(x: 1, y: 0.5)
         bar.cornerRadius = 2
-        bar.borderWidth = 0.5
+        bar.borderWidth = 1
         bar.borderColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.35)
         addSublayer(bar)
 
         for (value, name) in [(0, "0"), (0.01, "0.01"), (0.025, "0.025"), (0.05, "0.05"), (0.1, "0.1"), (0.15, "0.15"), (0.25, "0.25+")] as [(Float, String)] {
             let line = CALayer(), text = CATextLayer()
             line.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.5)
-            style(text, 10, .regular, 0.75, value == 0 ? .left : value == 0.25 ? .right : .center)
+            style(text, 11, .regular, 0.8, value == 0 ? .left : value == 0.25 ? .right : .center)
             text.string = name
             addSublayer(line)
             ticks.append((value, line, text))
@@ -106,8 +104,8 @@ final class LabelsLayer: CALayer {
         timeline = l
         date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 18)
         track.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
-        first.frame = CGRect(x: l.minX, y: l.minY + 16, width: 100, height: 13)
-        last.frame = CGRect(x: l.maxX - 100, y: l.minY + 16, width: 100, height: 13)
+        first.frame = CGRect(x: l.minX, y: l.minY + 15, width: 100, height: 15)
+        last.frame = CGRect(x: l.maxX - 100, y: l.minY + 15, width: 100, height: 15)
         isFull = layout.sources != nil
         sources.isHidden = !isFull
         if let s = layout.sources {
@@ -119,13 +117,14 @@ final class LabelsLayer: CALayer {
             note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
             credit.isHidden = false
         }
-        title.frame = CGRect(x: r.minX, y: r.minY + 44, width: r.width, height: 15)
-        bar.frame = CGRect(x: r.minX, y: r.minY + 28, width: r.width, height: 9)
+        title.frame = CGRect(x: r.minX, y: r.minY + 47, width: r.width, height: 16)
+        scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
+        bar.frame = CGRect(x: r.minX, y: r.minY + 34, width: r.width, height: 9)
         for (value, line, text) in ticks {
             let x = r.minX + r.width * CGFloat(salt_scale_position(value))
-            line.frame = CGRect(x: min(max(x - 0.5, r.minX), r.maxX - 1), y: r.minY + 24, width: 1, height: 4)
+            line.frame = CGRect(x: min(max(x - 0.5, r.minX), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
             let left = value == 0 ? r.minX : value == 0.25 ? r.maxX - 40 : x - 20
-            text.frame = CGRect(x: left, y: r.minY + 9, width: 40, height: 13)
+            text.frame = CGRect(x: left, y: r.minY + 15, width: 40, height: 15)
         }
         CATransaction.commit()
     }
