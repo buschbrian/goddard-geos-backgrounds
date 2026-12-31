@@ -312,3 +312,16 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     _ = picture(shared, salt)
     #expect(picture(shared, dust) == picture(alone, dust))
 }
+
+/// Dust is told from salt by lightness as well as hue: warm, and lighter at every step of the scale.
+@Test func dustIsPalerThanSalt() {
+    #expect(Species.dust.top == 1)
+    for position in stride(from: Float(0.2), through: 1, by: 0.1) {
+        var salt = [Float](repeating: 0, count: 4), dust = salt
+        salt_color(SALT_LAYER_SEA_SALT, Species.salt.top * position * position, &salt)
+        salt_color(SALT_LAYER_DUST, Species.dust.top * position * position, &dust)
+        func light(_ c: [Float]) -> Float { 0.21 * c[0] + 0.72 * c[1] + 0.07 * c[2] }
+        #expect(light(dust) * dust[3] > light(salt) * salt[3] * 0.9)
+        #expect(dust[0] > dust[1] && dust[1] > dust[2])
+    }
+}

@@ -1,6 +1,6 @@
 # Sea Salt Background
 
-A live Mac desktop background of sea salt moving through the atmosphere over the last 17 days. The salt is NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
+A live Mac desktop background of sea salt or dust moving through the atmosphere over the last 17 days. Both are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
 ![A dark globe centered on the Atlantic, with teal bands and swirls of sea salt over the ocean and city lights on land. Small panels list the dataset, live statistics, sources, date and color scale.](docs/still.jpg)
 
@@ -13,24 +13,24 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
     ./make-app.sh
     open "build/Sea Salt Background.app"
 
-The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the salt follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
+The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
-A globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
+A globe icon in the menu bar has pause, show, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
 ## What it shows
 
-- **Data:** `SSEXTTAU` from `tavg3_2d_aer_Nx`, 136 three-hourly fields, on a fixed square-root color scale from 0 to 0.25.
+- **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 136 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
-- **Time:** each field is exact at its own time. Between fields the app estimates how the salt moved and slides both fields along that path.
+- **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path.
 
 ## How far to trust it
 
-- This is model output, not a measurement of salt.
-- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
+- This is model output, not a measurement of salt or dust.
+- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error for salt is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
-- Values above 0.25 get slightly paler, beyond the end of the color scale.
-- The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the salt stands out.
-- A field with a missing value, an unexpected grid or the wrong date is refused, and the salt fades out there. Nothing is filled in.
+- Values beyond the end of a color scale, 0.25 for salt and 1 for dust, get slightly paler.
+- The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the data stands out.
+- A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in.
 
 ## How it is built
 
@@ -48,9 +48,13 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 `./test.sh` runs the tests on the optimized build. Swift 6.4.4 has an optimizer bug that debug builds hide.
 
-### Try another variable
+### Layers
 
-Dust (`DUEXTTAU`) and the other optical depths in the same collection share this grid. Change the variable name in `NASAFeed.swift` and in the header check in `Field.cpp`. Then set the scale and colors in `Field.cpp`, `Renderer.cpp` and `Shaders.hpp`, and the wording in the labels, panels and About text. Move the stored fields out of the way first, because file names hold only the date.
+The menu's Show item picks sea salt, dust or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only when it is chosen: about 450 MB the first time, and about 225 MB of disk per layer.
+
+![The same globe centered on Africa, with pale sand-colored dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
+
+Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the salt. Its square-root scale runs from 0 to 1. In the 17 days ending December 31, 2026, about 0.02% of the globe's area and time was above 1, and the largest value was 4.1. Values above 1 get slightly paler. The motion test on those days, `tools/holdout.sh dust`, gave an error 27% lower than a plain blend, or 20% lower counting only places above 0.1. These figures come from one December and will differ in other seasons.
 
 ### Draw a still
 
@@ -63,8 +67,8 @@ The last number is the point in the loop, from 0 to 1.
 | Fact | Source |
 |---|---|
 | GEOS-FP is GMAO's near-real-time assimilation and forecast system; hybrid 4D-EnVar; GOCART-2G aerosols; model run near 12.5 km; output on 0.3125° x 0.25° | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), section 1 |
-| `tavg3_2d_aer_Nx`, three-hour time averages, 1152 x 721, `SSEXTTAU` sea salt optical depth, dimensionless | Same, sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
-| `SSEXTTAU` is at 550 nm | [File Specification 1.2](https://gmao.gsfc.nasa.gov/pubs/docs/Lucchesi1203.pdf). Version 2.0 does not restate the wavelength for this variable |
+| `tavg3_2d_aer_Nx`, three-hour time averages, 1152 x 721, `SSEXTTAU` sea salt and `DUEXTTAU` dust optical depth, dimensionless | Same, sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
+| `SSEXTTAU` and `DUEXTTAU` are at 550 nm | [File Specification 1.2](https://gmao.gsfc.nasa.gov/pubs/docs/Lucchesi1203.pdf). Version 2.0 does not restate the wavelength for these variables; the [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) give 550 nm for both |
 | Total aerosol optical depth at 550 nm is assimilated (neural net retrievals from satellite images, and AERONET). The satellite source was MODIS. NASA announced a change to VIIRS on NOAA-20, tentatively set for November 18, 2026. This project has not confirmed that it took place | [GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf); File Specification 2.0, section 1; [GMAO upgrade notice](https://gmao.gsfc.nasa.gov/geos-system-news/aerosol-updates-in-the-geos-fp-upgrade-to-geos-5445/) |
 | Data acknowledgement wording | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) |
 | Lights image credit | [Night Light Maps Open Up New Applications](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/) |
@@ -73,6 +77,6 @@ The window of 136 fields is this app's choice. The statistics are this app's own
 
 ## Credit and license
 
-- **Salt:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.
+- **Salt and dust:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.
 - **Lights:** NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. Resized to 8192 x 4096.
 - **Code:** Brian Busch, built with Claude. Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Apple's metal-cpp 26.4 in `vendor/` is under the same license.
