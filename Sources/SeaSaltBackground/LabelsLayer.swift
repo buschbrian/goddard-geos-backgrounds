@@ -1,41 +1,113 @@
 import AppKit
 import SaltCore
 
-extension CATextLayer {
-    static func label(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat, theme: Theme) -> CATextLayer {
-        let t = CATextLayer()
-        t.style(size: size, weight: weight, alpha: alpha, align: align, scale: scale, theme: theme)
-        return t
+/// One line of text, placed by what is seen: the baseline, and the edge of the first or last glyph.
+/// The frame of a text layer has empty space beside the glyphs, more for larger text, so frames in line do not look in line.
+final class TextLine: CATextLayer {
+    private var face = NSFont.systemFont(ofSize: 11)
+    private var x: CGFloat = 0, baseline: CGFloat = 0, edge = CATextLayerAlignmentMode.left
+
+    init(size: CGFloat, weight: NSFont.Weight = .regular, alpha: CGFloat = 0.9, scale: CGFloat, theme: Theme) {
+        super.init()
+        face = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        (font, fontSize) = (face, size)
+        foregroundColor = theme.ink(alpha)
+        contentsScale = scale
+    }
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Words change at once, never with a fade.
+    override func action(forKey event: String) -> CAAction? { nil }
+
+    func put(x: CGFloat, baseline: CGFloat, edge: CATextLayerAlignmentMode = .left) {
+        (self.x, self.baseline, self.edge) = (x, baseline, edge)
+        settle()
     }
 
-    func style(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat, theme: Theme) {
-        font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-        fontSize = size
-        foregroundColor = theme.ink(alpha)
-        alignmentMode = align
-        contentsScale = scale
+    func say(_ text: String) {
+        guard string as? String != text else { return }
+        string = text
+        settle()
+    }
+
+    /// Whole pixels keep the glyphs sharp.
+    private func settle() {
+        guard let text = string as? String, !text.isEmpty else { return }
+        let line = Self.line(text, face), ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds), k = contentsScale
+        let start = edge == .left ? x - ink.minX : edge == .right ? x - ink.maxX : x - ink.midX
+        func up(_ v: CGFloat) -> CGFloat { (v * k).rounded(.up) / k }
+        let height = up(face.ascender - face.descender + 1), top = ((baseline + face.ascender) * k).rounded() / k
+        frame = CGRect(x: (start * k).rounded() / k, y: top - height, width: up(CTLineGetTypographicBounds(line, nil, nil, nil) + 1), height: height)
+    }
+
+    private static func line(_ text: String, _ face: NSFont) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: face]))
+    }
+
+    /// Breaks a text between words so that each line fits.
+    func broken(_ text: String, to width: CGFloat) -> [String] {
+        var lines: [String] = []
+        for word in text.split(separator: " ") {
+            if let last = lines.last, CTLineGetTypographicBounds(Self.line("\(last) \(word)", face), nil, nil, nil) <= width { lines[lines.count - 1] += " \(word)" }
+            else { lines.append(String(word)) }
+        }
+        return lines
+    }
+}
+
+extension CGRect {
+    /// Moved to a whole pixel, so that what is drawn in it stays sharp.
+    func snapped(to pixels: CGFloat) -> CGRect { CGRect(origin: CGPoint(x: (minX * pixels).rounded() / pixels, y: (minY * pixels).rounded() / pixels), size: size) }
+}
+
+extension Theme {
+    /// WCAG contrast of an opaque sRGB color with the page.
+    func contrast(_ color: [CGFloat]) -> CGFloat {
+        func light(_ c: [CGFloat]) -> CGFloat {
+            let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let a = light(color), b = light([CGFloat(page.0), CGFloat(page.1), CGFloat(page.2)])
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+}
+
+extension Species {
+    /// The layer's color for words, moved toward the ink only as far as easy reading needs.
+    func textColor(in style: SaltStyle, on theme: Theme) -> CGColor {
+        let own = color(at: 0.85, alpha: 1, in: style).components!, ink = theme.ink(1).components!
+        for step in 0...20 {
+            let t = CGFloat(step) / 20, mixed = (0..<3).map { own[$0] * (1 - t) + ink[$0] * t }
+            if theme.contrast(mixed) >= 4.5 { return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1) }
+        }
+        return theme.ink(1)
     }
 }
 
 /// The date timeline, color scale and credit.
 final class LabelsLayer: CALayer {
-    private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
-    private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
+    private var date, first, last, credit, note, percent: TextLine!
+    private let sources = CALayer()
+    /// During a first load, beside the globe, where the main number will be.
+    private let loading = CALayer()
+    private var loadingName, loadingPercent: TextLine!, loadingCount: [TextLine] = []
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
     /// Only during a first load: which fields are here.
     private let loaded = CAShapeLayer()
     private var drawnLoaded: [ClosedRange<Int>]?
     /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
-    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer(), banner = CATextLayer()
+    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer()
+    private var markDate, run, banner: TextLine!
     private var needsBanner = false
     private var window: FieldWindow?
-    private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String? }
+    private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String?, isWaiting: Bool, here: Int? }
     private var written: Words?
     private var drawnTo: CGFloat?
-    private let title = CATextLayer(), scaleNote = CATextLayer(), bars = [CAGradientLayer(), CAGradientLayer()]
-    private let barNames = [CATextLayer(), CATextLayer()]
+    private var title, unit, scaleNote: TextLine!, barNames: [TextLine] = []
+    private let bars = [CAGradientLayer(), CAGradientLayer()]
     private var knobColor: CGColor?
-    private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
+    private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
     private var timeline = CGRect.zero
     private var layout: Layout?
     private var species: [Species] = []
@@ -45,46 +117,44 @@ final class LabelsLayer: CALayer {
     /// The land outline also comes from the picture of the lights.
     private static func earthCredit(_ look: Style) -> String { look.theme != .day && look.globe == .lights ? "Lights" : "Land" }
     private static let estimate = "Model output. Motion between fields is estimated."
-    private static let experimental = "Experimental forecast, for research. Motion is estimated."
+    private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
-        "GEOS-FP: Global Modeling and Assimilation Office,",
-        "NASA Goddard Space Flight Center, through NCCS",
-        "\(earthCredit(look)): NASA Earth Observatory, Black Marble 2016",
+        "GEOS-FP: Global Modeling and Assimilation",
+        "Office, NASA Goddard Space Flight Center",
+        "\(earthCredit(look)): NASA Earth Observatory, Black Marble",
         "This app is not made or endorsed by NASA",
     ] }
-    private var isFull = false
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
         (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
         super.init()
-        func add(_ t: CATextLayer, _ size: CGFloat, _ weight: NSFont.Weight, _ alpha: CGFloat, _ align: CATextLayerAlignmentMode) {
-            t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint, theme: theme)
-            addSublayer(t)
+        func text(_ size: CGFloat = Layout.text, _ weight: NSFont.Weight = .regular, _ alpha: CGFloat = 0.9) -> TextLine {
+            TextLine(size: size, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: look.theme)
         }
-        add(date, 16, .medium, 0.96, .left)
-        add(first, 11, .regular, 0.86, .left)
-        add(last, 11, .regular, 0.86, .right)
-        add(markDate, 11, .regular, 0.86, .center)
-        add(run, 11, .medium, 0.85, .left)
-        add(banner, 30, .medium, 0.92, .right)
+        (date, percent, run) = (text(17, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
+        (first, last, markDate, note, credit) = (text(), text(), text(), text(), text())
+        banner = text(30, .medium)
+        (title, unit, scaleNote) = (text(14, .medium, 1), text(), text())
+        barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
+        (loadingName, loadingPercent) = (text(14, .medium), text(62, .semibold, 1))
+        loadingCount = (0..<3).map { _ in text(14, .medium) }
+        for t in [date, percent, run, first, last, markDate, note, credit, banner, title, unit, scaleNote] { addSublayer(t!) }
+        barNames.forEach(addSublayer)
+        for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
         banner.isHidden = true
-        add(credit, 10, .regular, 0.84, .left)
-        add(note, 11, .regular, 0.84, .left)
-        add(title, 13, .medium, 0.95, .left)
-        add(scaleNote, 11, .regular, 0.84, .left)
-        barNames.forEach { add($0, 11, .medium, 0.85, .left) }
+        loading.isHidden = true
+        addSublayer(loading)
         addSublayer(sources)
-        let shownCredit = Self.shownCredit(look)
-        for (i, line) in (["SOURCES"] + shownCredit).enumerated() {
-            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.84, align: .left, scale: pixelsPerPoint, theme: theme)
+        for (i, line) in (["SOURCES"] + Self.shownCredit(look)).enumerated() {
+            let t = i == 0 ? text(12, .semibold) : text()
             t.string = line
-            t.frame = CGRect(x: 0, y: CGFloat(shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
+            t.put(x: 0, baseline: Layout.lowerLine(i))
             sources.addSublayer(t)
         }
         track.backgroundColor = theme.rule(0.22)
-        knob.cornerRadius = 3.5
+        knob.cornerRadius = 4
         for dashed in [ahead, aheadFill] {
             dashed.lineWidth = 2
             dashed.lineDashPattern = [4, 3]
@@ -104,7 +174,6 @@ final class LabelsLayer: CALayer {
             bar.borderColor = theme.rule(0.35)
             addSublayer(bar)
         }
-
     }
 
     /// The title, colors and tick marks of one layer, or of two on one scale.
@@ -112,8 +181,12 @@ final class LabelsLayer: CALayer {
         self.species = species
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
-        title.string = isShared ? "Aerosol optical depth (dimensionless)" : first.title
-        scaleNote.string = isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote
+        // The unit stands apart, at the other end of the line.
+        let words = (isShared ? "Aerosol optical depth (dimensionless)" : first.title).split(separator: " (")
+        title.say(String(words[0]))
+        unit.say(words.count > 1 ? String(words[1].dropLast()) : "")
+        scaleNote.say(isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote)
+        loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
         loaded.strokeColor = first.color(at: 0.8, alpha: 0.75, in: colors)
@@ -125,7 +198,7 @@ final class LabelsLayer: CALayer {
         for i in bars.indices {
             bars[i].isHidden = i >= species.count
             barNames[i].isHidden = !isShared
-            if i < species.count { barNames[i].string = species[i].name }
+            if i < species.count { barNames[i].say(species[i].name) }
         }
 
         let stops = 48
@@ -149,7 +222,7 @@ final class LabelsLayer: CALayer {
         ticks = (isShared ? Species.sharedTicks : first.ticks).map { value in
             let line = CALayer()
             line.backgroundColor = theme.ink(0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.88, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint, theme: theme)
+            let text = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
             text.string = String(format: "%g", value) + (value == top ? "+" : "")
             addSublayer(line)
             addSublayer(text)
@@ -171,41 +244,42 @@ final class LabelsLayer: CALayer {
         self.layout = layout
         let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
-        date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 22)
-        run.frame = CGRect(x: l.minX, y: l.minY + 66, width: l.width, height: 15)
+        date.put(x: l.minX, baseline: l.minY + Layout.titleLine)
+        percent.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right)
+        run.put(x: l.minX, baseline: l.minY + Layout.titleLine + Layout.line)
         divide()
-        first.frame = CGRect(x: l.minX, y: l.minY + 15, width: 100, height: 15)
-        last.frame = CGRect(x: l.maxX - 100, y: l.minY + 15, width: 100, height: 15)
-        isFull = layout.sources != nil
-        sources.isHidden = !isFull
-        if let s = layout.sources {
-            sources.frame = s
-            note.frame = CGRect(x: l.minX, y: l.minY - 1, width: l.width + 20, height: 14)
-            credit.isHidden = true
-        } else {
-            credit.frame = CGRect(x: l.minX, y: l.minY, width: l.width + 40, height: 14)
-            note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
-            credit.isHidden = false
+        first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
+        last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
+        note.put(x: l.minX, baseline: l.minY + Layout.noteLine)
+        credit.put(x: l.minX, baseline: l.minY + Layout.noteLine - 16)
+        credit.isHidden = layout.sources != nil
+        sources.isHidden = layout.sources == nil
+        if let s = layout.sources { sources.frame = s.snapped(to: pixelsPerPoint) }
+        if let side = layout.flanks?.left {
+            loading.frame = side.snapped(to: pixelsPerPoint)
+            let y = Layout.sideLines(1)
+            loadingName.put(x: 0, baseline: y.label)
+            loadingPercent.put(x: 0, baseline: y.first)
+            for (i, line) in loadingCount.enumerated() { line.put(x: 0, baseline: y.first - 26 - CGFloat(i) * Layout.line) }
         }
-        // Above how it is made, or above the color scale where there are none.
-        let above = (layout.method(bars: max(species.count, 1)) ?? r).maxY + 14
-        banner.frame = CGRect(x: r.minX, y: above, width: r.width, height: 38)
         // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
         needsBanner = layout.method == nil
-        title.frame = CGRect(x: r.minX, y: r.maxY - 16, width: r.width, height: 18)
-        scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
+        banner.put(x: r.maxX, baseline: r.maxY + 22, edge: .right)
+        let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
+        title.put(x: r.minX, baseline: titleLine)
+        unit.put(x: r.maxX, baseline: titleLine, edge: .right)
+        scaleNote.put(x: r.minX, baseline: r.minY + Layout.noteLine)
         // The first bar is on top. Two bars leave room for their names.
-        let left = species.count > 1 ? r.minX + 58 : r.minX, width = r.maxX - left
+        let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
         for (i, bar) in bars.enumerated() {
-            let y = r.minY + 34 + CGFloat(max(species.count - 1 - i, 0)) * Layout.barHeight
-            bar.frame = CGRect(x: left, y: y, width: width, height: 12)
-            barNames[i].frame = CGRect(x: r.minX, y: y - 2, width: 56, height: 15)
+            let middle = r.minY + Layout.track + CGFloat(max(species.count - 1 - i, 0)) * Layout.barHeight
+            bar.frame = CGRect(x: left, y: middle - 6.5, width: width, height: 13)
+            barNames[i].put(x: r.minX, baseline: middle - 4)
         }
         for (value, line, text) in ticks {
             let x = left + width * CGFloat(species.count == 1 ? salt_scale_position(species[0].core, value) : cbrt(value / top))
-            line.frame = CGRect(x: min(max(x - 0.5, left), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
-            let start = value == bottom ? left : value == top ? r.maxX - 40 : x - 20
-            text.frame = CGRect(x: start, y: r.minY + 15, width: 40, height: 15)
+            line.frame = CGRect(x: min(max(x - 0.5, left), r.maxX - 1), y: r.minY + Layout.track - 10.5, width: 1, height: 4)
+            text.put(x: value == bottom ? left : value == top ? r.maxX : x, baseline: r.minY + Layout.dateLine, edge: value == bottom ? .left : value == top ? .right : .center)
         }
         CATransaction.commit()
     }
@@ -213,16 +287,16 @@ final class LabelsLayer: CALayer {
     /// Solid for the analysis, dashed for the forecast.
     private func divide() {
         let l = timeline, end = l.width * (window?.boundary ?? 1)
-        track.frame = CGRect(x: l.minX, y: l.minY + 34, width: end, height: 2)
-        loaded.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
+        track.frame = CGRect(x: l.minX, y: l.minY + Layout.track - 1, width: end, height: 2)
+        loaded.frame = CGRect(x: l.minX, y: l.minY + Layout.track - 1, width: l.width, height: 2)
         drawnLoaded = nil
         let hidden = window?.run == nil
-        for layer in [ahead, aheadFill, mark, markDate] { layer.isHidden = hidden }
+        for layer in [ahead, aheadFill, mark, markDate!] { layer.isHidden = hidden }
         guard !hidden else { return }
-        for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + 34, width: l.width - end, height: 2) }
+        for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + Layout.track - 1, width: l.width - end, height: 2) }
         ahead.path = Self.dash(l.width - end)
-        mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + 31, width: 1.5, height: 12)
-        markDate.frame = CGRect(x: l.minX + end - 30, y: l.minY + 15, width: 60, height: 15)
+        mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + Layout.track - 6, width: 1.5, height: 12)
+        markDate.put(x: l.minX + end, baseline: l.minY + Layout.dateLine, edge: .center)
     }
 
     private static func dash(_ width: CGFloat) -> CGPath {
@@ -233,7 +307,9 @@ final class LabelsLayer: CALayer {
     }
 
     func update(_ moment: Engine.Moment, status: String?) {
-        let words = Words(window: moment.window, label: moment.label, run: moment.run, status: status)
+        // The forecast has its own fields and is not part of what a first load waits for.
+        let here = moment.loaded.map { $0.map { max(min($0.upperBound, FieldWindow.count - 1) - $0.lowerBound + 1, 0) }.reduce(0, +) } ?? (moment.isWaiting ? 0 : nil)
+        let words = Words(window: moment.window, label: moment.label, run: moment.run, status: status, isWaiting: moment.isWaiting, here: here)
         // Whole half-points keep this from redrawing on every frame.
         let snapped = (timeline.width * moment.phase * 2).rounded() / 2
         CATransaction.begin()
@@ -263,27 +339,40 @@ final class LabelsLayer: CALayer {
         // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
             written = words
-            func set(_ layer: CATextLayer, _ text: String) {
-                if layer.string as? String != text { layer.string = text }
-            }
-            set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
-            set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
-            set(markDate, moment.window?.newest.dayLabel ?? "")
-            set(first, moment.window?.oldest.dayLabel ?? "")
-            set(last, moment.window?.last.dayLabel ?? "")
-            set(credit, "GEOS-FP: NASA Goddard GMAO · \(Self.earthCredit(look)): NASA Earth Observatory")
-            set(note, forecast ? Self.experimental : status ?? Self.estimate)
+            date.say((forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
+            run.say(moment.run.map { "Forecast run started \($0.label)" } ?? "")
+            markDate.say(moment.window?.newest.dayLabel ?? "")
+            first.say(moment.window?.oldest.dayLabel ?? "")
+            last.say(moment.window?.last.dayLabel ?? "")
+            credit.say("GEOS-FP: NASA Goddard · \(Self.earthCredit(look)): NASA Earth Observatory")
+            let isBeside = moment.isWaiting && layout?.flanks != nil
+            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : Self.estimate)
         }
         if drawnTo != snapped {
             drawnTo = snapped
             let end = track.frame.width
-            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: min(snapped, end), height: 2)
+            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + Layout.track - 1, width: min(snapped, end), height: 2)
             aheadFill.path = Self.dash(snapped - end)
             // Hollow in the forecast.
             knob.borderWidth = forecast ? 1.5 : 0
             knob.backgroundColor = forecast ? theme.pageColor : knobColor
-            knob.frame = CGRect(x: timeline.minX + snapped - 3.5, y: timeline.minY + 31.5, width: 7, height: 7)
+            knob.frame = CGRect(x: timeline.minX + snapped - 4, y: timeline.minY + Layout.track - 4, width: 8, height: 8)
         }
         CATransaction.commit()
+    }
+
+    /// How much of a first load is here: large beside the globe while there is nothing else to show, else at the timeline.
+    private func tell(_ here: Int?, of layers: [Species], problem: String?, beside: Bool, else usual: String) {
+        loading.isHidden = !beside
+        let name = layers.count > 1 ? Show.together.name : layers[0].name
+        let share = here.map { "\($0 * 100 / FieldWindow.count)%" } ?? "", count = here.map { "\($0) of \(FieldWindow.count) fields" } ?? ""
+        percent.say(beside || here == nil ? "" : share + " loaded")
+        note.say(beside || here == nil ? usual : problem ?? "Loading \(name.lowercased()), \(count)")
+        note.foregroundColor = theme.ink(beside || here == nil ? 0.9 : 1)
+        guard beside else { return }
+        loadingName.say(problem == nil ? "Loading \(name.lowercased())" : "\(name) so far")
+        loadingPercent.say(share)
+        let lines = [count] + (problem.map { loadingCount[0].broken($0, to: Layout.side.width) } ?? [])
+        for (i, line) in loadingCount.enumerated() { line.say(i < lines.count ? lines[i] : "") }
     }
 }

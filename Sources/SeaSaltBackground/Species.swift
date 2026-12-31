@@ -82,7 +82,7 @@ enum Species: String, CaseIterable, Sendable {
         }
         return ["Weather: hybrid 4D-EnVar data assimilation"] + (self == .vapor
             ? ["Inputs include radiosondes and satellite radiances", "Model grid ~12.5 km"]
-            : ["Aerosols: GOCART-2G module, ~12.5 km model grid", assimilated])
+            : ["Aerosols: GOCART-2G, ~12.5 km model grid", assimilated])
     }
     /// Statistics count the share of the globe above this.
     var shareLevel: Float { self == .vapor ? 40 : self == .rain ? 1 : 0.1 }

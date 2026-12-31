@@ -1,0 +1,262 @@
+import AppKit
+import SaltCore
+import Testing
+@testable import SeaSaltBackground
+
+/// What a text looks like when it is drawn, not the frame of its layer, in text points of the whole screen.
+private struct Seen: CustomStringConvertible {
+    let text: String, size: CGFloat, ink: CGRect, baseline: CGFloat, color: CGColor
+    var description: String { "\"\(text)\" x \(ink.minX) to \(ink.maxX), baseline \(baseline)" }
+}
+
+/// Draws one text layer alone and finds its marks.
+@MainActor private func marks(_ layer: CATextLayer) -> CGRect? {
+    let k: CGFloat = 6, pad: CGFloat = 6, width = Int((layer.bounds.width + 2 * pad) * k), height = Int((layer.bounds.height + 2 * pad) * k)
+    guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+    let (color, scale) = (layer.foregroundColor, layer.contentsScale)
+    (layer.foregroundColor, layer.contentsScale) = (CGColor(gray: 1, alpha: 1), k)
+    defer { (layer.foregroundColor, layer.contentsScale) = (color, scale) }
+    c.scaleBy(x: k, y: k)
+    c.translateBy(x: pad, y: pad)
+    layer.render(in: c)
+    let p = c.data!.assumingMemoryBound(to: UInt8.self)
+    var (left, right, top, bottom) = (width, -1, height, -1)
+    for y in 0..<height { for x in 0..<width where p[y * width + x] > 110 { (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), max(bottom, y)) } }
+    guard right >= 0 else { return nil }
+    return CGRect(x: CGFloat(left) / k - pad, y: CGFloat(height - 1 - bottom) / k - pad, width: CGFloat(right + 1 - left) / k, height: CGFloat(bottom + 1 - top) / k)
+}
+
+@MainActor private func seen(in root: CALayer, drawn: Bool) -> [Seen] {
+    func walk(_ layer: CALayer) -> [Seen] {
+        guard !layer.isHidden, layer.opacity > 0 else { return [] }
+        if let t = layer as? CATextLayer {
+            guard let text = t.string as? String, !text.isEmpty else { return [] }
+            guard drawn, let ink = marks(t) else { return [Seen(text: text, size: t.fontSize, ink: .null, baseline: 0, color: t.foregroundColor!)] }
+            // An H stands on the baseline. The words may have tails below it.
+            t.string = "H"
+            let foot = marks(t)!.minY
+            t.string = text
+            return [Seen(text: text, size: t.fontSize, ink: root.convert(ink, from: t), baseline: root.convert(CGPoint(x: 0, y: foot), from: t).y, color: t.foregroundColor!)]
+        }
+        return (layer.sublayers ?? []).flatMap(walk)
+    }
+    return walk(root)
+}
+
+private let screens = [(1280, 800), (1440, 900), (1512, 982), (1800, 1169), (1920, 1080), (2560, 1440), (3440, 1440)].map { CGSize(width: $0.0, height: $0.1) }
+
+private func layouts(_ size: CGSize) -> [(name: String, layout: Layout)] {
+    [("bottom Dock", CGRect(x: 0, y: 70, width: size.width, height: size.height - 104)), ("side Dock", CGRect(x: 70, y: 0, width: size.width - 70, height: size.height - 34))]
+        .map { ("\(Int(size.width))x\(Int(size.height)) \($0.0)", Layout(size: size, free: $0.1)) }
+}
+
+/// Fields whose strongest place needs the longest words, and which fill the globe with wide numbers.
+@MainActor private func store(_ species: Species, in folder: URL, fields: Range<Int> = 0..<FieldWindow.count, run: Bool = false) throws -> FieldStore {
+    let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
+    let newest = ModelStep(index: ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!.index, offset: species.timeOffset)
+    var cells = [Float16](repeating: species == .vapor ? 28.88 : 0.0888, count: Int(SALT_CELLS))
+    // 68.5 N, 128.75 W, or as near as the grid has.
+    cells[634 * 1152 + 164] = species == .vapor ? 88.8 : 8.888
+    let field = cells.withUnsafeBytes { Data($0) }, window = FieldWindow(newest: newest)
+    for i in fields { try store.save(field, for: window.oldest.advanced(by: i)) }
+    if run {
+        let run = ForecastRun(dayOf: newest.advanced(by: 1))
+        for i in 1...FieldWindow.forecastCount { try store.forecast(run)!.save(field, for: newest.advanced(by: i)) }
+    }
+    return try FieldStore(species: species, folder: store.folder)
+}
+
+@MainActor private func inFolder(_ body: (URL) throws -> Void) rethrows {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try body(folder)
+}
+
+/// Everything written on a screen at one moment.
+@MainActor private func written(_ engine: Engine, _ layout: Layout, size: CGSize, look: Style = Style(), status: String? = nil, drawn: Bool = true) -> [Seen] {
+    let moment = engine.advance(to: 0), root = CALayer(), labels = LabelsLayer(pixelsPerPoint: 2 * layout.zoom, look: look), panels = PanelsLayer(pixelsPerPoint: 2 * layout.zoom, look: look)
+    root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+    for layer in [labels, panels] { layer.frame = root.bounds; root.addSublayer(layer) }
+    labels.place(layout)
+    labels.update(moment, status: status ?? engine.status)
+    panels.place(layout)
+    let statistics = moment.layers.map { engine[$0].statistics }
+    // Once is enough for each engine.
+    if let window = engine.window { statistics.filter { $0.values.isEmpty }.forEach { $0.computeNow(window) } }
+    panels.update(moment, stats: statistics)
+    return seen(in: root, drawn: drawn)
+}
+
+/// The rules every screen keeps.
+private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String] {
+    var out: [String] = []
+    let left = layout.timeline.minX, right = layout.scale.maxX, near: CGFloat = 0.6
+    let middle = layout.center.x / layout.zoom, column = layout.scale.minX
+    for t in all {
+        // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
+        // Words that only happen to end near the end of a column are ragged, not out of line.
+        let isDay = t.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) != nil, startsRight = abs(t.ink.minX - column) < 6
+        for (edge, x, reach, counts) in [("left", left, t.ink.minX, true), ("right column", column, t.ink.minX, true),
+                                         ("timeline end", layout.timeline.maxX, t.ink.maxX, isDay), ("right", right, t.ink.maxX, !startsRight)]
+        where counts && abs(reach - x) > near && abs(reach - x) < 6 { out.append("\(edge) edge off by \(reach - x): \(t)") }
+        if t.ink.minX < left - near || t.ink.maxX > right + near { out.append("outside the columns: \(t)") }
+        // The nearest point of the words to the globe.
+        let r = layout.onScreen(t.ink), x = min(max(layout.center.x, r.minX), r.maxX), y = min(max(layout.center.y, r.minY), r.maxY)
+        if hypot(x - layout.center.x, y - layout.center.y) < layout.radius + 6 { out.append("over the globe: \(t)") }
+        if r.minX < 0 || r.minY < 0 || r.maxX > size.width || r.maxY > size.height { out.append("off the screen: \(t)") }
+        if t.size < 12 { out.append("only \(t.size) points: \(t)") }
+    }
+    for (i, a) in all.enumerated() {
+        for b in all[(i + 1)...] {
+            // Lines that nearly share a baseline share it, in one row and across the globe.
+            let apart = abs(a.baseline - b.baseline)
+            if apart > near && apart < 5 { out.append("baselines \(apart) apart: \(a) and \(b)") }
+            if a.ink.insetBy(dx: -4, dy: -1).intersects(b.ink) { out.append("too close: \(a) and \(b)") }
+        }
+    }
+    // The lines of one block of small text are evenly spaced.
+    let isLeft = { (t: Seen) in t.ink.midX < middle }
+    for side in [true, false] {
+        for heading in ["SOURCES", "HOW IT IS MADE"] {
+            guard let top = all.first(where: { $0.text == heading && isLeft($0) == side }) else { continue }
+            let lines = all.filter { isLeft($0) == side && $0.baseline < top.baseline - 2 && $0.baseline > top.baseline - 85 }.map(\.baseline).sorted(by: >)
+            let gaps = zip(lines, lines.dropFirst()).map { $0 - $1 }
+            if let least = gaps.min(), let most = gaps.max(), most - least > near { out.append("uneven lines under \(heading): \(gaps)") }
+        }
+    }
+    return out
+}
+
+private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { $0.text.hasPrefix(start) }?.baseline }
+
+@MainActor @Test func wordsLineUpOnEveryScreen() throws {
+    try inFolder { folder in
+        for show in [Show.salt, .carbon, .vapor, .sulfateNitrate, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
+            engine.seek(0.5)
+            for size in screens {
+                for (name, layout) in layouts(size) {
+                    let all = written(engine, layout, size: size), found = problems(all, layout, size: size)
+                    #expect(found.isEmpty, "\(show) \(name), \(found.count):\n\(found.joined(separator: "\n"))")
+                    // Title with title, and sources with how it is made.
+                    let titles = all.filter { $0.size == 28 }.map(\.baseline)
+                    #expect(titles.count == 2 && abs(titles[0] - titles[1]) < 0.6, "\(show) \(name)")
+                    #expect(abs(baseline(all, "SOURCES")! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
+                    if show != .together {
+                        let date = try #require(all.first { $0.text.wholeMatch(of: #/\d+ \w+ 2026.*UTC/#) != nil })
+                        #expect(abs(date.baseline - baseline(all, String(show.species[0].title.prefix(12)))!) < 0.6, "\(show) \(name)")
+                    }
+                    #expect(!all.contains { $0.text.contains("This field") })
+                }
+            }
+        }
+    }
+}
+
+@MainActor @Test func tickLabelsAreUnderTheirTicks() throws {
+    try inFolder { folder in
+        for species in [Species.salt, .carbon, .vapor, .rain] {
+            let engine = Engine(stores: [try store(species, in: folder)], show: Show(rawValue: species.rawValue)!)
+            engine.seek(0.5)
+            let size = screens[3], layout = layouts(size)[0].layout, bar = layout.scale, all = written(engine, layout, size: size)
+            for tick in species.ticks.dropFirst().dropLast() {
+                let words = String(format: "%g", tick), x = bar.minX + bar.width * CGFloat(salt_scale_position(species.core, tick))
+                let found = all.filter { $0.text == words && $0.baseline < bar.maxY }
+                #expect(found.count == 1 && abs(found[0].ink.midX - x) < 0.6, "\(species) \(words)")
+            }
+        }
+    }
+}
+
+@MainActor @Test func theLongestWordsFit() throws {
+    try inFolder { folder in
+        for show in [Show.sulfateNitrate, .together] {
+            let whole = folder.appending(path: show.rawValue), part = folder.appending(path: "part-" + show.rawValue)
+            let forecast = Engine(stores: try show.species.map { try store($0, in: whole, run: true) }, show: show, includesForecast: true)
+            forecast.seek(0.9)
+            let loading = Engine(stores: try show.species.map { try store($0, in: part, fields: 103..<136) }, show: show)
+            for size in screens {
+                for (name, layout) in layouts(size) {
+                    func check(_ what: String, _ all: [Seen], says: [String]) {
+                        let found = problems(all, layout, size: size)
+                        #expect(found.isEmpty, "\(what), \(show) \(name):\n\(found.joined(separator: "\n"))")
+                        for words in says { #expect(all.contains { $0.text.hasPrefix(words) }, "\(what), \(show) \(name): \(words)") }
+                    }
+                    check("forecast", written(forecast, layout, size: size), says: ["Forecast for ", "Forecast run started ", "Experimental"])
+                    let error = "NASA's server sent no usable data. Trying again soon", of = show == .together ? "salt and dust" : "sulfate and nitrate"
+                    // Before the first field that can be shown, large beside the globe.
+                    loading.seek(0.1)
+                    check("waiting", written(loading, layout, size: size), says: ["Loading \(of)", "24%", "33 of 136 fields", "Waiting for NASA data"])
+                    check("waiting with a problem", written(loading, layout, size: size, status: error), says: ["24%", "33 of 136 fields", "NASA's server sent"])
+                    // Then beside the date.
+                    loading.seek(0.9)
+                    check("playing", written(loading, layout, size: size), says: ["Loading \(of), 33 of 136 fields", "24% loaded"])
+                    check("playing with a problem", written(loading, layout, size: size, status: error), says: [error, "24% loaded"])
+                }
+            }
+        }
+    }
+}
+
+/// Nothing is said about loading once everything is here, and the forecast is not counted as loaded analysis.
+@MainActor @Test func onlyAFirstLoadHasAPercentage() throws {
+    try inFolder { folder in
+        let size = screens[3], layout = layouts(size)[0].layout
+        let whole = Engine(stores: [try store(.dust, in: folder)], show: .dust)
+        whole.seek(0.5)
+        #expect(!written(whole, layout, size: size).contains { $0.text.contains("oad") || $0.text.hasSuffix(" so far") })
+        let part = Engine(stores: [try store(.salt, in: folder, fields: 100..<136, run: true)], show: .salt, includesForecast: true)
+        part.seek(0.7)
+        let all = written(part, layout, size: size)
+        #expect(all.contains { $0.text == "26% loaded" } && all.contains { $0.text == "Loading sea salt, 36 of 136 fields" })
+        let empty = Engine(stores: [try FieldStore(species: .rain, folder: folder.appending(path: "none"))], show: .rain)
+        let none = written(empty, layout, size: size)
+        #expect(none.contains { $0.text == "0%" } && none.contains { $0.text == "0 of 136 fields" })
+    }
+}
+
+/// While a layer waits for its first field there is nothing new to write, on any frame.
+@MainActor @Test func aWaitingLayerIsWrittenOnce() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: try [Species.rain, .dust].map { try FieldStore(species: $0, folder: folder.appending(path: $0.rawValue)) }, show: .rain)
+        let panels = PanelsLayer(pixelsPerPoint: 2)
+        panels.place(layouts(screens[3])[0].layout)
+        @MainActor func update() { panels.update(engine.advance(to: 0), stats: [engine.statistics]) }
+        @MainActor func title() -> CATextLayer? { panels.sublayers!.flatMap { $0.sublayers ?? [] }.compactMap { $0 as? CATextLayer }.first { $0.fontSize == 28 } }
+        update()
+        #expect(title()?.string as? String == "Rain and snow")
+        // A mark of our own is still there after the next frame, so nothing was written again.
+        title()?.string = "marked"
+        update()
+        #expect(title()?.string as? String == "marked")
+        engine.paused = true
+        engine.show = .dust
+        update()
+        #expect(title()?.string as? String == "Dust")
+    }
+}
+
+@MainActor @Test func everyWordCanBeReadOnItsPage() throws {
+    try inFolder { folder in
+        let shows = Show.allCases.filter { $0 != .turns }, size = screens[3], layout = layouts(size)[0].layout
+        let engines = try shows.map { show in Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show) }
+        for theme in Theme.allCases {
+            let page = theme.pageColor.components!
+            for palette in Palette.allCases {
+                for (show, engine) in zip(shows, engines) {
+                    engine.seek(0.5)
+                    for t in written(engine, layout, size: size, look: Style(theme: theme, palette: palette), drawn: false) {
+                        let c = t.color.components!, a = t.color.alpha
+                        func light(_ c: [CGFloat]) -> CGFloat {
+                            let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+                            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+                        }
+                        let x = light((0..<3).map { c[$0] * a + page[$0] * (1 - a) }), y = light(Array(page[0..<3]))
+                        let contrast = (max(x, y) + 0.05) / (min(x, y) + 0.05)
+                        #expect(contrast >= 4.5, "\(theme) \(palette) \(show): \(contrast) \(t.text)")
+                    }
+                }
+            }
+        }
+    }
+}

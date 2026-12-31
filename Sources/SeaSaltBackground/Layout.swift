@@ -3,9 +3,26 @@ import QuartzCore
 
 /// Places the globe, in points from the bottom left, and the text around it.
 struct Layout {
-    static let labelWidth: CGFloat = 300
-    static let labelHeight: CGFloat = 66
+    static let labelWidth: CGFloat = 304
+    static let labelHeight: CGFloat = 72
     static let margin: CGFloat = 24
+
+    /// The text is set on one ladder of baselines, a line apart, so that both sides of the globe line up.
+    static let text: CGFloat = 13
+    static let line: CGFloat = 18
+    /// Baselines of the lower corners, up from the bottom of the timeline and scale: the note, the dates or tick labels, and the date or title.
+    static let noteLine: CGFloat = 4, dateLine: CGFloat = 22, titleLine: CGFloat = 58
+    /// The middle of the timeline and of the color bar.
+    static let track: CGFloat = 44
+    /// Baselines of the sources and of how it is made, up from their bottom. The heading is line 0.
+    static func lowerLine(_ i: Int) -> CGFloat { i == 0 ? 79 : 58 - CGFloat(i - 1) * line }
+    /// Baselines of the upper corners, up from their bottom. The large title is line 0 and the heading line 1. Below a heading or a rule there is a little more room.
+    static func upperLine(_ i: Int, ruleAfter rule: Int) -> CGFloat { panelHeight - ([21, 49][min(i, 1)] + CGFloat(max(i - 1, 0)) * line + (i > 1 ? 3 : 0) + (i > rule ? 8 : 0)) }
+    static let panelHeight: CGFloat = 226
+    /// Baselines beside the globe: a label over one number, in the middle, or over two.
+    static func sideLines(_ numbers: Int) -> (label: CGFloat, first: CGFloat) { numbers > 1 ? (143, 84) : (113, 54) }
+    static let sideStep: CGFloat = 60
+    static let side = CGSize(width: 224, height: 160)
 
     let center: CGPoint
     let radius: CGFloat
@@ -23,11 +40,10 @@ struct Layout {
     /// Beside the middle of the globe, at the edges of the screen, where there is room.
     let flanks: (left: CGRect, right: CGRect)?
 
-    /// A second color bar makes the scale this much taller and moves what is above it up.
-    static let barHeight: CGFloat = 17
+    /// A second color bar makes the scale this much taller.
+    static let barHeight = line
 
     func scale(bars: Int) -> CGRect { Self.taller(scale, bars) }
-    func method(bars: Int) -> CGRect? { method?.offsetBy(dx: 0, dy: CGFloat(bars - 1) * Self.barHeight) }
     private static func taller(_ r: CGRect, _ bars: Int) -> CGRect {
         CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + CGFloat(bars - 1) * barHeight)
     }
@@ -67,27 +83,25 @@ struct Layout {
             let timeline = CGRect(x: left, y: y, width: w, height: Self.labelHeight)
             let scale = CGRect(x: right, y: y, width: w, height: Self.labelHeight)
             return (timeline, scale,
-                    CGRect(x: left, y: timeline.maxY + 20, width: w, height: 80),
-                    CGRect(x: right, y: scale.maxY + 20, width: w, height: 80),
-                    CGRect(x: left, y: top - 204, width: w, height: 204),
-                    CGRect(x: right, y: top - 204, width: w, height: 204))
+                    CGRect(x: left, y: timeline.maxY + 24, width: w, height: 90),
+                    CGRect(x: right, y: scale.maxY + 24, width: w, height: 90),
+                    CGRect(x: left, y: top - Self.panelHeight, width: w, height: Self.panelHeight),
+                    CGRect(x: right, y: top - Self.panelHeight, width: w, height: Self.panelHeight))
         }
         /// Beside the middle of the globe, if that is clear of the globe and of the corners.
         func sides(_ zoom: CGFloat) -> (left: CGRect, right: CGRect)? {
-            let c = corners(zoom), size = CGSize(width: 200, height: 150), y = area.midY / zoom - size.height / 2
+            let c = corners(zoom), size = Self.side, y = area.midY / zoom - size.height / 2
             let left = CGRect(origin: CGPoint(x: c.timeline.minX, y: y), size: size)
             let right = CGRect(origin: CGPoint(x: c.scale.maxX - size.width, y: y), size: size)
-            let others = [c.sources, c.data, c.statistics, c.method.insetBy(dx: 0, dy: -Self.barHeight - 54)].map { $0.insetBy(dx: 0, dy: -8) }
+            let others = [c.sources, c.data, c.statistics, c.method].map { $0.insetBy(dx: 0, dy: -12) }
             return clears([left, right], zoom) && !others.contains { $0.intersects(left) || $0.intersects(right) } ? (left, right) : nil
         }
         let isWide = free.width > free.height * 1.3
         func fits(_ zoom: CGFloat) -> Bool {
             if isWide && sides(zoom) == nil { return false }
             let c = corners(zoom)
-            guard c.data.minY > c.sources.maxY + 20, c.statistics.minY > c.method.maxY + 74, c.scale.minX > c.timeline.maxX + 24 else { return false }
-            // Two color bars, and the forecast's name above the method.
-            let tall = CGRect(x: c.method.minX, y: c.method.minY, width: c.method.width, height: c.method.height + Self.barHeight + 54)
-            return clears([c.timeline, Self.taller(c.scale, 2), c.sources, tall, c.data, c.statistics], zoom)
+            guard c.data.minY > c.sources.maxY + 20, c.scale.minX > c.timeline.maxX + 24 else { return false }
+            return clears([c.timeline, Self.taller(c.scale, 2), c.sources, c.method, c.data, c.statistics], zoom)
         }
         // A slightly smaller globe is better than no panels, and slightly small text better than a small globe.
         var best: CGFloat?
