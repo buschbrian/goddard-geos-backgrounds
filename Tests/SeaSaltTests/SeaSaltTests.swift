@@ -497,7 +497,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     try withFolder { folder in
         let earth = URL(filePath: "Resources/black-marble-2016.jpg"), painter = try Painter(earth: earth, widestGlobe: 200, format: .bgra8Unorm)
         let size = CGSize(width: 100, height: 100), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
-        func green(_ species: Species, _ value: Float) throws -> Int {
+        @MainActor func green(_ species: Species, _ value: Float) throws -> Int {
             let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString))
             let cells = [Float16](repeating: Float16(value), count: Int(SALT_CELLS))
             try store.save(cells.withUnsafeBytes { Data($0) }, for: step)
