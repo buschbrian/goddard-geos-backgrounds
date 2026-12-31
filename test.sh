@@ -21,5 +21,7 @@ print -l ${tests%%\(*} | xargs -n 4 -P 8 zsh -c '
 
 # Every test must have run, whatever the processes said.
 ran=$(cat /dev/null $logs/*(.N) | sed -nE 's/.*Test run with ([0-9]+) tests? .* passed .*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
-print "$ran of $#tests tests passed"
+# Tests that need NASA's server or a measurement are skipped unless asked for, and the total above counts them.
+skipped=$(cat /dev/null $logs/*(.N) | grep -cE "Test .*\\(\\) skipped" || true)
+print "$((ran - skipped)) of $#tests tests passed, $skipped skipped"
 [[ ! -e $logs/failed && $#tests -gt 0 && $ran -eq $#tests ]]

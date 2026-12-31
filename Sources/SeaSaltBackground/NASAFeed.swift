@@ -103,20 +103,23 @@ struct NASAFeed {
         let query = try Self.query(step, of: species, in: catalog, at: address)
         guard address == nil, catalog.combined != nil else { return try Self.decode(await get(query, 90), of: species, expecting: step) }
         // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.
-        let variable = species.variable.prefix { $0 != "," }, t = catalog.first.distance(to: step)
+        let variable = String(species.variable.prefix { $0 != "," }), t = catalog.first.distance(to: step)
         async let strip = get(Self.base(species) + ".dods?\(variable)[\(t):\(t)][\(Self.row):\(Self.row)][0:\(SALT_COLUMNS.rawInt - 1)]", 90)
         let reply = try await get(query, 90), field = try Self.decode(reply, of: species, expecting: step)
-        guard let mine = Self.values(in: reply, row: Self.row), let theirs = Self.values(in: try await strip, row: 0), mine == theirs else {
+        guard let mine = Self.values(of: variable, in: reply, row: Self.row), let theirs = Self.values(of: variable, in: try await strip, row: 0), mine == theirs else {
             throw FeedError.badReply("\(step.label) is not the analysis yet in NASA's combined series")
         }
         return field
     }
     /// The equator.
     private static let row = 360
-    /// One row of the first array in a reply.
-    private static func values(in reply: Data, row: Int) -> Data? {
-        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound else { return nil }
-        let size = SALT_COLUMNS.rawInt * 4, at = start + 8 + row * size
+    /// One row of a whole field in a reply. NASA sends the parts of a sum in an order of its own.
+    private static func values(of variable: String, in reply: Data, row: Int) -> Data? {
+        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound,
+              let place = String(decoding: reply[..<start], as: UTF8.self).matches(of: /Float32 (\w+)\[time/).firstIndex(where: { $0.1 == variable }) else { return nil }
+        // Each part is its length twice, its values, and its time, latitudes and longitudes in the same form.
+        let part = 8 + SALT_CELLS.rawInt * 4 + 16 + 16 + (SALT_ROWS.rawInt + SALT_COLUMNS.rawInt) * 8
+        let size = SALT_COLUMNS.rawInt * 4, at = start + place * part + 8 + row * size
         return at + size <= reply.endIndex ? reply[at..<at + size] : nil
     }
 

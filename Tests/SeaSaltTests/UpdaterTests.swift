@@ -29,10 +29,12 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     }
 
     static func field(_ names: [String], at step: ModelStep, value: Float = 0.1) -> Data {
+        // NASA sends the parts of a sum in an order of its own, and here each has its own values.
+        let names = names.sorted()
         var d = Data("Dataset {\n\(names.map { " Float32 \($0)[time = 1][lat = 721][lon = 1152];\n" }.joined())} x;\nData:\n".utf8)
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
-        let values = [UInt32](repeating: value.bitPattern.bigEndian, count: Int(SALT_CELLS))
-        for _ in names {
+        for name in names {
+            let values = [UInt32](repeating: (name == "bcexttau" ? value / 2 : value).bitPattern.bigEndian, count: Int(SALT_CELLS))
             put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
             values.withUnsafeBytes { d.append(contentsOf: $0) }
             put(UInt32(1)); put(UInt32(1)); put(step.serverDays.bitPattern)
@@ -511,4 +513,23 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         #expect(await updater.update())
         #expect(store.available.max() == base.advanced(by: 1) && asked.count == 1 && asked[0].contains("/assim/"))
     }
+}
+
+/// A speed saved by the version with 17 days keeps its name in the menu.
+@MainActor @Test func aSavedSpeedSurvivesTheUpgrade() throws {
+    let name = UUID().uuidString, settings = try #require(UserDefaults(suiteName: name))
+    defer { settings.removePersistentDomain(forName: name) }
+    App.keepSpeed(in: settings)
+    #expect(settings.object(forKey: "secondsPerDay") == nil)
+    for (old, day) in [(24.0, 2.0), (240, 8), (1200, 40)] {
+        settings.removeObject(forKey: "secondsPerDay")
+        settings.set(old, forKey: "secondsPerTurn")
+        App.keepSpeed(in: settings)
+        #expect(settings.double(forKey: "secondsPerDay") == day && settings.object(forKey: "secondsPerTurn") == nil)
+        #expect(MenuContents.speeds.contains { $0.seconds == day })
+    }
+    // A speed chosen since then wins.
+    settings.set(24.0, forKey: "secondsPerTurn")
+    App.keepSpeed(in: settings)
+    #expect(settings.double(forKey: "secondsPerDay") == 40)
 }

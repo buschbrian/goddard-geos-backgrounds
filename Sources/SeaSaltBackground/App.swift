@@ -40,9 +40,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var aboutWindow = About.makeWindow()
     private var themeChoice: ThemeChoice { chosen("theme", .night) }
     private var style: Style { Style(theme: themeChoice.theme, palette: chosen("colors", .byLayer), globe: chosen("globe", .lights), tilt: chosen("from", .south)) }
+    /// Before the 30 days, a speed was saved as seconds for each turn of 17: 24, 240 or 1200 for Fast, Normal and Slow.
+    static func keepSpeed(in settings: UserDefaults) {
+        let old = settings.double(forKey: "secondsPerTurn")
+        guard old > 0 else { return }
+        if settings.object(forKey: "secondsPerDay") == nil { settings.set(old < 100 ? 2.0 : old > 600 ? 40 : 8, forKey: "secondsPerDay") }
+        settings.removeObject(forKey: "secondsPerTurn")
+    }
+
     private func chosen<T: RawRepresentable>(_ key: String, _ standard: T) -> T where T.RawValue == String { settings.string(forKey: key).flatMap(T.init) ?? standard }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.keepSpeed(in: settings)
         settings.register(defaults: ["secondsPerDay": 8.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
