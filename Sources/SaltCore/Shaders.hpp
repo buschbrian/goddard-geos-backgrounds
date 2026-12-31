@@ -260,7 +260,6 @@ fragment float4 globe(Varying in [[stage_in]],
     surface += air * side * rim * 0.34;
     color = mix(color, surface, coverage);
 
-    // A fixed half-step of noise hides banding in the dark gradients.
     return encodeColor(color, noise, u.colorStep);
 }
 )MSL";
