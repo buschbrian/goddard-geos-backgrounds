@@ -18,4 +18,5 @@ struct Layer {
 };
 
 const Layer &layerInfo(SaltLayer layer);
-const float (&dayStops(SaltLayer layer))[6][4];   // like stops, for the pale globe
+// The six color stops of a layer in a style, straight-alpha sRGB.
+void rampStops(SaltStyle style, SaltLayer layer, float out[6][4]);

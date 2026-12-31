@@ -15,14 +15,15 @@ final class PanelsLayer: CALayer {
     private var underRows: [(layer: CALayer, gap: CGFloat)] = []
     private var large: (means: [CATextLayer], share: CATextLayer, shareNote: CATextLayer)!
     private var layout: Layout?
-    private var theme = Theme.night
+    private var look = Style()
+    private var theme: Theme { look.theme }
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
     private static let computed = "Computed by this app, area-weighted"
     private var sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 44)
 
-    init(pixelsPerPoint: CGFloat, theme: Theme = .night) {
+    init(pixelsPerPoint: CGFloat, look chosen: Style = Style()) {
         super.init()
-        self.theme = theme
+        look = chosen
         addSublayer(data)
         addSublayer(statistics)
         [how, left, right].forEach(addSublayer)
@@ -62,27 +63,27 @@ final class PanelsLayer: CALayer {
         }
         (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
         length = values[5]
-        heading("HOW IT IS MADE", in: how, height: 64, y: 0)
-        method = (0..<3).map { text("", in: how, height: 64, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
+        heading("HOW IT IS MADE", in: how, height: 80, y: 0)
+        method = (0..<3).map { text("", in: how, height: 80, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
 
-        field = text("THIS FIELD", in: statistics, height: 198, y: 0, size: 11, weight: .semibold, alpha: 0.72)
+        field = text("This field", in: statistics, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
         func value(_ name: String?, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
-            let label = name.map { text($0, in: statistics, height: 198, y: y + size - 11, alpha: 0.72) }
+            let label = name.map { text($0, in: statistics, height: 204, y: y + size - 11, alpha: 0.72) }
             if name?.isEmpty == true { shareName = label }
-            let values = (0..<2).map { _ in text("", in: statistics, height: 198, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
+            let values = (0..<2).map { _ in text("", in: statistics, height: 204, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
             if let label { self.rows.append(Row(label: label, values: values, height: size == 11 ? 17 : 19)) }
             return values
         }
-        let titles = value(nil, y: 0, size: 11), mean = value("Global mean", y: 17), peak = value("Maximum", y: 36)
-        let place = value("Maximum at", y: 55, size: 11), share = value("", y: 72)
+        let titles = value(nil, y: 12, size: 11), mean = value("Global mean", y: 38), peak = value("Maximum", y: 57)
+        let place = value("Maximum at", y: 76, size: 11), share = value("", y: 93)
         columns = (0..<2).map { Column(name: titles[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
-        rule(in: statistics, height: 198, y: 98)
+        rule(in: statistics, height: 204, y: 119)
         underRows.append((statistics.sublayers!.last!, 7.5))
-        heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 198, y: 106)
+        heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 204, y: 127)
         underRows.append((statistics.sublayers!.last!, 30))
-        range = text("", in: statistics, height: 198, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
+        range = text("", in: statistics, height: 204, y: 127, x: 150, size: 11, alpha: 0.78, align: .right)
         underRows.append((range, 30))
-        note = text(Self.computed, in: statistics, height: 198, y: 183, size: 11, alpha: 0.72)
+        note = text(Self.computed, in: statistics, height: 204, y: 189, size: 11, alpha: 0.72)
 
         for column in columns {
             let line = column.line
@@ -115,7 +116,7 @@ final class PanelsLayer: CALayer {
         _ = side("Dust ↑", in: key, y: 80, size: 11, weight: .regular, alpha: 0.82, width: 106)
         let square = CALayer()
         square.frame = CGRect(x: 112, y: 16, width: 78, height: 78)
-        square.contents = Self.keyPicture(theme)
+        square.contents = Self.keyPicture(look)
         square.cornerRadius = 2
         square.masksToBounds = true
         square.borderWidth = 1
@@ -127,18 +128,18 @@ final class PanelsLayer: CALayer {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Both color ramps on their shared scale, mixed by the rule in the shader over the globe's ocean.
-    static func keyPicture(_ theme: Theme) -> CGImage? {
+    static func keyPicture(_ look: Style) -> CGImage? {
         let n = 96
         func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         func ramp(_ layer: SaltLayer) -> [[Float]] {
             (0..<n).map { i in
                 var c = [Float](repeating: 0, count: 4)
-                salt_color(theme.look, layer, salt_scale_value(layer, Float(i) / Float(n - 1)), &c)
+                salt_color(look.core(layers: 2), layer, salt_scale_value(layer, Float(i) / Float(n - 1)), &c)
                 return c[0..<3].map(linear) + [c[3]]
             }
         }
-        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = theme.ocean.map(linear)
+        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = look.theme.ocean.map(linear)
         var bytes: [UInt8] = []
         for y in (0..<n).reversed() {
             for x in 0..<n {
@@ -159,19 +160,19 @@ final class PanelsLayer: CALayer {
     /// Closes up the rows that are shown large beside the globe and gives their room to the line.
     private func arrange(_ species: Int) {
         let isLarge = layout?.flanks != nil
-        var y: CGFloat = 17
+        var y: CGFloat = 38
         for (i, row) in rows.enumerated() {
             let hidden = isLarge && (i == 0 || i == 3 && species == 1)
             row.label?.isHidden = hidden
             for (k, value) in row.values.enumerated() { value.isHidden = hidden || k >= species }
             guard !hidden else { continue }
             let size = row.height - 6
-            row.values.forEach { $0.frame.origin.y = 198 - y - $0.frame.height }
-            row.label?.frame.origin.y = 198 - (y + size - 11) - row.label!.frame.height
+            row.values.forEach { $0.frame.origin.y = 204 - y - $0.frame.height }
+            row.label?.frame.origin.y = 204 - (y + size - 11) - row.label!.frame.height
             y += row.height
         }
-        for (layer, gap) in underRows { layer.frame.origin.y = 198 - y - gap }
-        sparkline.size.height = 198 - y - 34 - sparkline.minY
+        for (layer, gap) in underRows { layer.frame.origin.y = 204 - y - gap }
+        sparkline.size.height = 204 - y - 34 - sparkline.minY
         for column in columns { column.line.frame = sparkline }
     }
 
@@ -196,9 +197,9 @@ final class PanelsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Two layers shown together are of one collection and measured alike.
-        let first = species[0], isShared = species.count > 1
+        let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         subject.string = isShared ? Show.together.name : first.name
-        subject.foregroundColor = isShared ? theme.ink(1) : first.color(at: 0.85, alpha: 1, in: theme)
+        subject.foregroundColor = isShared ? theme.ink(1) : first.color(at: 0.85, alpha: 1, in: colors)
         collection.string = first.collection
         variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ") : first.variableNote
         (measure.string, measured.string) = (first.measure.label, first.measure.value)
@@ -215,17 +216,17 @@ final class PanelsLayer: CALayer {
             column.line.isHidden = i >= species.count
             large.means[i].isHidden = i >= species.count
             guard i < species.count else { column.marker.isHidden = true; continue }
-            large.means[i].foregroundColor = species[i].color(at: 0.85, alpha: 1, in: theme)
+            large.means[i].foregroundColor = species[i].color(at: 0.85, alpha: 1, in: colors)
             column.name.string = isShared ? species[i].name : ""
-            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1, in: theme)
-            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9, in: theme)
-            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: theme)
+            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1, in: colors)
+            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9, in: colors)
+            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: colors)
         }
         arrange(species.count)
         key.isHidden = !isShared
         large.share.isHidden = isShared
         large.shareNote.isHidden = isShared
-        large.share.foregroundColor = first.color(at: 0.85, alpha: 1, in: theme)
+        large.share.foregroundColor = first.color(at: 0.85, alpha: 1, in: colors)
         large.shareNote.string = "of the globe above " + String(format: "%g", first.shareLevel) + first.shareUnit
         if let r = layout?.method(bars: species.count) { how.frame = r }
         CATransaction.commit()
@@ -256,7 +257,7 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let isForecast = shown.run != nil, isShared = species.count > 1
-        field.string = !isForecast ? "THIS FIELD" : isShared ? "FORECAST FIELD" : "THIS FORECAST FIELD"
+        field.string = isForecast ? "Forecast" : "This field"
         length.string = "136 fields, 17 days" + (window.run == nil ? "" : ", then 5 of forecast")
         note.string = window.run == nil ? Self.computed : "Area-weighted by this app. \(isShared ? "Lines are" : "Line is") analysis only"
         for (i, (column, stats)) in zip(columns, stats).enumerated() {

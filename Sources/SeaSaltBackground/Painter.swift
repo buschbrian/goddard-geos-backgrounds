@@ -10,7 +10,7 @@ struct SetupError: Error, CustomStringConvertible { let description: String }
 final class Painter {
     let device: MTLDevice
     private let renderer: OpaquePointer
-    var theme = Theme.night
+    var style = Style()
 
     init(earth: URL, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
@@ -48,9 +48,10 @@ final class Painter {
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
-        f.centerLatitude = -14
-        f.look = theme.look
-        f.page = theme.page
+        f.centerLatitude = style.tilt.latitude
+        f.style = style.core(layers: second == nil ? 1 : 2)
+        f.globe = style.globe.core
+        f.page = style.theme.page
         f.saltOpacity = Float(moment.saltOpacity)
         let fields = fill(&f, moment, store, moment.path)
         guard let second else { return withExtendedLifetime((fields, moment)) { draw(&f) } }

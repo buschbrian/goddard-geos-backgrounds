@@ -103,7 +103,7 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     #expect(abs(salt_scale_position(SALT_LAYER_SEA_SALT, 0.01) - 0.2) < 1e-6)
     #expect(salt_scale_position(SALT_LAYER_SEA_SALT, 0.25) == 1 && salt_scale_position(SALT_LAYER_SEA_SALT, 3) == 1)
     var zero = [Float](repeating: 9, count: 4)
-    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, 0, &zero)
+    salt_color(Style().core(layers: 1), SALT_LAYER_SEA_SALT, 0, &zero)
     #expect(zero[3] == 0)
 }
 
@@ -403,8 +403,8 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(Species.dust.top == 1)
     for position in stride(from: Float(0.2), through: 1, by: 0.1) {
         var salt = [Float](repeating: 0, count: 4), dust = salt
-        salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, Species.salt.top * position * position, &salt)
-        salt_color(SALT_LOOK_NIGHT, SALT_LAYER_DUST, Species.dust.top * position * position, &dust)
+        salt_color(Style().core(layers: 1), SALT_LAYER_SEA_SALT, Species.salt.top * position * position, &salt)
+        salt_color(Style().core(layers: 1), SALT_LAYER_DUST, Species.dust.top * position * position, &dust)
         func light(_ c: [Float]) -> Float { 0.21 * c[0] + 0.72 * c[1] + 0.07 * c[2] }
         #expect(light(dust) * dust[3] > light(salt) * salt[3])
         #expect(dust[0] > dust[1] && dust[1] > dust[2])
@@ -447,7 +447,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(salt_scale_position(SALT_LAYER_WATER_VAPOR, 10) == 0)
     #expect(abs(salt_scale_position(SALT_LAYER_WATER_VAPOR, 42.5) - 0.5) < 1e-6)
     var clear = [Float](repeating: 9, count: 4)
-    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_WATER_VAPOR, 15, &clear)
+    salt_color(Style().core(layers: 1), SALT_LAYER_WATER_VAPOR, 15, &clear)
     #expect(clear[3] == 0)
 }
 
@@ -470,20 +470,33 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     }
 }
 
-/// More always looks like more: over dark ocean, each step up a scale is lighter, and no layer is fully opaque.
-@Test func everyScaleRisesInLightness() {
-    func light(_ c: [Float]) -> Float {
-        let linear = c[0..<3].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-        return (0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]) * c[3] + 0.0044 * (1 - c[3])
-    }
-    for species in Species.allCases {
-        var last: Float = 0
-        for i in 0...100 {
-            var c = [Float](repeating: 0, count: 4)
-            salt_color(SALT_LOOK_NIGHT, species.core, salt_scale_value(species.core, Float(i) / 100), &c)
-            #expect(light(c) > last && c[3] < 0.95, "\(species) at \(i)")
-            last = light(c)
+/// More always looks like more, in every choice of colors: lighter on the dark globe, darker on the pale one. No layer is fully opaque.
+@Test func everyScaleRisesInStrength() {
+    func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    func light(_ c: [Float]) -> Float { 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]) }
+    for theme in [Theme.night, .day] {
+        for palette in Palette.allCases {
+            let style = Style(theme: theme, palette: palette).core(layers: 1), sea = light(theme == .day ? theme.ocean : [0.017, 0.055, 0.107])
+            for species in Species.allCases {
+                var last: Float = -1
+                for i in 0...100 {
+                    var c = [Float](repeating: 0, count: 4)
+                    salt_color(style, species.core, salt_scale_value(species.core, Float(i) / 100), &c)
+                    let away = (light(c) * c[3] + sea * (1 - c[3]) - sea) * (theme == .day ? -1 : 1)
+                    #expect(away > last && c[3] < 0.95, "\(theme) \(palette) \(species) at \(i)")
+                    last = away
+                }
+            }
         }
+    }
+}
+
+/// One ramp for every layer cannot tell two apart, so two at once keep a hue each.
+@Test func twoLayersNeverShareARamp() {
+    for palette in Palette.allCases {
+        let style = Style(palette: palette).core(layers: 2)
+        #expect(style.palette != SALT_PALETTE_AURORA && style.palette != SALT_PALETTE_EMBER)
+        #expect(Style(palette: palette).core(layers: 1).palette == palette.core)
     }
 }
 
@@ -507,7 +520,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         #expect(abs(salt_scale_value(SALT_LAYER_RAIN, salt_scale_position(SALT_LAYER_RAIN, value)) - value) < value * 1e-5)
     }
     var color = [Float](repeating: 1, count: 4)
-    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_RAIN, 0.05, &color)
+    salt_color(Style().core(layers: 1), SALT_LAYER_RAIN, 0.05, &color)
     #expect(color[3] == 0)
 }
 
@@ -532,6 +545,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     }
     try store.save(cells.withUnsafeBytes { Data($0) }, for: peaks)
     let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 800, format: .bgra8Unorm)
+    painter.style.globe = .dark   // rain over a city light can hide it
     let size = CGSize(width: 800, height: 800), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
     func picture(_ at: ModelStep) -> Data {
         let moment = Engine.Moment(species: .rain, phase: 0, longitude: 0, saltOpacity: 1, pair: (at, at, 0))
@@ -926,7 +940,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         return sum / 900
     }
     var color = [Float](repeating: 0, count: 4)
-    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, salt_scale_value(SALT_LAYER_SEA_SALT, cbrt(0.05 / Species.sharedTop)), &color)
+    salt_color(Style().core(layers: 1), SALT_LAYER_SEA_SALT, salt_scale_value(SALT_LAYER_SEA_SALT, cbrt(0.05 / Species.sharedTop)), &color)
     let none = green(opacity: 0, second: false), one = green(opacity: 1, second: false), two = green(opacity: 1, second: true)
     #expect(abs((two - one) / (one - none) - Double(1 - color[3])) < 0.04)
 }

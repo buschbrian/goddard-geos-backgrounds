@@ -5,7 +5,7 @@ import SaltCore
 enum Theme: String, CaseIterable, Sendable {
     case night, dusk, day
 
-    var look: SaltLook { self == .day ? SALT_LOOK_DAY : SALT_LOOK_NIGHT }
+    fileprivate var look: SaltLook { self == .day ? SALT_LOOK_DAY : SALT_LOOK_NIGHT }
     /// sRGB, behind the globe.
     var page: (Float, Float, Float) {
         switch self {
@@ -26,6 +26,83 @@ enum Theme: String, CaseIterable, Sendable {
     }
     /// The globe's open ocean as the shader lights it, which the color bars are drawn over.
     var ocean: [Float] { self == .day ? [0.80, 0.89, 0.93] : [0.04, 0.05, 0.11] }
+}
+
+enum Palette: String, CaseIterable, Sendable {
+    case byLayer, neon, aurora, ember, soft
+
+    var name: String {
+        switch self {
+        case .byLayer: "By Layer"
+        case .neon: "Neon"
+        case .aurora: "Aurora"
+        case .ember: "Ember"
+        case .soft: "Soft"
+        }
+    }
+    var core: SaltPalette {
+        switch self {
+        case .byLayer: SALT_PALETTE_BY_LAYER
+        case .neon: SALT_PALETTE_NEON
+        case .aurora: SALT_PALETTE_AURORA
+        case .ember: SALT_PALETTE_EMBER
+        case .soft: SALT_PALETTE_SOFT
+        }
+    }
+    /// Two layers at once need a hue each.
+    var tellsLayersApart: Bool { self != .aurora && self != .ember }
+}
+
+enum Globe: String, CaseIterable, Sendable {
+    case lights, dark, outlines
+
+    var name: String {
+        switch self {
+        case .lights: "City Lights"
+        case .dark: "Dark Land"
+        case .outlines: "Outlines"
+        }
+    }
+    var core: SaltGlobe {
+        switch self {
+        case .lights: SALT_GLOBE_LIGHTS
+        case .dark: SALT_GLOBE_DARK
+        case .outlines: SALT_GLOBE_OUTLINES
+        }
+    }
+}
+
+/// Where the globe is seen from.
+enum Tilt: String, CaseIterable, Sendable {
+    case arctic, north, equator, south, antarctic
+
+    var name: String {
+        switch self {
+        case .arctic: "From the Arctic"
+        case .north: "From the North"
+        case .equator: "From the Equator"
+        case .south: "From the South"
+        case .antarctic: "From the Antarctic"
+        }
+    }
+    var latitude: Float {
+        switch self {
+        case .arctic: 65
+        case .north: 30
+        case .equator: 0
+        case .south: -14
+        case .antarctic: -65
+        }
+    }
+}
+
+/// Everything about the look that a person can choose.
+struct Style: Equatable, Sendable {
+    var theme = Theme.night, palette = Palette.byLayer, globe = Globe.lights, tilt = Tilt.south
+
+    func core(layers: Int) -> SaltStyle {
+        SaltStyle(look: theme.look, palette: (layers > 1 && !palette.tellsLayersApart ? .byLayer : palette).core)
+    }
 }
 
 /// The choice in the menu.

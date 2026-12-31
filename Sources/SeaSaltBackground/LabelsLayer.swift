@@ -36,7 +36,8 @@ final class LabelsLayer: CALayer {
     private var layout: Layout?
     private var species: [Species] = []
     private var top: Float = 1, bottom: Float = 0
-    private let pixelsPerPoint: CGFloat, theme: Theme
+    private let pixelsPerPoint: CGFloat, look: Style
+    private var theme: Theme { look.theme }
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
     private static let experimental = "Experimental forecast, for research. Motion is estimated."
@@ -49,26 +50,26 @@ final class LabelsLayer: CALayer {
     ]
     private var isFull = false
 
-    init(pixelsPerPoint: CGFloat, theme: Theme = .night) {
-        (self.pixelsPerPoint, self.theme) = (pixelsPerPoint, theme)
+    init(pixelsPerPoint: CGFloat, look: Style = Style()) {
+        (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
         super.init()
-        func style(_ t: CATextLayer, _ size: CGFloat, _ weight: NSFont.Weight, _ alpha: CGFloat, _ align: CATextLayerAlignmentMode) {
+        func add(_ t: CATextLayer, _ size: CGFloat, _ weight: NSFont.Weight, _ alpha: CGFloat, _ align: CATextLayerAlignmentMode) {
             t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint, theme: theme)
             addSublayer(t)
         }
-        style(date, 16, .medium, 0.96, .left)
-        style(first, 11, .regular, 0.75, .left)
-        style(last, 11, .regular, 0.75, .right)
-        style(markDate, 11, .regular, 0.75, .center)
-        style(run, 11, .medium, 0.85, .left)
-        style(banner, 30, .medium, 0.92, .left)
+        add(date, 16, .medium, 0.96, .left)
+        add(first, 11, .regular, 0.75, .left)
+        add(last, 11, .regular, 0.75, .right)
+        add(markDate, 11, .regular, 0.75, .center)
+        add(run, 11, .medium, 0.85, .left)
+        add(banner, 30, .medium, 0.92, .left)
         banner.string = "Forecast"
         banner.isHidden = true
-        style(credit, 10, .regular, 0.72, .left)
-        style(note, 11, .regular, 0.72, .left)
-        style(title, 13, .medium, 0.95, .left)
-        style(scaleNote, 11, .regular, 0.72, .left)
-        barNames.forEach { style($0, 11, .medium, 0.85, .left) }
+        add(credit, 10, .regular, 0.72, .left)
+        add(note, 11, .regular, 0.72, .left)
+        add(title, 13, .medium, 0.95, .left)
+        add(scaleNote, 11, .regular, 0.72, .left)
+        barNames.forEach { add($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
         for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
             let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint, theme: theme)
@@ -101,12 +102,12 @@ final class LabelsLayer: CALayer {
     /// The title, colors and tick marks of one layer, or of two on one scale.
     private func show(_ species: [Species], top shared: Float?) {
         self.species = species
-        let first = species[0], isShared = species.count > 1
+        let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.string = isShared ? "Aerosol optical depth (dimensionless)" : first.title
         scaleNote.string = isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote
-        fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: theme)
-        let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: theme)
+        fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: colors)
+        let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
         aheadFill.strokeColor = end.copy(alpha: 0.9)
         knob.borderColor = end
         knob.backgroundColor = end
@@ -125,7 +126,7 @@ final class LabelsLayer: CALayer {
             bar.colors = (0...stops).map { i -> CGColor in
                 let t = Float(i) / Float(stops)
                 var c = [Float](repeating: 0, count: 4)
-                salt_color(theme.look, species.core, salt_scale_value(species.core, t), &c)
+                salt_color(colors, species.core, salt_scale_value(species.core, t), &c)
                 let mixed = (0..<3).map { k in CGFloat(encoded(linear(theme.ocean[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
                 return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
             }
@@ -149,7 +150,7 @@ final class LabelsLayer: CALayer {
     }
 
     override init(layer: Any) {
-        (pixelsPerPoint, theme) = (1, .night)
+        (pixelsPerPoint, look) = (1, Style())
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }

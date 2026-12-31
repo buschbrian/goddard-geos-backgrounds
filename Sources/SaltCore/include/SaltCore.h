@@ -33,9 +33,13 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
 
 // By night the globe is dark and more is lighter. By day it is pale and more is darker, like ink.
 typedef enum { SALT_LOOK_NIGHT = 0, SALT_LOOK_DAY, SALT_LOOK_COUNT } SaltLook;
+// Aurora and Ember are one ramp for every layer, so they cannot tell two layers apart.
+typedef enum { SALT_PALETTE_BY_LAYER = 0, SALT_PALETTE_NEON, SALT_PALETTE_AURORA, SALT_PALETTE_EMBER, SALT_PALETTE_SOFT, SALT_PALETTE_COUNT } SaltPalette;
+typedef enum { SALT_GLOBE_LIGHTS = 0, SALT_GLOBE_DARK, SALT_GLOBE_OUTLINES } SaltGlobe;
+typedef struct { SaltLook look; SaltPalette palette; } SaltStyle;
 
 // Color for a field value, as straight-alpha sRGB. Used by the globe and the on-screen scale.
-void salt_color(SaltLook look, SaltLayer layer, float value, float rgbaOut[4]);
+void salt_color(SaltStyle style, SaltLayer layer, float value, float rgbaOut[4]);
 // Position on the layer's fixed scale, 0 to 1, and the value at a position. Square root unless the layer is linear or logarithmic.
 float salt_scale_position(SaltLayer layer, float value);
 float salt_scale_value(SaltLayer layer, float position);
@@ -71,7 +75,8 @@ typedef struct SaltFrame {
     const uint16_t *motionBefore, *motionAfter;   // neighboring movements that curve the path; may be NULL
     int64_t idMotion, idBefore, idAfter;          // identity of each movement, like idA
     float scaleTop;           // 0 keeps the layer's own scale. Otherwise a cube-root scale from 0 that ends here, and color stops here too
-    SaltLook look;
+    SaltStyle style;
+    SaltGlobe globe;
     float page[3];            // sRGB behind the globe
     const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;

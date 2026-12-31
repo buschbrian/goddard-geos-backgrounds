@@ -15,7 +15,7 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
 
 The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
-A globe icon in the menu bar has pause, show, forecast, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
+A globe icon in the menu bar has pause, show, theme, colors, globe, forecast, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
 ## What it shows
 
@@ -25,6 +25,7 @@ A globe icon in the menu bar has pause, show, forecast, speed, labels, data pane
 - **Sulfate and nitrate:** `SUEXTTAU` plus `NIEXTTAU` from the same collection, on a square-root scale from 0 to 0.75. Both come from people and from nature. Its 17 days are about 900 MB.
 - **All aerosols:** `TOTEXTTAU` from the same collection, the total of every kind, on a square-root scale from 0 to 1.5. Observations of this total are what the model takes in, so it is held closer to them than its parts are.
 - **Rain and snow:** `PRECTOT` from `tavg3_2d_smp_Nx`, total precipitation as millimeters of water per hour, on a logarithmic scale from 0.1 to 30 that is clear below 0.1. It counts snow as the water it melts to. It is the model's own rain and snow, not radar or rain gauges. Between grid points it is smoothed on a logarithm and kept within the four values around, so a downpour leaves no dark ring. In `tools/holdout.sh rain` on the 17 days to December 31, 2026, the motion estimate's error over 134 hidden fields was 16% lower than a plain blend's.
+- **Looks:** Theme is Night, Dusk, Day or Match the Mac. Night and Dusk have a dark globe where lighter means more. Day has a pale globe where darker means more. Colors is By Layer, Neon, Aurora, Ember or Soft. Aurora and Ember use one ramp for every layer, so salt and dust together keep their By Layer colors. Globe is City Lights, Dark Land or Outlines, seen from any of five latitudes. A look changes only the colors, never the data or the scale, and the color bar changes with it.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1 (40 kg/m² for water vapor, 1 mm/h for rain and snow), and the mean across the 17 days. The app computes these from the same fields.
 - **Salt and dust together:** in the Show menu. Both use one cube-root scale from 0 to 1, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path. Blending two fields softens fine detail, so the app restores that contrast on average. That is an estimate, not detail from NASA.
@@ -51,7 +52,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 - The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error for salt is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`. On the 17 days to December 31, 2026, the figure was 38% for water vapor, 28% for dust and 17% for carbon. On 22 hidden fields from December 28 to 31 it was 34% for sulfate and nitrate and 33% for all aerosols.
 - Brown carbon is a large part of the carbon layer. At five times between March and December 2026, its global mean in the `seamless` dataset was 0.3 to 1.6 times that of organic plus black carbon. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
-- Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, 0.75 for sulfate and nitrate, 1.5 for all aerosols, 70 kg/m² for water vapor, and 30 mm/h for rain and snow, get slightly paler.
+- Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, 0.75 for sulfate and nitrate, 1.5 for all aerosols, 70 kg/m² for water vapor, and 30 mm/h for rain and snow, get slightly paler, or darker in the Day theme.
 - The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the data stands out.
 - A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in.
 
@@ -74,6 +75,8 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 ### Layers
 
 The menu's Show item picks sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, rain and snow, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only when it is chosen: about 450 MB the first time (900 MB for sulfate and nitrate, which has two variables, and 1.4 GB for carbon, which has three), and about 225 MB of disk per layer. Taking turns loads every layer, about 4.5 GB.
+
+![Four globes: sea salt in neon blue, water vapor from blue to yellow, carbon from purple to yellow with outlined coasts, and sea salt in teal and navy on a cream page.](docs/looks.jpg)
 
 ![The same globe centered on Africa, with orange and gold dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
 

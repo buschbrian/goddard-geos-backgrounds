@@ -38,16 +38,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var powerTimer: Timer?
     private let network = NWPathMonitor()
     private var appearance: NSKeyValueObservation?
-    private var themeChoice: ThemeChoice { settings.string(forKey: "theme").flatMap(ThemeChoice.init) ?? .night }
+    private var themeChoice: ThemeChoice { chosen("theme", .night) }
+    private var style: Style { Style(theme: themeChoice.theme, palette: chosen("colors", .byLayer), globe: chosen("globe", .lights), tilt: chosen("from", .south)) }
+    private func chosen<T: RawRepresentable>(_ key: String, _ standard: T) -> T where T.RawValue == String { settings.string(forKey: key).flatMap(T.init) ?? standard }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false, "theme": ThemeChoice.night.rawValue])
+        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
             painter = try Painter(earth: Self.earth, widestGlobe: widestGlobe)
-            painter.theme = themeChoice.theme
+            painter.style = style
         } catch {
             let alert = NSAlert()
             alert.messageText = "Sea Salt Background could not start"
@@ -65,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         rebuild()
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
-            Task { @MainActor in self?.applyTheme() }
+            Task { @MainActor in self?.applyStyle() }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -100,25 +102,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    private func applyTheme() {
-        guard painter.theme != themeChoice.theme else { return }
-        painter.theme = themeChoice.theme
+    private func applyStyle() {
+        guard painter.style != style else { return }
+        painter.style = style
         build()
     }
 
     private func build() {
         // A wider screen than any before needs a larger earth picture, or the lights are soft.
         if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, widestGlobe: widest) {
-            larger.theme = painter.theme
+            larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
         }
-        let first = wallpapers.isEmpty
-        wallpapers.forEach { $0.close() }
+        // The old windows go once the new ones are up, so the desktop picture never shows between them.
+        let old = wallpapers, first = old.isEmpty
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
+        old.forEach { $0.close() }
         matchPower()
     }
 
@@ -155,11 +158,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let showItem = NSMenuItem(title: "Show", action: nil, keyEquivalent: "")
         showItem.submenu = showMenu
         menu.addItem(showItem)
-        let themeMenu = NSMenu()
-        for (i, choice) in ThemeChoice.allCases.enumerated() { add(choice.name, #selector(setTheme), on: themeChoice == choice, to: themeMenu, tag: i) }
-        let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
-        themeItem.submenu = themeMenu
-        menu.addItem(themeItem)
+        func choices<T: CaseIterable & Equatable>(_ title: String, _ all: T.Type, _ now: T, _ action: Selector, name: (T) -> String, in given: NSMenu? = nil) -> NSMenu {
+            let submenu = given ?? NSMenu()
+            for (i, choice) in T.allCases.enumerated() { add(name(choice), action, on: choice == now, to: submenu, tag: i) }
+            if given == nil {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = submenu
+                menu.addItem(item)
+            }
+            return submenu
+        }
+        let now = painter.style
+        _ = choices("Theme", ThemeChoice.self, themeChoice, #selector(setTheme), name: \.name)
+        let colors = choices("Colors", Palette.self, now.palette, #selector(setColors), name: \.name)
+        for (item, palette) in zip(colors.items, Palette.allCases) { item.image = Self.swatch(Style(theme: now.theme, palette: palette), engine.species) }
+        let globe = choices("Globe", Globe.self, now.globe, #selector(setGlobe), name: \.name)
+        globe.addItem(.separator())
+        _ = choices("", Tilt.self, now.tilt, #selector(setTilt), name: \.name, in: globe)
         add("Include Forecast", #selector(toggleForecast), on: engine.includesForecast)
         let speedMenu = NSMenu()
         for (i, speed) in Self.speeds.enumerated() {
@@ -188,9 +203,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
     }
 
-    @objc private func setTheme(_ item: NSMenuItem) {
-        settings.set(ThemeChoice.allCases[item.tag].rawValue, forKey: "theme")
-        applyTheme()
+    @objc private func setTheme(_ item: NSMenuItem) { choose(ThemeChoice.allCases[item.tag].rawValue, "theme") }
+    @objc private func setColors(_ item: NSMenuItem) { choose(Palette.allCases[item.tag].rawValue, "colors") }
+    @objc private func setGlobe(_ item: NSMenuItem) { choose(Globe.allCases[item.tag].rawValue, "globe") }
+    @objc private func setTilt(_ item: NSMenuItem) { choose(Tilt.allCases[item.tag].rawValue, "from") }
+    private func choose(_ value: String, _ key: String) {
+        settings.set(value, forKey: key)
+        applyStyle()
+    }
+
+    /// A small color bar for the menu, in the colors of the layer on screen.
+    private static func swatch(_ style: Style, _ species: Species) -> NSImage {
+        NSImage(size: NSSize(width: 48, height: 12), flipped: false) { box in
+            let colors = (0...8).compactMap { NSColor(cgColor: species.color(at: 0.12 + 0.11 * Float($0), alpha: 1, in: style.core(layers: 1))) }
+            NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).addClip()
+            NSGradient(colors: colors)?.draw(in: box, angle: 0)
+            return true
+        }
     }
 
     @objc private func toggleForecast() {
@@ -234,7 +263,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only. The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.
 
-        Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(String(format: "%g", Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(String(format: "%g", Species.rain.bottom)) mm/h. The others use square-root scales. Shown together, salt and dust share one cube-root scale, where equal position on the two color bars means equal amounts and overlapping color is an average of the two. Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust, \(String(format: "%g", Species.carbon.top)) for carbon, \(String(format: "%g", Species.sulfateNitrate.top)) for sulfate and nitrate, \(String(format: "%g", Species.allAerosols.top)) for all aerosols, \(String(format: "%g", Species.vapor.top)) kg/m² for vapor and \(String(format: "%g", Species.rain.top)) mm/h for rain and snow, the color only gets slightly lighter, or darker in the Day theme, where darker means more. Coastlines are darkened in the water vapor view and in salt and dust together, where color can hide the land. On the shared scale it stops changing at \(String(format: "%g", Species.sharedTop)).
+        Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(String(format: "%g", Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(String(format: "%g", Species.rain.bottom)) mm/h. The others use square-root scales. Shown together, salt and dust share one cube-root scale, where equal position on the two color bars means equal amounts and overlapping color is an average of the two. Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust, \(String(format: "%g", Species.carbon.top)) for carbon, \(String(format: "%g", Species.sulfateNitrate.top)) for sulfate and nitrate, \(String(format: "%g", Species.allAerosols.top)) for all aerosols, \(String(format: "%g", Species.vapor.top)) kg/m² for vapor and \(String(format: "%g", Species.rain.top)) mm/h for rain and snow, the color only gets slightly lighter, or darker in the Day theme, where darker means more. Coastlines are darkened in the water vapor view and in salt and dust together, where color can hide the land. Theme, Colors and Globe in the menu change only how the data is drawn, never the data or its scale. On the shared scale the color stops changing at \(String(format: "%g", Species.sharedTop)).
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 

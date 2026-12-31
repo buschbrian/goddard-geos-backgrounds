@@ -68,9 +68,9 @@ struct Layout {
             let scale = CGRect(x: right, y: y, width: w, height: Self.labelHeight)
             return (timeline, scale,
                     CGRect(x: left, y: timeline.maxY + 20, width: w, height: 80),
-                    CGRect(x: right, y: scale.maxY + 20, width: w, height: 64),
+                    CGRect(x: right, y: scale.maxY + 20, width: w, height: 80),
                     CGRect(x: left, y: top - 204, width: w, height: 204),
-                    CGRect(x: right, y: top - 198, width: w, height: 198))
+                    CGRect(x: right, y: top - 204, width: w, height: 204))
         }
         func fits(_ zoom: CGFloat) -> Bool {
             let c = corners(zoom)
