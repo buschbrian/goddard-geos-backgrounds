@@ -18,7 +18,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let network = NWPathMonitor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true])
+        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true])
         do {
             engine = Engine(store: try FieldStore(folder: FieldStore.defaultFolder))
             let widest = NSScreen.screens.map { min($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 2000
@@ -70,6 +70,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.close() }
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
+        wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         matchPower()
     }
 
@@ -100,6 +101,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         speedItem.submenu = speedMenu
         menu.addItem(speedItem)
         add("Show Labels", #selector(toggleLabels), on: settings.bool(forKey: "showLabels"))
+        add("Show Data Panels", #selector(togglePanels), on: settings.bool(forKey: "showPanels"))
         add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("About the Data", #selector(about))
@@ -122,6 +124,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
     }
 
+    @objc private func togglePanels() {
+        settings.set(!settings.bool(forKey: "showPanels"), forKey: "showPanels")
+        wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+    }
+
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
@@ -132,13 +139,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "About the data"
         alert.informativeText = """
-        Salt: NASA GEOS-FP assimilation, tavg3_2d_aer_Nx, SSEXTTAU. These are three-hour averages from a weather model that takes in observations. They are not direct measurements of salt.
+        Salt: NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx, SSEXTTAU, sea salt optical depth at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt.
+
+        The upper right numbers are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the upper panels are left out.
 
         The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved from the two neighboring fields and slides both along that path. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
 
         Colors use a fixed square-root scale. Everything above 0.25 looks the same.
 
-        Lights: NASA Earth Observatory, Black Marble 2016. Antarctica is dimmed. They are a fixed picture, so every place is shown at night all the time.
+        \(LabelsLayer.fullCredit.joined(separator: " "))
+
+        Antarctica is dimmed. The lights are a fixed picture, so every place is shown at night all the time.
         """
         NSApp.activate()
         alert.runModal()

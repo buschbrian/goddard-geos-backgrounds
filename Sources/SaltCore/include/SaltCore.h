@@ -26,6 +26,14 @@ void salt_color(float opticalDepth, float rgbaOut[4]);
 // Position on the fixed square-root scale, 0 to 1.
 float salt_scale_position(float opticalDepth);
 
+typedef struct {
+    float mean;                       // area-weighted global mean
+    float max, maxLatitude, maxLongitude;
+    float shareAbove;                 // share of the globe above 0.1, 0 to 1
+} SaltStats;
+
+void salt_stats(const uint16_t *field, SaltStats *out);
+
 enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };
 
 // Estimated movement from field A to the next field B, as (east, north) half floats in grid cells.

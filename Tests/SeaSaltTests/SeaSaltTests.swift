@@ -148,3 +148,34 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     engine.offer(later)
     #expect(engine.window == later)
 }
+
+private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
+    var cells = [Float16](repeating: 0, count: Int(SALT_CELLS))
+    change(&cells)
+    var out = SaltStats()
+    salt_stats(cells.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }, &out)
+    return out
+}
+
+@Test func statisticsWeightByLatitude() {
+    let flat = stats { c in for i in c.indices { c[i] = 0.5 } }
+    #expect(abs(flat.mean - 0.5) < 1e-6 && abs(flat.shareAbove - 1) < 1e-6)
+    // North of 30N is a quarter of a sphere's area, though a third of the rows.
+    let cap = stats { c in for i in (481 * 1152)..<c.count { c[i] = 1 } }
+    #expect(abs(cap.mean - 0.25) < 0.002)
+    #expect(abs(cap.shareAbove - 0.25) < 0.002)
+    let one = stats { $0[360 * 1152 + 576 + 4] = 2 }
+    #expect(one.max == 2 && one.maxLatitude == 0 && one.maxLongitude == 1.25)
+}
+
+@Test func panelsStayClearOfTheGlobe() {
+    for size in [CGSize(width: 1512, height: 982), CGSize(width: 1800, height: 1169), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
+        let l = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104))
+        #expect((l.data == nil) == (size.height > size.width))
+        for r in [l.data, l.statistics, l.sources].compactMap({ $0 }) {
+            let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
+            #expect(hypot(x - l.center.x, y - l.center.y) > l.radius)
+            #expect(r.maxY <= size.height - 34)
+        }
+    }
+}

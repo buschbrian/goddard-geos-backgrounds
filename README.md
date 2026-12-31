@@ -6,7 +6,9 @@ A live Mac desktop background: sea salt moving through Earth's atmosphere over t
     open "build/Sea Salt Background.app"
     ./test.sh
 
-The globe icon in the menu bar has pause, speed, labels, open at login and quit.
+The globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit.
+
+Where the corners beside the globe have room, the upper left says what the data is and the upper right shows numbers computed from the current field: the global mean weighted by the cosine of latitude, the maximum and where it is, the share of the globe above 0.1, and the global mean across the 17 days. The right panel starts 200 points down to leave room for desktop icons.
 
 ## How it works
 
@@ -21,6 +23,19 @@ The globe icon in the menu bar has pause, speed, labels, open at login and quit.
 Draw a still from the stored data, at a point from 0 to 1 in the loop:
 
     "build/Sea Salt Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1512x982@2 0.5
+
+## Facts shown on screen
+
+| Fact | Source |
+|---|---|
+| GEOS-FP is GMAO's near-real-time assimilation and forecast system; hybrid 4D-EnVar; GOCART-2G aerosols; model run near 12.5 km; output on 0.3125° x 0.25° | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), section 1 |
+| `tavg3_2d_aer_Nx`, three-hour time averages, 1152 x 721, `SSEXTTAU` sea salt optical depth, dimensionless | Same, sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
+| `SSEXTTAU` is at 550 nm | [File Specification 1.2](https://gmao.gsfc.nasa.gov/pubs/docs/Lucchesi1203.pdf). Version 2.0 does not restate the wavelength for this variable |
+| Total aerosol optical depth at 550 nm is assimilated (MODIS neural net retrievals and AERONET) | [GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf); File Specification 2.0, section 1 |
+| Data acknowledgement wording | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) |
+| Lights image credit | [Night Light Maps Open Up New Applications](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/) |
+
+The window of 136 fields is this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
 
 ## Sources
 
