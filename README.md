@@ -8,7 +8,7 @@ A live Mac desktop background: sea salt moving through Earth's atmosphere over t
 
 The globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit.
 
-Where the corners beside the globe have room, the upper left says what the data is and the upper right shows numbers computed from the current field: the global mean weighted by the cosine of latitude, the maximum and where it is, the share of the globe above 0.1, and the global mean across the 17 days. The right panel starts 200 points down to leave room for desktop icons.
+Where the corners beside the globe have room, the upper left says what the data is and the lower right, above the color scale, shows numbers computed from the current field: the global mean weighted by the cosine of latitude, the maximum and where it is, the share of the globe above 0.1, and the global mean across the 17 days. They sit low because desktop icons stack down from the top right.
 
 ## How it works
 

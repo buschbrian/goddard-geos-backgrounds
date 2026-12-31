@@ -141,15 +141,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
         Salt: NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx, SSEXTTAU, sea salt optical depth at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt.
 
-        The upper right numbers are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the upper panels are left out.
+        The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
         The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved from the two neighboring fields and slides both along that path. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
 
-        Colors use a fixed square-root scale. Everything above 0.25 looks the same.
+        Colors use a fixed square-root scale. Above 0.25 the salt only gets slightly lighter.
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
-        Antarctica is dimmed. The lights are a fixed picture, so every place is shown at night all the time.
+        The land is cooled and Antarctica is darkened, so that the salt and city lights stand out. The lights are a fixed picture, so every place is shown at night all the time.
         """
         NSApp.activate()
         alert.runModal()
