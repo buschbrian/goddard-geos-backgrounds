@@ -69,7 +69,7 @@ struct MenuContents {
     /// Being downloaded now.
     var loading: Species?
     var style = Style(), theme = ThemeChoice.night
-    var showsLabels = true, showsPanels = true, opensAtLogin = false
+    var showsLabels = true, showsPanels = true, showsEvents = false, hasEvents = true, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -147,7 +147,8 @@ struct MenuContents {
                 choices("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) },
                 choices("View", style.tilt, #selector(App.setTilt), name: \.name),
                 item("Show Labels", #selector(App.toggleLabels), key: "l", on: showsLabels),
-                item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels)]
+                item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels),
+                item("Show Events" + (showsEvents && !hasEvents ? " (none to show for \(names.lowercased()))" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
 
         all += [headings("Motion"),
                 item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"),

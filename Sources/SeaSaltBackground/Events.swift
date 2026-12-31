@@ -1,0 +1,223 @@
+import Foundation
+
+/// A natural event as NASA's EONET lists it: its source's name, and the places and dates of its reports. A report, not model output.
+struct NaturalEvent: Equatable, Sendable {
+    /// In the order they are chosen. Dust storms are left out: EONET has listed none since 2018.
+    enum Kind: Int, Sendable { case storm, volcano, fire }
+
+    struct Fix: Equatable, Sendable {
+        /// Seconds since 1970.
+        let time: Double
+        /// A point on a globe of radius 1: x at 90°E, y at the North Pole, z at 0°E.
+        let place: SIMD3<Double>
+    }
+
+    /// Reports that follow each other. Nothing is known before the first or after the last.
+    struct Span: Equatable, Sendable {
+        let start: Double, end: Double
+        let fixes: [Fix]
+    }
+
+    let id: String
+    let name: String
+    let kind: Kind
+    /// Burned area, only to choose between fires. It is not shown.
+    let hectares: Double
+    let spans: [Span]
+
+    static let day = 86_400.0
+    /// A label comes and goes over this much of the data's time, always inside the time of the reports.
+    static let fade = 3 * 3_600.0
+
+    /// An event with only a date is on screen for a day. At the fastest speed that is too short to read.
+    func isReadable(_ secondsPerDay: Double) -> Bool { kind == .storm || secondsPerDay >= 5 }
+
+    static func point(latitude: Double, longitude: Double) -> SIMD3<Double> {
+        let a = latitude * .pi / 180, o = longitude * .pi / 180
+        return SIMD3(cos(a) * sin(o), sin(a), cos(a) * cos(o))
+    }
+
+    /// Where the event is reported to be, and how strongly to show it. Nil at any time without a report.
+    func place(at time: Double) -> (point: SIMD3<Double>, strength: Double)? {
+        guard let span = spans.first(where: { $0.start <= time && time <= $0.end }) else { return nil }
+        let strength = min(min(time - span.start, span.end - time) / Self.fade, 1)
+        let i = max((span.fixes.firstIndex { $0.time > time } ?? span.fixes.count) - 1, 0), a = span.fixes[i]
+        guard kind == .storm else { return (a.place, strength) }
+        guard i + 1 < span.fixes.count else { return (a.place, strength) }
+        // On the great circle between the two reports.
+        let b = span.fixes[i + 1], t = (time - a.time) / (b.time - a.time), p = a.place * (1 - t) + b.place * t
+        return (p / (p * p).sum().squareRoot(), strength)
+    }
+
+    /// A storm moves along its reports where they are at most a day apart. A fire or a volcano has a date and a place only,
+    /// so it is shown on that date.
+    static func spans(_ kind: Kind, _ fixes: [Fix]) -> [Span] {
+        var groups: [[Fix]] = []
+        for fix in fixes.sorted(by: { $0.time < $1.time }) {
+            let time = kind == .storm ? fix.time : (fix.time / day).rounded(.down) * day
+            let fix = Fix(time: time, place: fix.place)
+            guard let last = groups.last?.last else { groups.append([fix]); continue }
+            if fix.time == last.time {
+                groups[groups.count - 1][groups[groups.count - 1].count - 1] = fix
+            } else if fix.time - last.time <= day, kind != .storm || (fix.place * last.place).sum() > 0.9 {
+                // More than 25° in a day is not a storm's movement but a mistake.
+                groups[groups.count - 1].append(fix)
+            } else {
+                groups.append([fix])
+            }
+        }
+        if kind == .storm { groups.removeAll { $0.count < 2 } }
+        return groups.map { Span(start: $0[0].time, end: $0.last!.time + (kind == .storm ? 0 : day), fixes: $0) }
+    }
+}
+
+extension Species {
+    /// What can explain something seen in this layer.
+    var events: Set<NaturalEvent.Kind> {
+        switch self {
+        case .salt, .vapor, .rain: [.storm]
+        case .carbon: [.fire]
+        case .sulfateNitrate: [.volcano]
+        case .allAerosols: [.storm, .volcano, .fire]
+        case .dust: []
+        }
+    }
+}
+
+/// NASA's Earth Observatory Natural Event Tracker, https://eonet.gsfc.nasa.gov/docs/v3. No key.
+enum EventFeed {
+    /// The loop is 17 days, and its newest field may be a day or two old.
+    static let address = "https://eonet.gsfc.nasa.gov/api/v3/events?status=all&days=20&category=severeStorms,wildfires,volcanoes"
+    /// The reply was 0.2 MB on December 31, 2026.
+    static let largest = 4_000_000
+    /// GDACS lists fires from 5,000 hectares. Smaller ones, often planned burns, are too small to explain a field of 17-mile cells.
+    static let smallestFire = 5_000.0
+    static let longestName = 60
+
+    private struct Reply: Decodable { let events: [Lossy<Item>] }
+    /// One bad entry must not lose the rest.
+    private struct Lossy<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) { value = try? T(from: decoder) }
+    }
+    private struct Item: Decodable {
+        struct Tag: Decodable { let id: String }
+        struct Source: Decodable { let url: String? }
+        struct Geometry: Decodable { let date: String, type: String, coordinates: [Double], magnitudeValue: Double?, magnitudeUnit: String? }
+        let id: String, title: String, categories: [Tag], sources: [Lossy<Source>]?, geometry: [Lossy<Geometry>]
+    }
+
+    /// Entries without a usable name, place or date are left out. A reply with none at all is refused.
+    static func decode(_ data: Data, now: Date = .now) throws -> [NaturalEvent] {
+        guard data.count <= largest, let reply = try? JSONDecoder().decode(Reply.self, from: data) else { throw FeedError.badReply("The list of events could not be read") }
+        var seen: Set<String> = []
+        let events = reply.events.prefix(5_000).compactMap { entry -> NaturalEvent? in
+            guard let item = entry.value else { return nil }
+            let kinds = item.categories.compactMap { ["severeStorms": NaturalEvent.Kind.storm, "volcanoes": .volcano, "wildfires": .fire][$0.id] }
+            guard let kind = kinds.first, let name = name(item.title, sources: item.sources?.compactMap { $0.value?.url } ?? []), !seen.contains(item.id) else { return nil }
+            var hectares = 0.0
+            let fixes = item.geometry.prefix(1_000).compactMap { entry -> NaturalEvent.Fix? in
+                guard let g = entry.value, g.type == "Point", g.coordinates.count >= 2, let date = try? Date(g.date, strategy: .iso8601), date <= now else { return nil }
+                let (longitude, latitude) = (g.coordinates[0], g.coordinates[1])
+                guard abs(longitude) <= 180, abs(latitude) <= 90 else { return nil }
+                let perUnit = g.magnitudeUnit == "hectare" ? 1 : g.magnitudeUnit == "acres" ? 0.404686 : 0
+                hectares = max(hectares, (g.magnitudeValue ?? 0) * perUnit)
+                return .init(time: date.timeIntervalSince1970, place: NaturalEvent.point(latitude: latitude, longitude: longitude))
+            }
+            let spans = NaturalEvent.spans(kind, fixes)
+            guard !spans.isEmpty, kind != .fire || hectares >= smallestFire else { return nil }
+            seen.insert(item.id)
+            return NaturalEvent(id: item.id, name: name, kind: kind, hectares: hectares, spans: spans)
+        }
+        guard !events.isEmpty else { throw FeedError.badReply("The list of events was empty") }
+        return events.sorted { ($0.kind.rawValue, -$0.hectares, $0.id) < ($1.kind.rawValue, -$1.hectares, $1.id) }
+    }
+
+    /// The source's own name, without the case number that GDACS adds to it.
+    private static func name(_ title: String, sources: [String]) -> String? {
+        var name = title
+        for (code, sign) in [("&#039;", "'"), ("&#39;", "'"), ("&quot;", "\""), ("&amp;", "&")] { name = name.replacingOccurrences(of: code, with: sign) }
+        name = name.components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if let number = name.split(separator: " ").last, number.allSatisfy(\.isNumber), sources.contains(where: { $0.hasSuffix("eventid=" + number) }) {
+            name = String(name.dropLast(number.count)).trimmingCharacters(in: .whitespaces)
+        }
+        guard !name.isEmpty else { return nil }
+        guard name.count > longestName else { return name }
+        // Ends after a whole place where it can.
+        let start = name.prefix(longestName - 1)
+        return (start.lastIndex(of: ",").map { start[..<$0] } ?? start).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static func fetch() async throws -> Data {
+        let (bytes, response) = try await NASAFeed.session.bytes(for: URLRequest(url: URL(string: address)!, timeoutInterval: 60))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw FeedError.badReply("The event server returned an error") }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            // The server gives no length, so stop as it arrives.
+            if data.count > largest { throw FeedError.badReply("The list of events is too long") }
+        }
+        return data
+    }
+}
+
+/// The last good list, kept on disk. Asks NASA only while events are on, and says nothing when that fails.
+@MainActor
+final class EventStore {
+    static var defaultFile: URL { .applicationSupportDirectory.appending(path: "SeaSaltBackground/events.json") }
+    private static let age = 6 * 3_600.0
+
+    private let file: URL
+    private let fetch: @Sendable () async throws -> Data
+    private var task: Task<Void, Never>?
+    private(set) var events: [NaturalEvent] = [] {
+        didSet { if events != oldValue { onChange() } }
+    }
+    var onChange: () -> Void = {}
+
+    init(file: URL? = nil, fetch: @escaping @Sendable () async throws -> Data = { try await EventFeed.fetch() }) {
+        self.file = file ?? Self.defaultFile
+        self.fetch = fetch
+    }
+
+    func run(_ on: Bool) {
+        task?.cancel()
+        task = nil
+        guard on else { return }
+        task = Task { [weak self] in
+            await self?.load()
+            while !Task.isCancelled {
+                await self?.refresh()
+                try? await Task.sleep(for: .seconds(3_600))
+            }
+        }
+    }
+
+    func load() async {
+        guard events.isEmpty else { return }
+        let file = file
+        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value { events = kept }
+    }
+
+    /// Four times a day. A failure keeps the last list and is tried again in an hour.
+    func refresh(now: Date = .now) async {
+        let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+        if !events.isEmpty, let written, (0..<Self.age).contains(now.timeIntervalSince(written)) { return }
+        let file = file, fetch = fetch
+        let new = await Task.detached { () -> [NaturalEvent]? in
+            guard let data = try? await fetch(), let events = try? EventFeed.decode(data) else { return nil }
+            try? data.write(to: file, options: .atomic)
+            return events
+        }.value
+        if let new, !Task.isCancelled { events = new }
+    }
+
+    /// Whether there is anything to show. Unknown, so true, until a first list is here.
+    func has(_ layers: [Species], in window: FieldWindow?, secondsPerDay: Double = 14) -> Bool {
+        guard !events.isEmpty else { return true }
+        let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
+        guard let window else { return false }
+        let start = window.oldest.date.timeIntervalSince1970, end = window.last.date.timeIntervalSince1970
+        return events.contains { kinds.contains($0.kind) && $0.isReadable(secondsPerDay) && $0.spans.contains { $0.end > start && $0.start < end } }
+    }
+}

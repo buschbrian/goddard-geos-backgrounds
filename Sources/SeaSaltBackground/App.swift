@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
+    private let events = EventStore()
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
@@ -86,6 +87,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
         }
         updater.start()
+        events.onChange = { [weak self] in self?.showEvents() }
+        events.run(settings.bool(forKey: "showEvents"))
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -139,6 +142,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        showEvents()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
@@ -167,7 +171,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, style: painter.style, theme: themeChoice, showsLabels: settings.bool(forKey: "showLabels"),
-                     showsPanels: settings.bool(forKey: "showPanels"), opensAtLogin: SMAppService.mainApp.status == .enabled)
+                     showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerTurn / 17), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -232,6 +237,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.set(!settings.bool(forKey: "showPanels"), forKey: "showPanels")
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
     }
+
+    @objc func toggleEvents() {
+        settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
+        events.run(settings.bool(forKey: "showEvents"))
+        showEvents()
+    }
+
+    private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }
 
     @objc func toggleLogin() {
         // Turned off in System Settings, only that page can turn it on again.

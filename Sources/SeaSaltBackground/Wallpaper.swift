@@ -9,6 +9,7 @@ final class Wallpaper: NSObject {
     private let metal = CAMetalLayer()
     private let labels: LabelsLayer
     private let panels: PanelsLayer
+    private let events: EventsLayer
     private let layout: Layout
     private let engine: Engine
     private let painter: Painter
@@ -23,6 +24,7 @@ final class Wallpaper: NSObject {
         layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -47,7 +49,11 @@ final class Wallpaper: NSObject {
         metal.drawableSize = CGSize(width: metal.frame.width * screen.backingScaleFactor, height: metal.frame.height * screen.backingScaleFactor)
         layout.cover(labels, size: size)
         layout.cover(panels, size: size)
+        layout.cover(events, size: size)
+        events.isHidden = true
+        events.place(layout)
         view.layer?.addSublayer(metal)
+        view.layer?.addSublayer(events)
         view.layer?.addSublayer(labels)
         labels.place(layout)
         view.layer?.addSublayer(panels)
@@ -119,6 +125,14 @@ final class Wallpaper: NSObject {
         if visible { draw() }
     }
 
+    /// Nil hides them.
+    func setEvents(_ list: [NaturalEvent]?) {
+        events.isHidden = list == nil
+        guard let list else { return }
+        events.events = list
+        draw()
+    }
+
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
         link?.isPaused = engine.paused || !window.occlusionState.contains(.visible)
@@ -132,6 +146,7 @@ final class Wallpaper: NSObject {
         guard isReady else { return }
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, at: time)
+        events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerTurn / 17)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

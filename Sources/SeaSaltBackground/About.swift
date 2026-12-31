@@ -39,6 +39,11 @@ enum About {
                 "Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.",
             ]),
+            ("Events", [
+                "Show Events adds names of storms, large wildfires and volcanoes from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center, the Global Disaster Alert and Coordination System and the Smithsonian Institution's Global Volcanism Program. EONET calls its places and times approximate, and for general information only.",
+                "A storm moves in a straight line between reports at most a day apart. A fire or volcano shows only on the day of its report, and not at 24 seconds a turn, where a day is too short to read.",
+                "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
+            ]),
             ("The globe", [
                 "City Lights is a fixed picture from 2016, so with it every place is shown at night all the time. There the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
                 "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",
