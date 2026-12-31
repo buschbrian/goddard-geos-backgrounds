@@ -257,7 +257,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
         NASA GEOS Forward Processing (GEOS-FP). Salt and dust: tavg3_2d_aer_Nx, SSEXTTAU and DUEXTTAU, optical depth at 550 nm, three-hour averages. Carbon: the same collection, OCEXTTAU plus BCEXTTAU plus BREXTTAU, organic, black and brown carbon optical depth. It comes from fire smoke, plants and pollution, so it is not all smoke. Sulfate and nitrate: SUEXTTAU plus NIEXTTAU, which come from people and from nature. All aerosols: TOTEXTTAU, the total of every kind. Water vapor: inst3_2d_asm_Nx, TQV, total water vapor in the air column in kg/m², instants three hours apart. Rain and snow: tavg3_2d_smp_Nx, PRECTOT, total precipitation as millimeters of water per hour, three-hour averages. All are output of a model that takes in observations, not measurements.
 
-        The numbers at the upper right are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
+        The numbers at the upper right and beside the globe are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
         The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Blending softens fine detail, so the app restores that contrast on average, which is also an estimate, not detail from NASA. Each layer fades out where a field is missing and at the end of each loop.
 
@@ -267,7 +267,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
-        The land is cooled and Antarctica is darkened, so that the data and city lights stand out. The lights are a fixed picture, so every place is shown at night all the time.
+        The land is cooled and Antarctica is darkened, so that the data and city lights stand out. The lights are a fixed picture, so every place is shown at night all the time. The Day theme leaves them out.
         """
         NSApp.activate()
         alert.runModal()

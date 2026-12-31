@@ -54,7 +54,7 @@ constexpr Layer kLayers[] = {
       {1.000f, 0.670f, 0.400f, 0.915f},
       {1.000f, 0.930f, 0.690f, 0.945f}}},
     // Millimeters per hour, from kg/m²/s. Logarithmic, since drizzle and downpours differ by hundreds of times.
-    {"prectot", 30.0f, 10.0f, {1.00f, 0.80f, 0.42f}, 0.02f,
+    {"prectot", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f,
      {{0.000f, 0.140f, 0.550f, 0.000f},
       {0.000f, 0.300f, 0.880f, 0.440f},
       {0.000f, 0.500f, 1.000f, 0.760f},

@@ -212,12 +212,13 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 @Test func panelsStayClearOfTheGlobe() {
     for (size, hasPanels) in [(CGSize(width: 1512, height: 982), true), (CGSize(width: 1800, height: 1169), true), (CGSize(width: 1470, height: 956), true),
                               (CGSize(width: 3440, height: 1440), true), (CGSize(width: 1920, height: 1080), true), (CGSize(width: 1080, height: 1920), true),
-                              (CGSize(width: 1024, height: 768), false), (CGSize(width: 800, height: 600), false)] {
+                              (CGSize(width: 1280, height: 800), true), (CGSize(width: 1440, height: 900), true), (CGSize(width: 1024, height: 768), false), (CGSize(width: 800, height: 600), false)] {
         let l = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104))
         #expect((l.data != nil) == hasPanels, "\(size)")
-        #expect(l.zoom >= 1 && l.zoom <= 1.6)
+        #expect((l.flanks != nil) == (hasPanels && size.width > size.height), "\(size)")
+        #expect(l.zoom >= 0.849 && l.zoom <= 1.601)
         for bars in 1...2 {
-            let all = [l.timeline, l.scale(bars: bars), l.sources, l.data, l.statistics, l.method(bars: bars)].compactMap { $0 }
+            let all = [l.timeline, l.scale(bars: bars), l.sources, l.data, l.statistics, l.method(bars: bars), l.flanks?.left, l.flanks?.right].compactMap { $0 }
             for (i, label) in all.enumerated() {
                 let r = l.onScreen(label)
                 let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
@@ -485,6 +486,31 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
                     let away = (light(c) * c[3] + sea * (1 - c[3]) - sea) * (theme == .day ? -1 : 1)
                     #expect(away > last && c[3] < 0.95, "\(theme) \(palette) \(species) at \(i)")
                     last = away
+                }
+            }
+        }
+    }
+}
+
+/// Past the end of the scale the color goes on the same way, so an extreme never looks weaker than the scale's end.
+@MainActor @Test func extremesNeverLookWeaker() throws {
+    try withFolder { folder in
+        let earth = URL(filePath: "Resources/black-marble-2016.jpg"), painter = try Painter(earth: earth, widestGlobe: 200, format: .bgra8Unorm)
+        let size = CGSize(width: 100, height: 100), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        func green(_ species: Species, _ value: Float) throws -> Int {
+            let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString))
+            let cells = [Float16](repeating: Float16(value), count: Int(SALT_CELLS))
+            try store.save(cells.withUnsafeBytes { Data($0) }, for: step)
+            let moment = Engine.Moment(species: species, phase: 0, longitude: -150, saltOpacity: 1, pair: (step, step, 0))
+            let data = painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+            return Int(data[(50 * 100 + 50) * 4 + 1])
+        }
+        for theme in [Theme.night, .day] {
+            for palette in Palette.allCases {
+                painter.style = Style(theme: theme, palette: palette, globe: .dark)
+                for species in Species.allCases {
+                    let end = try green(species, species.top), beyond = try green(species, species.top * 4)
+                    #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
                 }
             }
         }
@@ -1386,7 +1412,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
 }
 
 @Test func theReasonOnScreenMatchesTheProblem() {
-    #expect(Updater.reason(for: FeedError.badReply("x")).contains("without usable data"))
+    #expect(Updater.reason(for: FeedError.badReply("x")).contains("no usable data"))
     #expect(Updater.reason(for: URLError(.timedOut)).contains("not answering"))
     #expect(Updater.reason(for: URLError(.notConnectedToInternet)).contains("No internet"))
     #expect(Updater.reason(for: CocoaError(.fileWriteOutOfSpace)).contains("could not be saved"))

@@ -72,14 +72,32 @@ struct Layout {
                     CGRect(x: left, y: top - 204, width: w, height: 204),
                     CGRect(x: right, y: top - 204, width: w, height: 204))
         }
+        /// Beside the middle of the globe, if that is clear of the globe and of the corners.
+        func sides(_ zoom: CGFloat) -> (left: CGRect, right: CGRect)? {
+            let c = corners(zoom), size = CGSize(width: 200, height: 150), y = area.midY / zoom - size.height / 2
+            let left = CGRect(origin: CGPoint(x: c.timeline.minX, y: y), size: size)
+            let right = CGRect(origin: CGPoint(x: c.scale.maxX - size.width, y: y), size: size)
+            let others = [c.sources, c.data, c.statistics, c.method.insetBy(dx: 0, dy: -Self.barHeight - 54)].map { $0.insetBy(dx: 0, dy: -8) }
+            return clears([left, right], zoom) && !others.contains { $0.intersects(left) || $0.intersects(right) } ? (left, right) : nil
+        }
+        let isWide = free.width > free.height * 1.3
         func fits(_ zoom: CGFloat) -> Bool {
+            if isWide && sides(zoom) == nil { return false }
             let c = corners(zoom)
             guard c.data.minY > c.sources.maxY + 20, c.statistics.minY > c.method.maxY + 74, c.scale.minX > c.timeline.maxX + 24 else { return false }
             // Two color bars, and the forecast's name above the method.
             let tall = CGRect(x: c.method.minX, y: c.method.minY, width: c.method.width, height: c.method.height + Self.barHeight + 54)
             return clears([c.timeline, Self.taller(c.scale, 2), c.sources, tall, c.data, c.statistics], zoom)
         }
-        let best = stride(from: 1.6, to: 0.99, by: -0.05).map { CGFloat($0) }.first(where: fits)
+        // A slightly smaller globe is better than no panels, and slightly small text better than a small globe.
+        var best: CGFloat?
+        let whole = area
+        for (inset, smallest) in [(0, 1), (10, 1), (20, 1), (30, 1), (30, 0.85)] as [(CGFloat, Double)] {
+            area = whole.insetBy(dx: inset, dy: inset)
+            best = stride(from: 1.6, to: smallest - 0.01, by: -0.05).map { CGFloat($0) }.first(where: fits)
+            if best != nil { break }
+        }
+        if best == nil { area = whole }
         zoom = best ?? 1
         let c = corners(zoom)
         (timeline, scale) = (c.timeline, c.scale)
@@ -96,11 +114,6 @@ struct Layout {
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
-
-        let size = CGSize(width: 200, height: 150), y = area.midY / zoom - size.height / 2
-        let left = CGRect(origin: CGPoint(x: timeline.minX, y: y), size: size)
-        let right = CGRect(origin: CGPoint(x: scale.maxX - size.width, y: y), size: size)
-        let others = [sources, data, statistics, method?.insetBy(dx: 0, dy: -Self.barHeight - 54)].compactMap { $0?.insetBy(dx: 0, dy: -16) }
-        flanks = best != nil && clears([left, right], zoom) && !others.contains { $0.intersects(left) || $0.intersects(right) } ? (left, right) : nil
+        flanks = best == nil ? nil : sides(zoom)
     }
 }

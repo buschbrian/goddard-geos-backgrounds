@@ -372,7 +372,7 @@ final class Updater {
 
     nonisolated static func reason(for error: Error) -> String {
         guard let error = error as? URLError else {
-            return error is FeedError ? "NASA's server answered without usable data. Trying again soon" : "The data could not be saved. Trying again soon"
+            return error is FeedError ? "NASA's server sent no usable data. Trying again soon" : "The data could not be saved. Trying again soon"
         }
         switch error.networkUnavailableReason {
         case .expensive, .constrained: return "Waiting for Wi-Fi to load NASA data"

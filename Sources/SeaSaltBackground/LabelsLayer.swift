@@ -180,6 +180,8 @@ final class LabelsLayer: CALayer {
         // Above how it is made, or above the color scale where there are none.
         let above = (layout.method(bars: max(species.count, 1)) ?? r).maxY + 14
         banner.frame = CGRect(x: r.minX, y: above, width: r.width, height: 38)
+        // With no panels the globe may be close, so keep to the edge of the screen.
+        banner.alignmentMode = layout.method == nil ? .right : .left
         title.frame = CGRect(x: r.minX, y: r.maxY - 16, width: r.width, height: 18)
         scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
         // The first bar is on top. Two bars leave room for their names.
@@ -253,7 +255,7 @@ final class LabelsLayer: CALayer {
             aheadFill.path = Self.dash(snapped - end)
             // Hollow in the forecast.
             knob.borderWidth = forecast ? 1.5 : 0
-            knob.backgroundColor = forecast ? .black : knobColor
+            knob.backgroundColor = forecast ? theme.pageColor : knobColor
             knob.frame = CGRect(x: timeline.minX + snapped - 3.5, y: timeline.minY + 31.5, width: 7, height: 7)
         }
         CATransaction.commit()
