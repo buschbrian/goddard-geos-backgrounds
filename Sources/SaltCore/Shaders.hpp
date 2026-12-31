@@ -84,6 +84,12 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     return sum / float(taps);
 }
 
+// A fixed half-step of noise hides banding in the dark gradients.
+static float4 encodeColor(float3 color, float noise, float colorStep) {
+    float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
+    return float4(encoded + noise * colorStep, 1.0);
+}
+
 fragment float4 globe(Varying in [[stage_in]],
                       constant Uniforms &u [[buffer(0)]],
                       texture2d<float> earth [[texture(0)]],
@@ -113,6 +119,9 @@ fragment float4 globe(Varying in [[stage_in]],
 
     float edge = 1.0 / u.radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
+    // No pixel of this quad touches the globe: only the glow is left.
+    if (r > 1.0 + 3.0 * edge) return encodeColor(color, noise, u.colorStep);
 
     // Derivatives need every pixel of a quad to run this, so clamp to the disc instead of branching.
     float2 q = p * min(1.0, 0.9999 / max(r, 1e-4));
@@ -186,8 +195,6 @@ fragment float4 globe(Varying in [[stage_in]],
     color = mix(color, surface, coverage);
 
     // A fixed half-step of noise hides banding in the dark gradients.
-    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
-    float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
-    return float4(encoded + noise * u.colorStep, 1.0);
+    return encodeColor(color, noise, u.colorStep);
 }
 )MSL";
