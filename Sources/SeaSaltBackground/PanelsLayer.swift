@@ -94,7 +94,7 @@ final class PanelsLayer: CALayer {
     private func show(_ species: Species) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        variable.string = "\(species.variable.uppercased()), \(species.name.lowercased()) optical depth"
+        variable.string = species.variableLabel
         assimilates.string = "Assimilates total aerosol depth, not \(species.rawValue) alone"
         line.strokeColor = species.color(at: 0.85, alpha: 0.9)
         marker.backgroundColor = species.color(at: 1, alpha: 1)

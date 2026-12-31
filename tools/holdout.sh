@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Measures the motion estimate on the fields the app has stored. Pass dust to test dust.
+# Measures the motion estimate on the fields the app has stored. Pass dust or carbon to test those.
 set -euo pipefail
 cd "${0:A:h}/.."
 mkdir -p build
@@ -7,6 +7,7 @@ clang++ -std=c++20 -O3 -ISources/SaltCore/include tools/holdout.cpp Sources/Salt
 case ${1:-salt} in
     salt) variable=ssexttau folder=fields ;;
     dust) variable=duexttau folder=dust ;;
-    *) echo "Layers: salt, dust"; exit 1 ;;
+    carbon) variable=ocexttau,bcexttau,brexttau folder=carbon ;;
+    *) echo "Layers: salt, dust, carbon"; exit 1 ;;
 esac
 build/holdout $variable ~/Library/Application\ Support/SeaSaltBackground/$folder/*.f16

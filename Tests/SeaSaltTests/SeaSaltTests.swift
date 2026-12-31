@@ -5,15 +5,24 @@ import Testing
 
 private let step = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-15T13:30:00Z")!)!
 
-private func reply(_ species: Species = .salt, days: Double = step.serverDays, change: (inout [Float]) -> Void = { _ in }) -> Data {
-    var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 }
-    change(&values)
-    var d = Data("Dataset {\n Float32 \(species.variable)[time = 1][lat = 721][lon = 1152];\n} x;\nData:\n".utf8)
+/// One grid for each variable the layer sums, as the server sends them. `change` and `late` touch one part only.
+private func reply(_ species: Species = .salt, days: Double = step.serverDays, part: Int = 0, late: Double = 0,
+                   names: [String]? = nil, change: (inout [Float]) -> Void = { _ in }) -> Data {
+    let names = names ?? species.variable.split(separator: ",").map(String.init)
+    let shapes = names.map { " Float32 \($0)[time = 1][lat = 721][lon = 1152];\n" }.joined()
+    var d = Data("Dataset {\n\(shapes)} x;\nData:\n".utf8)
     func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
-    put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
-    var raw = values.map { $0.bitPattern.bigEndian }
-    raw.withUnsafeMutableBytes { d.append(contentsOf: $0) }
-    put(UInt32(1)); put(UInt32(1)); put(days.bitPattern)
+    for i in names.indices {
+        var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 }
+        if i == part { change(&values) }
+        put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
+        var raw = values.map { $0.bitPattern.bigEndian }
+        raw.withUnsafeMutableBytes { d.append(contentsOf: $0) }
+        put(UInt32(1)); put(UInt32(1)); put((days + (i == part ? late : 0)).bitPattern)
+        for n in [UInt32(SALT_ROWS.rawInt), UInt32(SALT_COLUMNS.rawInt)] {
+            put(n); put(n); d.append(Data(count: Int(n) * 8))
+        }
+    }
     return d
 }
 
@@ -31,6 +40,33 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, c
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), of: .salt, expecting: step) }
+}
+
+@Test func addsTheVariablesOfALayer() throws {
+    #expect(Species.carbon.variable == "ocexttau,bcexttau,brexttau")
+    // The server answers in its own order, not the order asked.
+    for names in [["ocexttau", "bcexttau", "brexttau"], ["bcexttau", "brexttau", "ocexttau"]] {
+        let field = try NASAFeed.decode(reply(.carbon, names: names), of: .carbon, expecting: step)
+        let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
+        #expect(halves[0] == 0 && halves.count == Int(SALT_CELLS))
+        #expect(abs(Float(halves[721]) - 2.163) < 0.001)
+    }
+}
+
+@Test func refusesAWholeFieldIfAnyPartIsBad() {
+    func refused(_ data: Data) { #expect(throws: FeedError.self) { try NASAFeed.decode(data, of: .carbon, expecting: step) } }
+    for part in [0, 1, 2] {
+        refused(reply(.carbon, part: part) { $0[$0.count - 1] = 1e15 })
+        refused(reply(.carbon, part: part) { $0[5] = .nan })
+        refused(reply(.carbon, part: part) { $0[5] = -0.1 })
+        refused(reply(.carbon, part: part, late: 0.125))
+    }
+    refused(reply(.carbon, days: step.serverDays + 0.125))
+    refused(reply(.carbon, names: ["ocexttau", "bcexttau"]))
+    refused(reply(.carbon, names: ["ocexttau", "bcexttau", "duexttau"]))
+    refused(reply(.carbon, names: ["ocexttau", "bcexttau", "brexttau", "duexttau"]))
+    let whole = reply(.carbon)
+    refused(whole.prefix(whole.count * 3 / 4))
 }
 
 @Test func matchesServerCalendar() {

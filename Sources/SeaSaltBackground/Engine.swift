@@ -65,7 +65,7 @@ final class Engine {
     private var next: Species {
         let turns = show.species
         guard let i = turns.firstIndex(of: species) else { return species }
-        return (1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]!.isReady } ?? species
+        return (1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]?.isReady ?? false } ?? species
     }
 
     /// Only while the layer on screen is invisible.

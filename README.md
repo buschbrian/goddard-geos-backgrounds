@@ -20,12 +20,14 @@ A globe icon in the menu bar has pause, speed, labels, data panels, open at logi
 ## What it shows
 
 - **Data:** `SSEXTTAU` from `tavg3_2d_aer_Nx`, 136 three-hourly fields, on a fixed square-root color scale from 0 to 0.25.
+- **Carbon:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. It comes from fire smoke, plants and pollution, so it is not all smoke. Choose it from Show in the menu. Its 17 days are about 1.4 GB.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
 - **Time:** each field is exact at its own time. Between fields the app estimates how the salt moved and slides both fields along that path.
 
 ## How far to trust it
 
 - This is model output, not a measurement of salt.
+- Brown carbon is often the largest part of the carbon over fires. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
 - The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
 - Values above 0.25 get slightly paler, beyond the end of the color scale.
@@ -64,6 +66,7 @@ The last number is the point in the loop, from 0 to 1.
 |---|---|
 | GEOS-FP is GMAO's near-real-time assimilation and forecast system; hybrid 4D-EnVar; GOCART-2G aerosols; model run near 12.5 km; output on 0.3125° x 0.25° | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), section 1 |
 | `tavg3_2d_aer_Nx`, three-hour time averages, 1152 x 721, `SSEXTTAU` sea salt optical depth, dimensionless | Same, sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
+| `OCEXTTAU`, `BCEXTTAU` and `BREXTTAU` are organic, black and brown carbon aerosol optical depth. `OCEXTTAU` and `BCEXTTAU` are at 550 nm by the server's names; it states no wavelength for `BREXTTAU`. Organic carbon has anthropogenic, biomass burning and biogenic emissions | File Specification 2.0, section 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
 | `SSEXTTAU` is at 550 nm | [File Specification 1.2](https://gmao.gsfc.nasa.gov/pubs/docs/Lucchesi1203.pdf). Version 2.0 does not restate the wavelength for this variable |
 | Total aerosol optical depth at 550 nm is assimilated (neural net retrievals from satellite images, and AERONET). The satellite source was MODIS. NASA announced a change to VIIRS on NOAA-20, tentatively set for November 18, 2026. This project has not confirmed that it took place | [GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf); File Specification 2.0, section 1; [GMAO upgrade notice](https://gmao.gsfc.nasa.gov/geos-system-news/aerosol-updates-in-the-geos-fp-upgrade-to-geos-5445/) |
 | Data acknowledgement wording | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) |

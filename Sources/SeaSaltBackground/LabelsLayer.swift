@@ -77,7 +77,7 @@ final class LabelsLayer: CALayer {
     /// The title, colors and tick marks of one layer.
     private func show(_ species: Species) {
         self.species = species
-        title.string = "\(species.name) aerosol optical depth (dimensionless)"
+        title.string = "\(species.title) (dimensionless)"
         fill.backgroundColor = species.color(at: 0.8, alpha: 0.75)
         knob.backgroundColor = species.color(at: 1, alpha: 1)
 

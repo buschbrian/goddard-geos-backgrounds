@@ -56,7 +56,8 @@ struct NASAFeed {
     static func field(_ step: ModelStep, of species: Species, in catalog: Catalog) async throws -> Data {
         let t = catalog.first.distance(to: step)
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
-        let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
+        let part = "[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
+        let query = "?" + species.variable.split(separator: ",").map { $0 + part }.joined(separator: ",")
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
         return try decode(await get(base + ".dods" + query), of: species, expecting: step)
     }

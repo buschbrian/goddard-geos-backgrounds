@@ -152,13 +152,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "About the data"
         alert.informativeText = """
-        NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx: SSEXTTAU, sea salt optical depth, and DUEXTTAU, dust optical depth, at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt or dust.
+        NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx: SSEXTTAU, sea salt optical depth, DUEXTTAU, dust optical depth, and OCEXTTAU plus BCEXTTAU plus BREXTTAU, organic, black and brown carbon optical depth, at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt, dust or carbon.
+
+        The carbon comes from fire smoke, plants and pollution, so it is not all smoke.
 
         The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt or dust moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt, dust or carbon moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
 
-        Colors use a fixed square-root scale. Each layer has its own, so equal brightness does not mean equal amounts. Above \(String(format: "%g", Species.salt.top)) for salt and \(String(format: "%g", Species.dust.top)) for dust, the color only gets slightly lighter.
+        Colors use a fixed square-root scale. Each layer has its own, so equal brightness does not mean equal amounts. Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust and \(String(format: "%g", Species.carbon.top)) for carbon, the color only gets slightly lighter.
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
