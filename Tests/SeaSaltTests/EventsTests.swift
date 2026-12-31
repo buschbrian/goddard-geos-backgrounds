@@ -155,6 +155,9 @@ private actor Server {
     let offline = EventStore(file: file) { throw URLError(.notConnectedToInternet) }
     await offline.load()
     #expect(offline.events.map(\.id) == ["a"])
+    // The menu says when a layer has none in the days shown.
+    #expect(offline.has([.sulfateNitrate], in: window) && !offline.has([.rain], in: window))
+    #expect(!offline.has([.sulfateNitrate], in: FieldWindow(newest: newest.advanced(by: 200))))
 }
 
 @MainActor @Test func aNameBelongsToItsLayerAndLeavesWithIt() throws {
@@ -215,6 +218,26 @@ private actor Server {
     #expect(Double(short) < Double(came) * 0.1, "\(short) of \(came) stayed for less than a second")
 }
 
+/// Two places draw together as they near the edge of the globe.
+@MainActor @Test func aNameLeavesBeforeItTouchesAnother() throws {
+    let layer = names(try read(["A", "B"].enumerated().map { i, name in
+        entry(name, "Cyclone \(name)", "severeStorms", (15...30).map { ("2026-12-\($0)T00:00:00Z", Double(i) * 12, 0) })
+    }))
+    var counts: [Int] = [], last = 1.0
+    for frame in 0..<1_200 {
+        let turn = Double(frame) / 1_200 * 75
+        layer.update(moment(.rain, "2026-12-20T12:00:00Z", longitude: 6 - turn), at: Double(frame) / 60)
+        let shown = layer.shown.filter { $0.opacity > 0 }
+        if shown.count == 2 { #expect(!shown[0].box.intersects(shown[1].box)) }
+        if frame > 60, let second = layer.shown.first(where: { $0.name == "Cyclone B" }) {
+            #expect(last - second.opacity < 0.08, "fades, never cut off")
+            last = second.opacity
+        }
+        if counts.last != shown.count { counts.append(shown.count) }
+    }
+    #expect(counts.prefix(3) == [0, 2, 1] && counts.count <= 4, "\(counts): one leaves once and does not come back")
+}
+
 /// Text and rim must be far apart in lightness in every theme, since either may match the field behind them.
 @Test func namesAreReadableInEveryTheme() {
     func light(_ c: CGColor) -> Double {
@@ -233,14 +256,26 @@ private actor Server {
     let events = try EventFeed.decode(Data(contentsOf: URL(filePath: ProcessInfo.processInfo.environment["EVENTS_FILE"]!)))
     for species in [Species.rain, .carbon, .allAerosols] {
         let layer = names(events, .south)
-        var costs: [Double] = []
+        var costs: [Double] = [], named = 0, most = 0, all: Set<String> = []
         for frame in 0..<28_800 {
             let time = Double(frame) / 120, phase = time / 240
             let start = DispatchTime.now().uptimeNanoseconds
             layer.update(Engine.Moment(species: species, phase: phase, window: window, longitude: -150 - 360 * phase, saltOpacity: 1), at: time)
             costs.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+            let readable = layer.shown.filter { $0.opacity > 0.5 }
+            if !readable.isEmpty { named += 1 }
+            most = max(most, readable.count)
+            readable.forEach { all.insert($0.name) }
         }
+        let later = costs.dropFirst(120).max()!
         costs.sort()
-        print("COST events \(species.rawValue): median \(costs[14_400]) ms, 99.9% \(costs[28_771]) ms, max \(costs.last!) ms")
+        print("COST events \(species.rawValue): median \(costs[14_400]) ms, 99.9% \(costs[28_771]) ms, max \(costs.last!) ms, \(later) after the first second. Some name on \(named * 100 / 28_800)% of the loop, \(all.count) names, at most \(most) at once")
     }
+}
+
+/// One request to NASA: EVENTS_LIVE=1
+@Test(.enabled(if: ProcessInfo.processInfo.environment["EVENTS_LIVE"] != nil)) func asksNASAForEvents() async throws {
+    let reply = try await EventFeed.fetch(), events = try EventFeed.decode(reply)
+    let kinds = [NaturalEvent.Kind.storm, .volcano, .fire].map { kind in events.count { $0.kind == kind } }
+    print("LIVE \(reply.count) bytes, storms, volcanoes and fires: \(kinds)")
 }

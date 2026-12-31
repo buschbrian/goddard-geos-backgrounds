@@ -30,6 +30,7 @@ A globe icon in the menu bar has pause, show, theme, colors, globe, forecast, sp
 - **Salt and dust together:** in the Show menu. Both use one cube-root scale from 0 to 1, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path. Blending two fields softens fine detail, so the app restores that contrast on average. That is an estimate, not detail from NASA.
 - **Forecast:** off unless you choose Include Forecast in the menu. See below.
+- **Events:** off unless you choose Show Events in the menu. Then the globe names storms (salt, water vapor, rain and snow), wildfires of 5,000 hectares or more (carbon) and volcanoes (sulfate and nitrate) from NASA's [Earth Observatory Natural Event Tracker](https://eonet.gsfc.nasa.gov/docs/v3) (EONET), and all three for all aerosols. At most six show at once. These are reports, not model output. EONET says its places and times are often approximations, for visualization and general information only. A storm moves in a straight line between reports at most 24 hours apart and is never shown past its last one. A fire or volcano shows only on the UTC day of its report. A name near something in a field does not prove that the event caused it. Dust has none, because EONET has listed no dust storm since 2018. The list is asked for every six hours, and only while events are on.
 
 ## Include Forecast
 
@@ -86,7 +87,7 @@ Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the
 
     "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
-The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk.
+The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply.
 
 ## Facts shown on screen
 
