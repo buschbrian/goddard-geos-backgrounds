@@ -89,6 +89,8 @@ enum Species: String, CaseIterable, Sendable {
     var shareUnit: String { self == .vapor ? " kg/m²" : self == .rain ? " mm/h" : "" }
     func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : self == .rain ? "%.3f" : "%.4f", value) }
     func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? "%.1f" : "%.3f", value) }
+    /// Where on its scale a layer takes the color of its name and numbers. Rain is seldom near its top, so those match the blue on the globe.
+    var accent: Float { self == .rain ? 0.55 : 0.85 }
     /// The layer's own scale color, for lines and marks.
     func color(at position: Float, alpha: CGFloat, in style: SaltStyle) -> CGColor {
         var c = [Float](repeating: 0, count: 4)

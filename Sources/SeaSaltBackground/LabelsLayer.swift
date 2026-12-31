@@ -76,7 +76,7 @@ extension Theme {
 extension Species {
     /// The layer's color for words, moved toward the ink only as far as easy reading needs.
     func textColor(in style: SaltStyle, on theme: Theme) -> CGColor {
-        let own = color(at: 0.85, alpha: 1, in: style).components!, ink = theme.ink(1).components!
+        let own = color(at: accent, alpha: 1, in: style).components!, ink = theme.ink(1).components!
         for step in 0...20 {
             let t = CGFloat(step) / 20, mixed = (0..<3).map { own[$0] * (1 - t) + ink[$0] * t }
             if theme.contrast(mixed) >= 4.5 { return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1) }
@@ -187,9 +187,9 @@ final class LabelsLayer: CALayer {
         unit.say(words.count > 1 ? String(words[1].dropLast()) : "")
         scaleNote.say(isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote)
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
-        fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: colors)
+        fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
-        loaded.strokeColor = first.color(at: 0.8, alpha: 0.75, in: colors)
+        loaded.strokeColor = first.color(at: first.accent, alpha: 0.75, in: colors)
         if isShared { loaded.strokeColor = theme.ink(0.65) }
         aheadFill.strokeColor = end.copy(alpha: 0.9)
         knob.borderColor = end

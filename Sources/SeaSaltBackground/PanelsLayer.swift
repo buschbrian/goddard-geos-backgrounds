@@ -231,7 +231,7 @@ final class PanelsLayer: CALayer {
             large.means[i].foregroundColor = ink
             column.name.say(species[i].name)
             column.name.foregroundColor = ink
-            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9, in: colors)
+            column.line.strokeColor = species[i].color(at: species[i].accent, alpha: 0.9, in: colors)
             column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: colors)
         }
         arrange(species.count)
