@@ -33,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
+    private let events = EventStore()
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
@@ -82,6 +83,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wallpapers.forEach { $0.visibilityChanged() }
         }
         updater.start()
+        events.onChange = { [weak self] in self?.showEvents() }
+        events.run(settings.bool(forKey: "showEvents"))
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             // Wi-Fi needs a moment after waking.
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { self?.updater.checkSoon() } }
@@ -127,6 +130,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        showEvents()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
@@ -193,6 +197,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(speedItem)
         add("Show Labels", #selector(toggleLabels), on: settings.bool(forKey: "showLabels"))
         add("Show Data Panels", #selector(togglePanels), on: settings.bool(forKey: "showPanels"))
+        let hasEvents = !settings.bool(forKey: "showEvents") || events.has(engine.layers, in: engine.window)
+        add("Show Events" + (hasEvents ? "" : " (none to show for \(engine.species.name.lowercased()))"), #selector(toggleEvents), on: settings.bool(forKey: "showEvents"))
         add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("About the Data", #selector(about))
@@ -253,6 +259,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
     }
 
+    @objc private func toggleEvents() {
+        settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
+        events.run(settings.bool(forKey: "showEvents"))
+        showEvents()
+    }
+    private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }
+
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
@@ -270,6 +283,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Blending softens fine detail, so the app restores that contrast on average, which is also an estimate, not detail from NASA. Each layer fades out where a field is missing and at the end of each loop.
 
         Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only. The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.
+
+        Show Events adds names of storms, large wildfires and volcanoes from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center, the Global Disaster Alert and Coordination System and the Smithsonian Institution's Global Volcanism Program. EONET calls its places and times approximate, and for general information only. A storm moves in a straight line between reports at most a day apart. A fire or volcano shows only on the day of its report. Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.
 
         Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(String(format: "%g", Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(String(format: "%g", Species.rain.bottom)) mm/h. The others use square-root scales. Shown together, salt and dust share one cube-root scale, where equal position on the two color bars means equal amounts and overlapping color is an average of the two. Above \(String(format: "%g", Species.salt.top)) for salt, \(String(format: "%g", Species.dust.top)) for dust, \(String(format: "%g", Species.carbon.top)) for carbon, \(String(format: "%g", Species.sulfateNitrate.top)) for sulfate and nitrate, \(String(format: "%g", Species.allAerosols.top)) for all aerosols, \(String(format: "%g", Species.vapor.top)) kg/m² for vapor and \(String(format: "%g", Species.rain.top)) mm/h for rain and snow, the color only gets slightly lighter, or darker in the Day theme, where darker means more. Coastlines are darkened in the water vapor view and in salt and dust together, where color can hide the land. Theme, Colors and Globe in the menu change only how the data is drawn, never the data or its scale. On the shared scale the color stops changing at \(String(format: "%g", Species.sharedTop)).
 
