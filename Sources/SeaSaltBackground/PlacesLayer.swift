@@ -85,7 +85,7 @@ final class PlacesLayer: CALayer {
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
             for other in held where strength > 0 {
                 let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
-                strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 4))
+                strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }

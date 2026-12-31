@@ -97,7 +97,7 @@ struct MenuContents {
 
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { !engine.show.species.contains($0) && !engine.layers.contains($0) && $0 != loading }
+        Species.allCases.filter { !engine.show.species.contains($0) && !engine.layers.contains($0) }
             .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
     }
 

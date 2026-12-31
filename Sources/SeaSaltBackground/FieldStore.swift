@@ -118,6 +118,8 @@ final class FieldStore {
         markShown()
         return .now
     }
+    /// Chosen at some time, even if nothing of it is here yet.
+    var wasShown: Bool { FileManager.default.fileExists(atPath: folder.appending(path: Self.shownMark).path(percentEncoded: false)) }
     func markShown() { try? Data().write(to: folder.appending(path: Self.shownMark)) }
     private static let shownMark = "last-shown"
 

@@ -55,6 +55,11 @@ final class EventsLayer: CALayer {
     private var last: CFTimeInterval?
     private let globe = CALayer(), heading: TextLine, credit: TextLine
     private let height: CGFloat
+    private var hasRoom = true
+    /// The words beside the globe. The names on it stay.
+    var showsCredit = true {
+        didSet { (heading.isHidden, credit.isHidden) = (!hasRoom || !showsCredit, !showsCredit) }
+    }
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
         (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
@@ -93,8 +98,9 @@ final class EventsLayer: CALayer {
         let x = layout.timeline.minX, y = layout.sources.map { $0.maxY + 18 } ?? layout.timeline.maxY + 18
         credit.put(x: x, baseline: y)
         heading.put(x: x, baseline: y + 21)
-        heading.isHidden = layout.sources == nil
-        credit.say(heading.isHidden ? "Events: reports listed by NASA EONET, approximate" : "Reports listed by NASA EONET, approximate")
+        hasRoom = layout.sources != nil
+        heading.isHidden = !hasRoom || !showsCredit
+        credit.say(!hasRoom ? "Events: reports listed by NASA EONET, approximate" : "Reports listed by NASA EONET, approximate")
     }
 
     /// For tests.

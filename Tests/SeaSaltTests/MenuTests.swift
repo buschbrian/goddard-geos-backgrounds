@@ -122,7 +122,7 @@ private func blank(at file: URL) throws {
         let question = MenuContents.removalQuestion(.dust, bytes: contents.removable[0].bytes)
         #expect(question.title.contains("dust") && question.text.contains("frees 400 MB") && question.text.contains("about 800 MB"))
         contents.loading = .rain
-        #expect(contents.removable.map(\.species) == [.dust], "not while it is loading")
+        #expect(contents.removable.map(\.species) == [.dust, .rain], "also while it loads behind the one on screen")
 
         try engine.remove(.dust)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dust.folder.path).isEmpty)

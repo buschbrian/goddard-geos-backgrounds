@@ -12,6 +12,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let events: EventsLayer
     private let places: PlacesLayer
     private var showsPanels = true
+    /// A forecast is never shown without the word, whatever else is hidden.
+    private let forecast = CALayer()
     private let layout: Layout
     private let engine: Engine
     private let painter: Painter
@@ -66,6 +68,13 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         view.layer?.addSublayer(labels)
         labels.place(layout)
         view.layer?.addSublayer(panels)
+        layout.cover(forecast, size: size)
+        let word = TextLine(size: 17, weight: .medium, alpha: 1, scale: screen.backingScaleFactor * layout.zoom, theme: painter.style.theme)
+        word.say("Forecast, experimental")
+        word.put(x: layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: .right)
+        forecast.addSublayer(word)
+        forecast.isHidden = true
+        view.layer?.addSublayer(forecast)
         panels.place(layout)
 
         window.contentView = view
@@ -134,6 +143,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         showsPanels = visible
         panels.isHidden = !visible
         labels.isHidden = !visible
+        events.showsCredit = visible
         draw()
     }
 
@@ -185,6 +195,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
+        if forecast.isHidden != (!hidden || moment.run == nil) { forecast.isHidden.toggle() }
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

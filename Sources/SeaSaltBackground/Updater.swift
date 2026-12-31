@@ -38,6 +38,10 @@ final class Updater {
     private(set) var loading: Species?
     private var beside: [Species] = []
     private var choices = 0
+    /// The layers on screen are done, and the others are loading.
+    private var isBehind = false
+    /// The others were left when the layer on screen was due for a check.
+    private var isCutShort = false
     /// A check was asked for while another was under way.
     private var isAskedAgain = false
     private var lastSuccess: ContinuousClock.Instant?
@@ -71,7 +75,7 @@ final class Updater {
                 if self.choices != choices { failures = 0; continue }
                 if !ok, self.isAskedAgain { failures = 0; continue }
                 failures = ok ? 0 : failures + 1
-                let seconds = ok ? self.wait : Double(Self.minutes(afterFailures: failures) * 60)
+                let seconds = ok ? (self.isCutShort ? 0 : self.wait) : Double(Self.minutes(afterFailures: failures) * 60)
                 if ok { self.lastSuccess = .now }
                 self.next = self.now().addingTimeInterval(seconds)
                 let nap = Task { await self.rest(seconds) }
@@ -120,7 +124,15 @@ final class Updater {
         choices += 1
         nap?.cancel()
         // A layer nobody is waiting for must not hold up the one just chosen. Its finished fields stay.
-        if let loading, !engine.show.species.contains(loading) { work?.cancel() }
+        // Nor may the others, even when one of them is among the layers just chosen.
+        if let loading, isBehind || !engine.show.species.contains(loading) { work?.cancel() }
+    }
+
+    /// Stops loading a layer that is not on screen, so that it can be removed.
+    func stop(_ species: Species) async {
+        guard isBehind, loading == species, let work else { return }
+        checkNow()
+        _ = await work.value
     }
 
     // MARK: How current it is
@@ -143,7 +155,7 @@ final class Updater {
     /// Begun or whole, and looked at in the last 30 days. After that none of its days would be shown again anyway.
     /// A layer once chosen goes on loading behind the one on screen.
     private func isKept(_ track: Track) -> Bool {
-        keepsOtherLayers && !track.store.available.isEmpty && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
+        keepsOtherLayers && (!track.store.available.isEmpty || track.store.wasShown) && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
     }
 
     // MARK: Downloads
@@ -160,8 +172,13 @@ final class Updater {
         for species in layers where engine.includesForecast && species.hasForecast && engine.show.species.contains(species) { ok = await updateForecast(species) && ok }
         // The others wait until all is well with these, and one that fails is tried again at the next check.
         // Whole ones take a moment. Then the one with the least to go.
+        isBehind = true
+        defer { isBehind = false }
+        let due = now().addingTimeInterval(wait)
+        isCutShort = false
         for species in engine.others.sorted(by: { engine[$0].here > engine[$1].here }) where ok && !Task.isCancelled && isKept(engine[species]) {
-            _ = await update([species], isShown: false)
+            guard now() < due else { isCutShort = true; break }
+            _ = await update([species], isShown: false, until: due)
             if !engine.layers.contains(species), !engine.show.species.contains(species) { engine[species].takePending() }
         }
         return ok
@@ -255,7 +272,7 @@ final class Updater {
         }
     }
 
-    private func update(_ layers: [Species], isShown: Bool = true) async -> Bool {
+    private func update(_ layers: [Species], isShown: Bool = true, until due: Date = .distantFuture) async -> Bool {
         (loading, beside) = (layers.first, layers)
         defer { (loading, beside) = (nil, []); onChange() }
         func fail(_ species: Species, _ error: Error) {
@@ -293,7 +310,7 @@ final class Updater {
             guard let next, jobs.allSatisfy({ $0.window.newest == engine.window?.newest }) else { return all }
             return all.filter { $0.step >= next } + all.filter { $0.step < next }
         }
-        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { !isShown || layers.contains(where: engine.show.species.contains) }) {
+        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { isShown ? layers.contains(where: engine.show.species.contains) : now() < due }) {
             // Days that are no longer loaded give way to the new ones.
             for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest { engine.offer(job.window, for: job.species) }
             onChange()

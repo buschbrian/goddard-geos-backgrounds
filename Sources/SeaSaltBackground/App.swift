@@ -284,9 +284,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remove.keyEquivalent = ""
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
-        // It may have started loading while the question was up.
-        guard alert.runModal() == .alertFirstButtonReturn, updater.loading != species else { return }
-        do { try engine.remove(species) } catch { NSAlert(error: error).runModal() }
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            await updater.stop(species)
+            do { try engine.remove(species) } catch { NSAlert(error: error).runModal() }
+        }
     }
 
     @objc func about() {

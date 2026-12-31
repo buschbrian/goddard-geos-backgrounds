@@ -535,3 +535,70 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     App.keepSpeed(in: settings)
     #expect(settings.double(forKey: "secondsPerDay") == 40)
 }
+
+/// The layers just chosen never wait for others, even when one of them was loading behind the last choice.
+@MainActor @Test func aChoiceComesBeforeWhatLoadsBehind() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), stores = try Species.allCases.map { try stored($0, in: folder, $0 == .vapor ? Array(-239...0) : [Species.salt, .dust, .rain].contains($0) ? Array(-200...0) : []) }
+        let engine = Engine(stores: stores, show: .vapor), updater = Updater(engine: engine, feed: nasa.feed)
+        var order: [String] = []
+        nasa.fault = { _, address in
+            let name = String(address.firstMatch(of: #/\?(\w+)/#)!.1)
+            if order.last != name { order.append(name) }
+            if order == ["ssexttau"], engine.show == .vapor {
+                engine.show = .together
+                updater.checkNow()
+            }
+            return nil
+        }
+        updater.rest = { _ in try? await Task.sleep(for: .seconds(60)) }
+        updater.start()
+        for _ in 0..<4000 where !engine[.rain].isReady { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(engine[.rain].isReady)
+        let first = try #require(order.firstIndex(of: "prectot")), dust = try #require(order.firstIndex(of: "duexttau"))
+        #expect(dust < first, "\(order)")
+        #expect(!order.contains("ocexttau") && !order.contains("totexttau"), "never chosen")
+    }
+}
+
+/// Chosen and left before its first field, it still loads. Removed while it loads, it stays away.
+@MainActor @Test func aLayerLeftEarlyLoadsAndARemovedOneStops() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), salt = try stored(.salt, in: folder, Array(-239...0)), rain = try stored(.rain, in: folder, [])
+        rain.markShown()
+        let engine = Engine(stores: [salt, rain, try stored(.dust, in: folder, [])]), updater = Updater(engine: engine, feed: nasa.feed)
+        var isRemoved = false
+        nasa.fault = { _, address in
+            if address.contains("prectot"), nasa.asked.count == 40 {
+                Task { @MainActor in
+                    await updater.stop(.rain)
+                    try? engine.remove(.rain)
+                    isRemoved = true
+                }
+            }
+            return nil
+        }
+        updater.rest = { _ in try? await Task.sleep(for: .seconds(60)) }
+        updater.start()
+        for _ in 0..<2000 where !isRemoved { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(isRemoved && nasa.asked.count >= 40)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(engine[.rain].store.available.isEmpty && nasa.asked.count < 60)
+    }
+}
+
+/// A long download behind it does not hold up the next check of the layer on screen.
+@MainActor @Test func loadingBehindStopsWhenACheckIsDue() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), salt = try stored(.salt, in: folder, Array(-239...0)), dust = try stored(.dust, in: folder, [0])
+        let engine = Engine(stores: [salt, dust]), updater = Updater(engine: engine, feed: nasa.feed)
+        var clock = base.date.addingTimeInterval(3600)
+        updater.now = { clock }
+        nasa.fault = { _, _ in clock += 600; return nil }
+        #expect(await updater.update())
+        #expect((10...60).contains(nasa.asked.count), "\(nasa.asked.count)")
+        nasa.newest = 1
+        nasa.asked = []
+        #expect(await updater.update() && nasa.asked.first == 1)
+    }
+}
