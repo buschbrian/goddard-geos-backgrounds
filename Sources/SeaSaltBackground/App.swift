@@ -100,6 +100,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        // A window made while covered is never told so, and would draw unseen.
+        wallpapers.forEach { $0.visibilityChanged() }
         matchPower()
     }
 
