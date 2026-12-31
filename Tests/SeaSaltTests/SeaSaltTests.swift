@@ -291,6 +291,35 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(picture((a, b, 0.5), path) != picture((a, b, 0.5), nil))
 }
 
+/// Two fields whose fine detail does not line up: their blend must keep most of its contrast, or the picture pulses at every field.
+@MainActor @Test func theBlendKeepsFineContrast() throws {
+    // Waves three cells long, a quarter of a wave apart.
+    func waves(_ shift: Float) -> Data {
+        var cells = [Float16](repeating: 0, count: Int(SALT_CELLS))
+        for i in cells.indices { cells[i] = Float16(0.06 + 0.02 * sin(2 * .pi * (Float(i % Int(SALT_COLUMNS)) / 3 + shift))) }
+        return cells.withUnsafeBytes { Data($0) }
+    }
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    let a = step, b = step.advanced(by: 1)
+    try store.save(waves(0), for: a)
+    try store.save(waves(0.25), for: b)
+    let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 1600, format: .bgra8Unorm)
+    let size = CGSize(width: 1600, height: 1600)
+    let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    func contrast(_ mix: Double) -> Double {
+        // Longitude 150W: open ocean, so only the salt varies.
+        let moment = Engine.Moment(phase: 0, window: nil, label: nil, longitude: -150, saltOpacity: 1, pair: (a, b, mix), path: nil)
+        let data = painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+        let greens = (700..<900).map { Double(data[(800 * 1600 + $0) * 4 + 1]) }, mean = greens.reduce(0, +) / 200
+        return (greens.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / 200).squareRoot()
+    }
+    let ends = (contrast(0) + contrast(1)) / 2, middle = contrast(0.5) / ends
+    // A plain blend gives cos 45°, or 0.71.
+    #expect(middle > 0.75 && middle < 0.9, "\(middle)")
+}
+
 @Test func eachLayerHasItsOwnScale() throws {
     for species in Species.allCases {
         #expect(species.ticks.first == species.bottom && species.ticks.last == species.top && species.ticks == species.ticks.sorted())

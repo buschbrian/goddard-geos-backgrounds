@@ -37,7 +37,8 @@ constant float2 kGrid = float2(1152.0, 721.0);
 constant float kDistance = 6.0;   // camera distance in Earth radii
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
-static float sampleField(texture2d<float> field, float2 cell) {
+// Contrast above 0 also removes that share of a cubic B-spline blur of the same 4 by 4 values, for blended fields.
+static float sampleField(texture2d<float> field, float2 cell, float contrast) {
     constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float2 base = floor(cell - 0.5) + 0.5;
     float2 f = cell - base;
@@ -45,14 +46,22 @@ static float sampleField(texture2d<float> field, float2 cell) {
     float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
-    float2 w12 = w1 + w2;
-    float2 p0 = (base - 1.0) / kGrid;
-    float2 p12 = (base + w2 / w12) / kGrid;
-    float2 p3 = (base + 2.0) / kGrid;
+    float2 g = 1.0 - f;
+    w0 += contrast * (w0 - g * g * g / 6.0);
+    w1 += contrast * (w1 - (4.0 + f * f * (3.0 * f - 6.0)) / 6.0);
+    w2 += contrast * (w2 - (4.0 + g * g * (3.0 * g - 6.0)) / 6.0);
+    w3 += contrast * (w3 - f * f * f / 6.0);
+    // One tap reads two neighbors only if their weights share a sign. Contrast can turn w1 or w2 negative, so pair by sign.
+    bool2 low = w2 < 0.0, high = w1 < 0.0;
+    float2 k0 = select(w0, w0 + w1, high), k3 = select(w3, w2 + w3, low);
+    float2 k12 = select(select(w1 + w2, w1, low), w2, high);
+    float2 p0 = (base - 1.0 + select(float2(0.0), w1 / k0, high)) / kGrid;
+    float2 p12 = (base + select(select(w2 / k12, float2(0.0), low), float2(1.0), high)) / kGrid;
+    float2 p3 = (base + 2.0 - select(float2(0.0), w2 / k3, low)) / kGrid;
     float sum =
-        (field.sample(s, float2(p0.x, p0.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p0.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p0.y), level(0)).r * w3.x) * w0.y +
-        (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
-        (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
+        (field.sample(s, float2(p0.x, p0.y), level(0)).r * k0.x + field.sample(s, float2(p12.x, p0.y), level(0)).r * k12.x + field.sample(s, float2(p3.x, p0.y), level(0)).r * k3.x) * k0.y +
+        (field.sample(s, float2(p0.x, p12.y), level(0)).r * k0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * k12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * k3.x) * k12.y +
+        (field.sample(s, float2(p0.x, p3.y), level(0)).r * k0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * k12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * k3.x) * k3.y;
     return max(sum, 0.0);
 }
 
@@ -70,6 +79,9 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     float whole = s * s * (3.0 - 2.0 * s), leave = 0.5 * s * e * e, reach = -0.5 * s * s * e;
     // Halfway to an eased blend, so growth and decay do not switch rate abruptly at a field.
     float blend = 0.5 * (s + whole);
+    // Two fields never line up exactly, so their blend loses fine contrast and the picture would soften and snap back at
+    // every field. This gives back over half of what is lost: nothing at mix 0 and 1, most halfway.
+    float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
     for (int i = 0; i < taps; ++i) {
@@ -79,7 +91,8 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
         float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
+        // Not mix(), which rounds at blend 1 and could move a pixel by one step.
+        sum += sampleField(a, c - moved, contrast) * (1.0 - blend) + sampleField(b, c + full - moved, contrast) * blend;
     }
     return sum / float(taps);
 }
