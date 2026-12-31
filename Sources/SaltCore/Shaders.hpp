@@ -22,6 +22,8 @@ struct Uniforms {
     float linear;
     float hasSecond;   // both layers then share scaleTop
     float secondHasMotion;
+    float coast;
+    float isShared;   // the cube-root scale for layers side by side
 };
 
 struct Varying { float4 position [[position]]; };
@@ -52,6 +54,11 @@ static float sampleField(texture2d<float> field, float2 cell) {
         (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
         (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
     return max(sum, 0.0);
+}
+
+// Black Marble's sea is one flat color, so any green above it is land.
+static float isLand(texture2d<float> earth, sampler s, float2 uv, float2 dx, float2 dy) {
+    return smoothstep(0.0017, 0.0026, earth.sample(s, uv, gradient2d(dx, dy)).g);
 }
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
@@ -143,7 +150,7 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 across = dot(cx, cx) > dot(cy, cy) ? cx : cy;
         float depth = saltDepth(fieldA, fieldB, motion, before, after, u, u.hasMotion, cell, across);
         float along = saturate((depth - u.scaleBottom) / (u.scaleTop - u.scaleBottom));
-        float t = u.linear > 0.5 ? along : sqrt(along);
+        float t = u.isShared > 0.5 ? pow(along, 1.0 / 3.0) : u.linear > 0.5 ? along : sqrt(along);
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;
@@ -153,13 +160,20 @@ fragment float4 globe(Varying in [[stage_in]],
         if (u.hasSecond > 0.5) {
             // Neither layer is on top: coverage combines as if they were independent, and color is their average by coverage.
             float otherDepth = saltDepth(secondA, secondB, secondMotion, secondBefore, secondAfter, u, u.secondHasMotion, cell, across);
-            float4 other = secondRamp.sample(rs, float2((sqrt(saturate(otherDepth / u.scaleTop)) * 511.0 + 0.5) / 512.0, 0.5), level(0));
+            float4 other = secondRamp.sample(rs, float2((pow(saturate(otherDepth / u.scaleTop), 1.0 / 3.0) * 511.0 + 0.5) / 512.0, 0.5), level(0));
             float total = salt.a + other.a;
             body = total > 0.0 ? (body * salt.a + other.rgb * other.a) / total : body;
             cover = (1.0 - (1.0 - salt.a) * (1.0 - other.a)) * u.saltOpacity;
         }
         surface = mix(surface, body, cover);
         haze = cover;
+        if (u.coast > 0.0) {
+            float2 h = dx * 1.8, v = dy * 1.8;
+            float4 around = float4(isLand(earth, es, uv + h, dx, dy), isLand(earth, es, uv - h, dx, dy),
+                                   isLand(earth, es, uv + v, dx, dy), isLand(earth, es, uv - v, dx, dy));
+            float line = max(abs(around.x - around.y), abs(around.z - around.w));
+            surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
+        }
     }
 
     // Lights bloom a little in clear air and more under salt haze.

@@ -23,7 +23,7 @@ final class LabelsLayer: CALayer {
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
     /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
-    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer()
+    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer(), banner = CATextLayer()
     private var window: FieldWindow?
     private var drawnTo: CGFloat?
     private let title = CATextLayer(), scaleNote = CATextLayer(), bars = [CAGradientLayer(), CAGradientLayer()]
@@ -59,6 +59,9 @@ final class LabelsLayer: CALayer {
         style(last, 11, .regular, 0.75, .right)
         style(markDate, 11, .regular, 0.75, .center)
         style(run, 11, .medium, 0.85, .left)
+        style(banner, 30, .medium, 0.92, .left)
+        banner.string = "Forecast"
+        banner.isHidden = true
         style(credit, 10, .regular, 0.72, .left)
         style(note, 11, .regular, 0.72, .left)
         style(title, 12, .medium, 0.9, .left)
@@ -99,7 +102,7 @@ final class LabelsLayer: CALayer {
         let first = species[0], isShared = species.count > 1
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.string = isShared ? "Aerosol optical depth (dimensionless)" : first.title
-        scaleNote.string = isShared ? "One square-root scale for both, at 550 nm" : first.scaleNote
+        scaleNote.string = isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote
         fill.backgroundColor = isShared ? CGColor(srgbRed: 0.72, green: 0.80, blue: 0.88, alpha: 0.75) : first.color(at: 0.8, alpha: 0.75)
         let end = isShared ? CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: 1) : first.color(at: 1, alpha: 1)
         aheadFill.strokeColor = end.copy(alpha: 0.9)
@@ -171,6 +174,9 @@ final class LabelsLayer: CALayer {
             note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
             credit.isHidden = false
         }
+        // Above the numbers, or above the color scale where there are none.
+        let above = (layout.statistics(bars: max(species.count, 1)) ?? r).maxY + 14
+        banner.frame = CGRect(x: r.minX, y: above, width: r.width, height: 38)
         title.frame = CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 16)
         scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
         // The first bar is on top. Two bars leave room for their names.
@@ -181,7 +187,7 @@ final class LabelsLayer: CALayer {
             barNames[i].frame = CGRect(x: r.minX, y: y - 3, width: 56, height: 15)
         }
         for (value, line, text) in ticks {
-            let x = left + width * CGFloat(species.count == 1 ? salt_scale_position(species[0].core, value) : (value / top).squareRoot())
+            let x = left + width * CGFloat(species.count == 1 ? salt_scale_position(species[0].core, value) : cbrt(value / top))
             line.frame = CGRect(x: min(max(x - 0.5, left), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
             let start = value == bottom ? left : value == top ? r.maxX - 40 : x - 20
             text.frame = CGRect(x: start, y: r.minY + 15, width: 40, height: 15)
@@ -224,6 +230,7 @@ final class LabelsLayer: CALayer {
         let forecast = moment.run != nil
         set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
         set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
+        banner.isHidden = !forecast
         set(markDate, moment.window?.newest.dayLabel ?? "")
         set(first, moment.window?.oldest.dayLabel ?? "")
         set(last, moment.window?.last.dayLabel ?? "")

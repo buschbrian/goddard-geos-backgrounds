@@ -12,6 +12,7 @@ struct Layer {
     float limit = 50;        // larger values fail the data check
     float scaleBottom = 0;   // start of the color scale
     bool linear = false;     // square-root otherwise
+    float coast = 0;         // how much coastlines darken the color, for a field that hides the land
 };
 
 const Layer &layerInfo(SaltLayer layer);

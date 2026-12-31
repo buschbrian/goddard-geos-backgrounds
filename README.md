@@ -20,10 +20,10 @@ A globe icon in the menu bar has pause, show, forecast, speed, labels, data pane
 ## What it shows
 
 - **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 136 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
-- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15.
+- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view only.
 - **Carbon:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. It comes from fire smoke, plants and pollution, so it is not all smoke. Choose it from Show in the menu. Its 17 days are about 1.4 GB.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1 (40 kg/m² for water vapor), and the mean across the 17 days. The app computes these from the same fields.
-- **Salt and dust together:** in the Show menu. Both use one square-root scale from 0 to 0.5, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
+- **Salt and dust together:** in the Show menu. Both use one cube-root scale from 0 to 1, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path.
 - **Forecast:** off unless you choose Include Forecast in the menu. See below.
 
@@ -31,7 +31,7 @@ A globe icon in the menu bar has pause, show, forecast, speed, labels, data pane
 
 This adds 5 days (40 fields) of salt, dust or carbon after the newest analysis, from NASA's GEOS-FP forecast. NASA says: "Forecasts using the GEOS system are experimental and are produced for research purposes only. Use of these forecasts for purposes other than research is not recommended."
 
-- **On screen:** the word Forecast, the time the run started, the time the field is for, a dashed timeline with a mark where the analysis ends, and a hollow marker. The label changes as soon as any forecast field starts to show.
+- **On screen:** the word Forecast in large type, the time the run started, the time the field is for, a dashed timeline with a mark where the analysis ends, and a hollow marker. The label changes as soon as any forecast field starts to show.
 - **One run:** all forecast fields in a loop come from one run that starts at 00 UTC. That is the run that reaches 10 days. The 12 UTC run ends 5 days after its start, so it cannot give 5 days past an analysis that is newer than that start. A newer run waits for the loop to restart.
 - **Kept apart:** each run has its own folder, `forecast/20261231_00` inside the layer's folder. Once an analysis exists for an hour, the next loop uses it and the forecast field is deleted.
 - **No gap:** if the run does not carry on from the newest analysis, no forecast is shown.

@@ -811,7 +811,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         return sum / 900
     }
     var color = [Float](repeating: 0, count: 4)
-    salt_color(SALT_LAYER_SEA_SALT, 0.05 * Species.salt.top / Species.sharedTop, &color)
+    salt_color(SALT_LAYER_SEA_SALT, salt_scale_value(SALT_LAYER_SEA_SALT, cbrt(0.05 / Species.sharedTop)), &color)
     let none = green(opacity: 0, second: false), one = green(opacity: 1, second: false), two = green(opacity: 1, second: true)
     #expect(abs((two - one) / (one - none) - Double(1 - color[3])) < 0.04)
 }

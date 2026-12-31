@@ -64,7 +64,7 @@ typedef struct SaltFrame {
     const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
     const uint16_t *motionBefore, *motionAfter;   // neighboring movements that curve the path; may be NULL
     int64_t idMotion, idBefore, idAfter;          // identity of each movement, like idA
-    float scaleTop;           // 0 keeps the layer's own scale. Otherwise the scale ends here, and color stops here too
+    float scaleTop;           // 0 keeps the layer's own scale. Otherwise a cube-root scale from 0 that ends here, and color stops here too
     const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;
 
