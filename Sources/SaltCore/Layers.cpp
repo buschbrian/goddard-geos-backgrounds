@@ -70,14 +70,14 @@ constexpr Stops kDayStops[] = {
      {0.160f, 0.700f, 0.800f, 0.560f},
      {0.000f, 0.550f, 0.700f, 0.800f},
      {0.000f, 0.390f, 0.610f, 0.890f},
-     {0.020f, 0.230f, 0.470f, 0.930f},
-     {0.030f, 0.090f, 0.270f, 0.945f}},
+     {0.010f, 0.240f, 0.580f, 0.930f},
+     {0.020f, 0.110f, 0.440f, 0.945f}},
     {{1.000f, 0.740f, 0.300f, 0.000f},
      {1.000f, 0.620f, 0.160f, 0.580f},
      {0.950f, 0.460f, 0.040f, 0.820f},
      {0.800f, 0.310f, 0.020f, 0.890f},
-     {0.560f, 0.170f, 0.020f, 0.930f},
-     {0.300f, 0.070f, 0.010f, 0.945f}},
+     {0.620f, 0.190f, 0.020f, 0.930f},
+     {0.420f, 0.090f, 0.010f, 0.945f}},
     {{0.720f, 0.600f, 1.000f, 0.000f},
      {0.620f, 0.480f, 0.990f, 0.540f},
      {0.500f, 0.320f, 0.950f, 0.740f},
@@ -214,12 +214,30 @@ constexpr Stops kSoft[] = {
 };
 static_assert(std::size(kNeon) == SALT_LAYER_COUNT && std::size(kSoft) == SALT_LAYER_COUNT);
 
+// Salt and dust by day in Soft. Run backwards, their ramps for the dark end near black, and mixed they turn gray.
+constexpr Stops kSoftDay[] = {
+    {{0.620f, 0.840f, 0.990f, 0.000f},
+     {0.420f, 0.730f, 0.980f, 0.560f},
+     {0.160f, 0.560f, 0.930f, 0.800f},
+     {0.050f, 0.390f, 0.840f, 0.890f},
+     {0.030f, 0.240f, 0.680f, 0.930f},
+     {0.030f, 0.120f, 0.460f, 0.945f}},
+    {{1.000f, 0.800f, 0.520f, 0.000f},
+     {1.000f, 0.670f, 0.320f, 0.560f},
+     {0.980f, 0.510f, 0.150f, 0.800f},
+     {0.870f, 0.360f, 0.060f, 0.890f},
+     {0.680f, 0.230f, 0.030f, 0.930f},
+     {0.450f, 0.120f, 0.020f, 0.945f}},
+};
+static_assert(SALT_LAYER_SEA_SALT == 0 && SALT_LAYER_DUST == 1);
+
 }  // namespace
 
 const Layer &layerInfo(SaltLayer layer) { return kLayers[layer]; }
 void rampStops(SaltStyle style, SaltLayer layer, float out[6][4]) {
-    const bool day = style.look == SALT_LOOK_DAY, own = style.palette == SALT_PALETTE_BY_LAYER;
-    const Stops *from = own ? (day ? &kDayStops[layer] : &layerInfo(layer).stops)
+    const bool day = style.look == SALT_LOOK_DAY, softDay = day && style.palette == SALT_PALETTE_SOFT && layer <= SALT_LAYER_DUST,
+               own = softDay || style.palette == SALT_PALETTE_BY_LAYER;
+    const Stops *from = softDay ? &kSoftDay[layer] : own ? (day ? &kDayStops[layer] : &layerInfo(layer).stops)
         : style.palette == SALT_PALETTE_NEON ? &kNeon[layer]
         : style.palette == SALT_PALETTE_AURORA ? &kAurora
         : style.palette == SALT_PALETTE_EMBER ? &kEmber : &kSoft[layer];

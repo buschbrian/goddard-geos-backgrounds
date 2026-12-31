@@ -1720,3 +1720,37 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         #expect(engine.phase < 0.5, "the loop went on past the hole and started again")
     }
 }
+
+/// A little of one layer must not give a lot of the other its hue, on the globe or in the key.
+@MainActor @Test(arguments: [Palette.byLayer, .neon, .soft]) func theStrongerLayerSetsTheHue(_ palette: Palette) throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let little: Float = 0.03, much: Float = 0.8
+    func stored(_ species: Species, _ values: [Float]) throws -> FieldStore {
+        let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
+        for (i, v) in values.enumerated() { try store.save([Float16](repeating: Float16(v), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: step.advanced(by: i)) }
+        return store
+    }
+    let salt = try stored(.salt, [little, much]), dust = try stored(.dust, [much, little])
+    let size = CGSize(width: 400, height: 400), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    for theme in [Theme.night, .day] {
+        let look = Style(theme: theme, palette: palette)
+        let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400, format: .bgra8Unorm)
+        painter.style = look
+        /// Red less blue over open ocean at the middle of the globe.
+        func warmth(_ i: Int) -> Int {
+            let at = step.advanced(by: i)
+            let moment = Engine.Moment(phase: 0, longitude: -15, saltOpacity: 1, pair: (at, at, 0), second: .dust, top: Species.sharedTop)
+            let p = [UInt8](painter.snapshot(moment, store: salt, second: dust, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data)
+            let o = ((400 - Int(layout.center.y)) * 400 + Int(layout.center.x)) * 4
+            return Int(p[o + 2]) - Int(p[o])
+        }
+        #expect(warmth(0) > 30 && warmth(1) < -30, "\(theme) globe \(warmth(0)) \(warmth(1))")
+        let key = try #require(PanelsLayer.keyPicture(look)), q = [UInt8](key.dataProvider!.data! as Data), n = key.width
+        func inKey(_ s: Float, _ d: Float) -> Int {
+            let x = Int(cbrt(s) * Float(n - 1)), y = n - 1 - Int(cbrt(d) * Float(n - 1)), o = (y * n + x) * 4
+            return Int(q[o]) - Int(q[o + 2])
+        }
+        #expect(inKey(little, much) > 30 && inKey(much, little) < -30, "\(theme) key \(inKey(little, much)) \(inKey(much, little))")
+    }
+}

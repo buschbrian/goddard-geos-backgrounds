@@ -18,7 +18,8 @@ final class PanelsLayer: CALayer {
     private var spans: TextLine!
     private let leftRule = CALayer(), rightRule = CALayer()
     private var large: (meanNote: TextLine, means: [TextLine], share: TextLine, shareNote: TextLine)!
-    private var square = CALayer(), keyNames: [TextLine] = []
+    private let square = CALayer()
+    private var keyNames: [TextLine] = [], keyMarks: [(value: Float, across: TextLine, up: TextLine)] = []
     private var layout: Layout?
     private var look = Style()
     private var theme: Theme { look.theme }
@@ -94,11 +95,8 @@ final class PanelsLayer: CALayer {
                  text(in: right, size: 62, weight: .semibold, alpha: 1), text(in: right, size: 14, weight: .medium))
         // Salt across and dust up, blended as on the globe.
         right.addSublayer(key)
-        let edge = Layout.side.width, y = Layout.sideLines(2), top = y.first + 44, bottom = y.first - Layout.sideStep
-        square.frame = CGRect(x: edge - (top - bottom), y: bottom, width: top - bottom, height: top - bottom)
-        text("Both together", in: key, size: 14, weight: .medium).put(x: edge, baseline: y.label, edge: .right)
-        text("Sea salt →", in: key).put(x: edge, baseline: bottom - 18, edge: .right)
-        text("Dust ↑", in: key).put(x: square.frame.minX - 8, baseline: top - 9, edge: .right)
+        keyNames = [text("Both together", in: key, size: 14, weight: .medium), text("Sea salt →", in: key), text("Dust ↑", in: key)]
+        keyMarks = [(Float(0), "0"), (0.1, "0.1"), (Species.sharedTop, String(format: "%g+", Species.sharedTop))].map { ($0.0, text($0.1, in: key), text($0.1, in: key)) }
         square.contents = Self.keyPicture(look)
         square.cornerRadius = 2
         square.masksToBounds = true
@@ -129,9 +127,10 @@ final class PanelsLayer: CALayer {
         var bytes: [UInt8] = []
         for y in (0..<n).reversed() {
             for x in 0..<n {
-                let (a, b) = (salt[x], dust[y]), total = a[3] + b[3], cover = 1 - (1 - a[3]) * (1 - b[3])
+                let (a, b) = (salt[x], dust[y]), cover = 1 - (1 - a[3]) * (1 - b[3]), last = Float(n - 1)
+                let mine = a[3] * pow(Float(x) / last, 2), theirs = b[3] * pow(Float(y) / last, 2), total = mine + theirs
                 for k in 0..<3 {
-                    let body = total > 0 ? (a[k] * a[3] + b[k] * b[3]) / total : 0
+                    let body = total > 0 ? (a[k] * mine + b[k] * theirs) / total : 0
                     bytes.append(UInt8((encoded(under[k] * (1 - cover) + body * cover) * 255).rounded()))
                 }
                 bytes.append(255)
@@ -183,6 +182,23 @@ final class PanelsLayer: CALayer {
         for (i, mean) in large.means.enumerated() { mean.put(x: 0, baseline: y.first - CGFloat(i) * Layout.sideStep) }
         large.shareNote.put(x: edge, baseline: y.label, edge: .right)
         large.share.put(x: edge, baseline: y.first, edge: .right)
+        placeKey()
+    }
+
+    /// The key hangs from the line of the numbers beside it, as large as the room above the text below allows.
+    private func placeKey() {
+        guard let layout, let side = layout.flanks?.right, let below = layout.method else { return }
+        let edge = Layout.side.width, y = Layout.sideLines(2), top = y.first + 44
+        let bottom = min(y.first - Layout.sideStep, max(top - 150, below.maxY + 50 - side.minY)), width = top - bottom
+        square.frame = CGRect(x: edge - width, y: bottom, width: width, height: width)
+        keyNames[0].put(x: edge, baseline: y.label, edge: .right)
+        keyNames[1].put(x: edge, baseline: bottom - 34, edge: .right)
+        keyNames[2].put(x: edge - width - 8, baseline: y.first, edge: .right)
+        for (i, mark) in keyMarks.enumerated() {
+            let t = CGFloat(cbrt(mark.value / Species.sharedTop)) * width
+            mark.across.put(x: edge - width + t, baseline: bottom - 17, edge: [.left, .center, .right][i])
+            mark.up.put(x: edge - width - 8, baseline: bottom + [0, t - 5, width - 9][i], edge: .right)
+        }
     }
     private static let factColumn: CGFloat = 82
 

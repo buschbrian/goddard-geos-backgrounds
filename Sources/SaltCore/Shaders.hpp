@@ -209,11 +209,13 @@ fragment float4 globe(Varying in [[stage_in]],
         float over = 1.0 - exp(-max(depth - u.scaleTop, 0.0) * u.beyondRate);
         float3 body = mix(salt.rgb, float3(u.beyond), over * 0.85);
         if (u.hasSecond > 0.5) {
-            // Neither layer is on top: coverage combines as if they were independent, and color is their average by coverage.
+            // Neither layer is on top: coverage combines as if they were independent. Color is their average by coverage and by place on
+            // the shared scale, so that a little of one does not recolor a lot of the other, and equal amounts count the same.
             float otherDepth = saltDepth(secondA, secondB, secondMotion, secondBefore, secondAfter, u, u.secondHasMotion, cell, across);
-            float4 other = secondRamp.sample(rs, float2((pow(saturate(otherDepth / u.scaleTop), 1.0 / 3.0) * 511.0 + 0.5) / 512.0, 0.5), level(0));
-            float total = salt.a + other.a;
-            body = total > 0.0 ? (body * salt.a + other.rgb * other.a) / total : body;
+            float otherT = pow(saturate(otherDepth / u.scaleTop), 1.0 / 3.0);
+            float4 other = secondRamp.sample(rs, float2((otherT * 511.0 + 0.5) / 512.0, 0.5), level(0));
+            float mine = salt.a * t * t, theirs = other.a * otherT * otherT;
+            body = mine + theirs > 0.0 ? (body * mine + other.rgb * theirs) / (mine + theirs) : body;
             cover = (1.0 - (1.0 - salt.a) * (1.0 - other.a)) * u.saltOpacity;
         }
         surface = mix(surface, body, cover);
