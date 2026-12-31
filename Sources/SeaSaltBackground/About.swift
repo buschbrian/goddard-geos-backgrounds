@@ -1,5 +1,4 @@
 import AppKit
-import SaltCore
 
 /// The About window: what the data is, how it is drawn and who made it.
 @MainActor

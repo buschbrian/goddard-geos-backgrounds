@@ -48,8 +48,6 @@ struct Layout {
         CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + CGFloat(bars - 1) * barHeight)
     }
 
-    func onScreen(_ r: CGRect) -> CGRect { r.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
-
     /// Makes a layer cover the screen while its contents are placed in text points.
     func cover(_ layer: CALayer, size: CGSize) {
         layer.anchorPoint = .zero

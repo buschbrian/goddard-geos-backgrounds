@@ -193,11 +193,16 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     #expect(engine.window == later)
 }
 
+extension Layout {
+    /// From text points to screen points.
+    func onScreen(_ r: CGRect) -> CGRect { r.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
+}
+
 private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     var cells = [Float16](repeating: 0, count: Int(SALT_CELLS))
     change(&cells)
     var out = SaltStats()
-    salt_stats(cells.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }, &out)
+    salt_stats_above(cells.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }, 0.1, &out)
     return out
 }
 

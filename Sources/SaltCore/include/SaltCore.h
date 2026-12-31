@@ -50,7 +50,6 @@ typedef struct {
     float shareAbove;                 // share of the globe above the level, 0 to 1
 } SaltStats;
 
-void salt_stats(const uint16_t *field, SaltStats *out);   // level 0.1, for optical depths
 void salt_stats_above(const uint16_t *field, float level, SaltStats *out);
 
 enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };

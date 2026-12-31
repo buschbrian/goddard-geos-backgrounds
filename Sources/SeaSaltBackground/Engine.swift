@@ -1,5 +1,4 @@
 import Foundation
-import SaltCore
 
 /// Decides what every screen shows: which layer, where the loop is, which fields, how the globe is turned.
 @MainActor

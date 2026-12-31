@@ -103,7 +103,6 @@ final class EventsLayer: CALayer {
         credit.say(!hasRoom ? "Events: reports listed by NASA EONET, approximate" : "Reports listed by NASA EONET, approximate")
     }
 
-    /// For tests.
     var shown: [Shown] {
         held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity * globe.opacity)) }
     }
