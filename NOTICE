@@ -1,0 +1,14 @@
+Sea Salt Background
+Copyright 2026 Brian Busch
+
+The Apache License 2.0 in LICENSE covers this project's code only.
+
+Other parts:
+- vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified.
+- Resources/black-marble-2016.jpg: NASA Earth Observatory images by Joshua
+  Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
+- Salt data, downloaded when the app runs: Global Modeling and Assimilation
+  Office (GMAO), NASA Goddard Space Flight Center, through the online data
+  portal in the NASA Center for Climate Simulation.
+
+This project is not made or endorsed by NASA.

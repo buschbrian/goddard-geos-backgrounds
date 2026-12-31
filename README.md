@@ -1,28 +1,62 @@
 # Sea Salt Background
 
-A live Mac desktop background: sea salt moving through Earth's atmosphere over the last 17 days, from NASA's GEOS-FP model, over NASA's city lights.
+A live Mac desktop background of sea salt moving through the atmosphere over the last 17 days. The salt is NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
-    ./make-app.sh                                # needs Xcode; writes build/Sea Salt Background.app
+![A dark globe centered on the Atlantic, with teal bands and swirls of sea salt over the ocean and city lights on land. Small panels list the dataset, live statistics, sources, date and color scale.](docs/still.jpg)
+
+The idea and the look start from [a sea salt globe that Matt Mullin posted](https://x.com/matthewwmullin/status/2138265304979345640) on December 30, 2026. This version keeps running and updates itself.
+
+## Run it
+
+You need an Apple silicon Mac with macOS 14 or later, and Xcode 26 or later.
+
+    ./make-app.sh
     open "build/Sea Salt Background.app"
-    ./test.sh
 
-The globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit.
+The first run downloads about 450 MB from NASA's public server, which took a few minutes in our test. The globe appears right away and the salt follows as fields arrive. After that it checks for new data each hour. No account or key is needed.
 
-Where the corners beside the globe have room, the upper left says what the data is and the lower right, above the color scale, shows numbers computed from the current field: the global mean weighted by the cosine of latitude, the maximum and where it is, the share of the globe above 0.1, and the global mean across the 17 days. They sit low because desktop icons stack down from the top right.
+A globe icon in the menu bar has pause, speed, labels, data panels, open at login and quit. To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`.
 
-## How it works
+## What it shows
 
-- `Sources/SaltCore` is C++: the Metal renderer (through Apple's metal-cpp), the shader, the data decoder and the color scale. The shader compiles at launch, so the separate Metal toolchain is not needed.
-- `Sources/SeaSaltBackground` is Swift: the desktop window, labels, menu, downloads and timing.
-- Each hour it asks NASA's subset server for new `SSEXTTAU` fields from `tavg3_2d_aer_Nx`. It keeps 136 of them (about 225 MB) in `~/Library/Application Support/SeaSaltBackground/fields`. The first load is about 450 MB and stays off hotspots and Low Data Mode networks.
-- A field is refused if its grid, values or date are not as expected. A missing field makes the salt fade out. New data joins when the loop restarts.
-- Between two fields, `Motion.cpp` estimates how the salt moved and slides both fields along that path. The movements before and after bend the path so it does not turn sharply. Over all 134 held-out fields this cut the error 47% against a plain blend. Each field is still exact at its own time.
-- It draws 120 frames a second on power where the screen allows it, 60 otherwise, 30 at the slowest speed or in Low Power Mode, and 15 with both. It stops while windows cover the desktop.
-- It checks for new data after the Mac wakes or the network returns.
+- **Data:** `SSEXTTAU` from `tavg3_2d_aer_Nx`, 136 three-hourly fields, on a fixed square-root color scale from 0 to 0.25.
+- **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
+- **Time:** each field is exact at its own time. Between fields the app estimates how the salt moved and slides both fields along that path.
 
-Draw a still from the stored data, at a point from 0 to 1 in the loop:
+## How far to trust it
 
-    "build/Sea Salt Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1512x982@2 0.5
+- This is model output, not a measurement of salt.
+- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
+- Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
+- Values above 0.25 get slightly paler, beyond the end of the color scale.
+- The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the salt stands out.
+- A field with a missing value, an unexpected grid or the wrong date is refused, and the salt fades out there. Nothing is filled in.
+
+## How it is built
+
+| Part | Where |
+|---|---|
+| Metal renderer and shader | `Sources/SaltCore/Renderer.cpp`, `Shaders.hpp` |
+| Motion estimate (coarse-to-fine Lucas-Kanade) | `Sources/SaltCore/Motion.cpp` |
+| Data decoding and color scale | `Sources/SaltCore/Field.cpp` |
+| Statistics | `Sources/SaltCore/Stats.cpp` |
+| NASA catalog and downloads | `Sources/SeaSaltBackground/NASAFeed.swift` |
+| Loop timing and updates | `Sources/SeaSaltBackground/Engine.swift` |
+| Desktop window, labels and menu | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift`, `App.swift` |
+
+The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second, or up to 120 on power where the screen allows it, and fewer at the slowest speed or in Low Power Mode. It stops while windows cover the desktop.
+
+`./test.sh` runs the tests on the optimized build. Swift 6.4.4 has an optimizer bug that debug builds hide.
+
+### Try another variable
+
+Dust (`DUEXTTAU`) and the other optical depths in the same collection share this grid. Change the variable name in `NASAFeed.swift` and in the header check in `Field.cpp`. Then set the scale and colors in `Field.cpp` and `Shaders.hpp`, and the wording in the labels, panels and About text. Move the stored fields out of the way first, because file names hold only the date.
+
+### Draw a still
+
+    "build/Sea Salt Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
+
+The last number is the point in the loop, from 0 to 1.
 
 ## Facts shown on screen
 
@@ -37,8 +71,8 @@ Draw a still from the stored data, at a point from 0 to 1 in the loop:
 
 The window of 136 fields is this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
 
-## Sources
+## Credit and license
 
-- Salt: NASA GMAO, GEOS-FP assimilation, three-hour averages, 0.3125° x 0.25°. Model output, not direct measurement.
-- Lights: NASA Earth Observatory, Black Marble 2016, resized to 8192 x 4096.
-- metal-cpp 26.4: Apple, Apache License 2.0.
+- **Salt:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.
+- **Lights:** NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. Resized to 8192 x 4096.
+- **Code:** Brian Busch, built with Claude. Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Apple's metal-cpp 26.4 in `vendor/` is under the same license.

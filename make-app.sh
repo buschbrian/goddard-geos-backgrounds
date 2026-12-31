@@ -2,7 +2,8 @@
 # Builds build/Sea Salt Background.app
 set -euo pipefail
 cd "${0:A:h}"
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+xcode=/Applications/Xcode.app/Contents/Developer
+[[ -d $xcode ]] && export DEVELOPER_DIR=${DEVELOPER_DIR:-$xcode}
 swift build -c release --product SeaSaltBackground
 app="build/Sea Salt Background.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
