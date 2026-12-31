@@ -35,7 +35,7 @@ struct NASAFeed {
         c.timeoutIntervalForRequest = 90
         c.timeoutIntervalForResource = 240
         c.httpMaximumConnectionsPerHost = 3
-        // The first run is about 450 MB for each layer, so stay off phone hotspots and Low Data Mode networks.
+        // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.
         c.allowsExpensiveNetworkAccess = false
         c.allowsConstrainedNetworkAccess = false
         return URLSession(configuration: c)
