@@ -11,12 +11,12 @@ final class Painter {
     let device: MTLDevice
     private let renderer: OpaquePointer
 
-    init(earth: URL, widestGlobe: CGFloat) throws {
+    init(earth: URL, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
         self.device = device
         var message = [CChar](repeating: 0, count: 512)
         guard let renderer = salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(),
-                                                  UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, message.count)
+                                                  UInt64(format.rawValue), &message, message.count)
         else { throw SetupError(description: String(cString: message)) }
         self.renderer = renderer
 

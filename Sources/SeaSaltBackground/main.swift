@@ -16,7 +16,7 @@ func snapshot(_ arguments: [String]) throws {
     labels.frame = CGRect(origin: .zero, size: size)
     labels.place(layout)
     labels.update(moment, status: nil)
-    let painter = try Painter(earth: App.earth, widestGlobe: min(size.width, size.height) * scale)
+    let painter = try Painter(earth: App.earth, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)
     guard let image = painter.snapshot(moment, store: engine.store, layout: layout, size: size, scale: scale, labels: labels),
           let out = CGImageDestinationCreateWithURL(URL(filePath: arguments[0]) as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { throw SetupError(description: "The snapshot was not drawn") }

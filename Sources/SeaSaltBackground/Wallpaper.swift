@@ -31,7 +31,7 @@ final class Wallpaper: NSObject {
         window.backgroundColor = .black
 
         metal.device = painter.device
-        metal.pixelFormat = .bgra8Unorm
+        metal.pixelFormat = .bgr10a2Unorm
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metal.isOpaque = true
         metal.contentsScale = screen.backingScaleFactor

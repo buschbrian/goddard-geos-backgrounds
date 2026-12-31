@@ -14,7 +14,7 @@ struct Uniforms {
     float mix;
     float hasSalt;
     float hasMotion;
-    float unused;
+    float colorStep;   // 1/255 or 1/1023, for the dither
 };
 
 struct Varying { float4 position [[position]]; };
@@ -45,6 +45,22 @@ static float sampleField(texture2d<float> field, float2 cell) {
         (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
         (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
     return max(sum, 0.0);
+}
+
+// Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
+static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, constant Uniforms &u,
+                       float2 cell, float2 across) {
+    constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
+    int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
+    float sum = 0.0;
+    for (int i = 0; i < taps; ++i) {
+        float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
+        // Slide both real fields along the estimated movement. At mix 0 and 1 this is exactly NASA's field.
+        float2 at = (float2((c.x - 0.5) * 0.5, (c.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
+        float2 moved = u.hasMotion * motion.sample(ms, at, level(0)).rg;
+        sum += mix(sampleField(a, c - moved * u.mix), sampleField(b, c + moved * (1.0 - u.mix)), u.mix);
+    }
+    return sum / float(taps);
 }
 
 fragment float4 globe(Varying in [[stage_in]],
@@ -87,38 +103,45 @@ fragment float4 globe(Varying in [[stage_in]],
     dy.x -= round(dy.x);
     constexpr sampler es(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
     float3 surface = earth.sample(es, uv, gradient2d(dx, dy)).rgb;
-    surface = surface * 1.55 + float3(0.0010, 0.0022, 0.0060);
+    // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
+    float bright = dot(surface, float3(0.2126, 0.7152, 0.0722));
+    float lit = smoothstep(0.035, 0.16, bright);
+    surface = mix(bright * float3(0.55, 0.95, 1.90), surface, max(lit, 0.08));
+    surface = surface * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056);
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
     surface *= mix(0.4, 1.0, smoothstep(-1.12, -1.02, lat));
 
+    float haze = 0.0;
     if (u.hasSalt > 0.5) {
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
         cell.x -= 1152.0 * floor(cell.x / 1152.0);
-        // Slide both real fields along the estimated movement. At mix 0 and 1 this is exactly NASA's field.
-        constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
-        float2 at = (float2((cell.x - 0.5) * 0.5, (cell.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
-        float2 moved = u.hasMotion * motion.sample(ms, at, level(0)).rg;
-        float depth = mix(sampleField(fieldA, cell - moved * u.mix), sampleField(fieldB, cell + moved * (1.0 - u.mix)), u.mix);
+        float2 cx = dx * float2(1152.0, -720.0), cy = dy * float2(1152.0, -720.0);
+        float depth = saltDepth(fieldA, fieldB, motion, u, cell, dot(cx, cx) > dot(cy, cy) ? cx : cy);
         float t = sqrt(saturate(depth / 0.25));
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;
-        surface = mix(surface, salt.rgb, cover);
-        // Salt haze scatters city light, so lights under it get a soft warm halo.
-        float3 near = earth.sample(es, uv, level(2.5)).rgb, wide = earth.sample(es, uv, level(4.0)).rgb;
-        float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
-        surface += float3(1.0, 0.72, 0.42) * warm * cover * 0.9;
+        // Above the scale's top the hue holds and brightness eases up, so the strongest salt keeps its shape.
+        float over = 1.0 - exp(-max(depth - 0.25, 0.0) * 3.5);
+        float3 body = mix(salt.rgb, float3(0.80, 0.97, 0.90), over * 0.75);
+        surface = mix(surface, body, cover);
+        haze = cover;
     }
+
+    // Lights bloom a little in clear air and more under salt haze.
+    float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
+    float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
+    surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
 
     float rim = pow(1.0 - facing, 5.0);
     surface += air * side * rim * 0.24;
     color = mix(color, surface, coverage);
 
-    // A fixed half-step of noise hides 8-bit banding in the dark gradients.
+    // A fixed half-step of noise hides banding in the dark gradients.
     float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
     float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
-    return float4(encoded + noise / 255.0, 1.0);
+    return float4(encoded + noise * u.colorStep, 1.0);
 }
 )MSL";

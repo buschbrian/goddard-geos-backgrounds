@@ -23,7 +23,7 @@ constexpr Stop kStops[] = {
     {0.20f, {0.030f, 0.180f, 0.460f, 0.16f}},
     {0.40f, {0.035f, 0.390f, 0.580f, 0.46f}},
     {0.60f, {0.070f, 0.640f, 0.690f, 0.74f}},
-    {0.80f, {0.250f, 0.760f, 0.760f, 0.87f}},
+    {0.80f, {0.300f, 0.780f, 0.765f, 0.87f}},
     {1.00f, {0.720f, 0.910f, 0.840f, 0.94f}},
 };
 
@@ -65,7 +65,13 @@ void salt_color(float opticalDepth, float rgbaOut[4]) {
     const float t = salt_scale_position(opticalDepth);
     size_t i = 1;
     while (i + 1 < std::size(kStops) && t > kStops[i].at) ++i;
+    // A curve through the evenly spaced stops. Straight segments show as contour lines in smooth salt.
     const Stop &a = kStops[i - 1], &b = kStops[i];
+    const Stop &before = kStops[i > 1 ? i - 2 : 0], &after = kStops[std::min(i + 1, std::size(kStops) - 1)];
     const float f = (t - a.at) / (b.at - a.at);
-    for (int c = 0; c < 4; ++c) rgbaOut[c] = std::lerp(a.rgba[c], b.rgba[c], f);
+    for (int c = 0; c < 4; ++c) {
+        const float p = before.rgba[c], q = a.rgba[c], r = b.rgba[c], s = after.rgba[c];
+        const float value = q + 0.5f * f * (r - p + f * (2 * p - 5 * q + 4 * r - s + f * (3 * (q - r) + s - p)));
+        rgbaOut[c] = std::clamp(value, 0.0f, 1.0f);
+    }
 }

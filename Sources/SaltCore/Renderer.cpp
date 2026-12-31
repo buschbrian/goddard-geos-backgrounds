@@ -18,7 +18,7 @@ namespace {
 
 struct Uniforms {
     float center[2];
-    float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, unused;
+    float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
 };
 
 struct Slot {
@@ -72,7 +72,8 @@ struct SaltRenderer {
         MTL::Texture *motion = hasMotion ? upload(motionSlots, f.idA, f.motion, 4) : motionSlots[0].texture.get();
         const float rad = float(M_PI) / 180.0f;
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
-                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f, 0.0f};
+                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,
+                         target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
