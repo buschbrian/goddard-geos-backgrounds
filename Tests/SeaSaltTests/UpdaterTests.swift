@@ -536,16 +536,18 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     #expect(settings.double(forKey: "secondsPerDay") == 40)
 }
 
-/// The layers just chosen never wait for others, even when one of them was loading behind the last choice.
-@MainActor @Test func aChoiceComesBeforeWhatLoadsBehind() async throws {
+/// The layers just chosen never wait for others, whether the choice comes while one of them loads on screen or behind another.
+@MainActor @Test(arguments: [Show.vapor, .salt]) func aChoiceComesBeforeWhatLoadsBehind(before: Show) async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), stores = try Species.allCases.map { try stored($0, in: folder, $0 == .vapor ? Array(-239...0) : [Species.salt, .dust, .rain].contains($0) ? Array(-200...0) : []) }
-        let engine = Engine(stores: stores, show: .vapor), updater = Updater(engine: engine, feed: nasa.feed)
+        // Rain has more than dust, so among the others it would come first.
+        let begun: [Species: Int] = [.vapor: 239, .salt: 150, .rain: 100, .dust: 10]
+        let nasa = FakeNASA(), stores = try Species.allCases.map { try stored($0, in: folder, begun[$0].map { Array(-$0...0) } ?? []) }
+        let engine = Engine(stores: stores, show: before), updater = Updater(engine: engine, feed: nasa.feed)
         var order: [String] = []
         nasa.fault = { _, address in
             let name = String(address.firstMatch(of: #/\?(\w+)/#)!.1)
-            if order.last != name { order.append(name) }
-            if order == ["ssexttau"], engine.show == .vapor {
+            if !order.contains(name) { order.append(name) }
+            if name == "ssexttau", engine.show == before {
                 engine.show = .together
                 updater.checkNow()
             }
@@ -555,9 +557,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         updater.start()
         for _ in 0..<4000 where !engine[.rain].isReady { try await Task.sleep(for: .milliseconds(5)) }
         #expect(engine[.rain].isReady)
-        let first = try #require(order.firstIndex(of: "prectot")), dust = try #require(order.firstIndex(of: "duexttau"))
-        #expect(dust < first, "\(order)")
-        #expect(!order.contains("ocexttau") && !order.contains("totexttau"), "never chosen")
+        #expect(Array(order.prefix(3)) == ["ssexttau", "duexttau", "prectot"], "\(order)")
     }
 }
 
@@ -587,18 +587,23 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     }
 }
 
-/// A long download behind it does not hold up the next check of the layer on screen.
+/// A long download behind it does not hold up the next check of the layer on screen, and goes on right after it.
 @MainActor @Test func loadingBehindStopsWhenACheckIsDue() async throws {
     try await inFolder { folder in
         let nasa = FakeNASA(), salt = try stored(.salt, in: folder, Array(-239...0)), dust = try stored(.dust, in: folder, [0])
         let engine = Engine(stores: [salt, dust]), updater = Updater(engine: engine, feed: nasa.feed)
-        var clock = base.date.addingTimeInterval(3600)
+        var clock = base.date.addingTimeInterval(3600), rests: [(seconds: Double, dust: Int)] = []
         updater.now = { clock }
         nasa.fault = { _, _ in clock += 600; return nil }
-        #expect(await updater.update())
-        #expect((10...60).contains(nasa.asked.count), "\(nasa.asked.count)")
-        nasa.newest = 1
-        nasa.asked = []
-        #expect(await updater.update() && nasa.asked.first == 1)
+        updater.rest = { seconds in
+            rests.append((seconds, dust.available.count))
+            if seconds > 0 { try? await Task.sleep(for: .seconds(60)) }
+        }
+        updater.start()
+        for _ in 0..<4000 where rests.last.map({ $0.seconds == 0 }) ?? true { try await Task.sleep(for: .milliseconds(5)) }
+        // Cut short many times, each time checked again at once, and only idle when all is here.
+        #expect(rests.count > 3 && rests.dropLast().allSatisfy { $0.seconds == 0 && $0.dust < 240 }, "\(rests)")
+        #expect(rests.last!.seconds >= 60 && rests.last!.dust == 240)
+        #expect(zip(rests, rests.dropFirst()).allSatisfy { $0.dust < $1.dust || $1.dust == 240 }, "each pass gets somewhere")
     }
 }

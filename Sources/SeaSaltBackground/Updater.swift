@@ -38,6 +38,8 @@ final class Updater {
     private(set) var loading: Species?
     private var beside: [Species] = []
     private var choices = 0
+    /// What this pass of downloads was begun for.
+    private var passShow: Show?
     /// The layers on screen are done, and the others are loading.
     private var isBehind = false
     /// The others were left when the layer on screen was due for a check.
@@ -123,9 +125,8 @@ final class Updater {
     func checkNow() {
         choices += 1
         nap?.cancel()
-        // A layer nobody is waiting for must not hold up the one just chosen. Its finished fields stay.
-        // Nor may the others, even when one of them is among the layers just chosen.
-        if let loading, isBehind || !engine.show.species.contains(loading) { work?.cancel() }
+        // A pass begun for another choice, or one that has come to the others, must not hold up what was just chosen. Its finished fields stay.
+        if isBehind || passShow != engine.show { work?.cancel() }
     }
 
     /// Stops loading a layer that is not on screen, so that it can be removed.
@@ -161,6 +162,9 @@ final class Updater {
     // MARK: Downloads
 
     func update() async -> Bool {
+        passShow = engine.show
+        isCutShort = false
+        let choice = choices
         // The layer on screen comes first.
         let layers = engine.show.species.filter(engine.layers.contains) + engine.show.species.filter { !engine.layers.contains($0) }
         var ok = true
@@ -175,10 +179,10 @@ final class Updater {
         isBehind = true
         defer { isBehind = false }
         let due = now().addingTimeInterval(wait)
-        isCutShort = false
-        for species in engine.others.sorted(by: { engine[$0].here > engine[$1].here }) where ok && !Task.isCancelled && isKept(engine[species]) {
-            guard now() < due else { isCutShort = true; break }
+        for species in engine.others.sorted(by: { engine[$0].here > engine[$1].here }) where ok && choices == choice && !isCutShort && !Task.isCancelled && isKept(engine[species]) {
             _ = await update([species], isShown: false, until: due)
+            // Also after the last of them, or the check would wait once more.
+            isCutShort = now() >= due
             if !engine.layers.contains(species), !engine.show.species.contains(species) { engine[species].takePending() }
         }
         return ok
