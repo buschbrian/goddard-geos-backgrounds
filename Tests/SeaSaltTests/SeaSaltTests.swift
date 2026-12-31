@@ -427,6 +427,19 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     for word in ["aerosol", "optical", "550", "salt", "dust"] { #expect(!words.contains(word), "\(word)") }
 }
 
+@Test func theTwoWiderAerosolLayersSayWhatTheyAre() {
+    let pair = Species.sulfateNitrate, all = Species.allAerosols
+    #expect(pair.variable == "suexttau,niexttau" && all.variable == "totexttau")
+    #expect(pair.top == 0.75 && all.top == 1.5 && pair.hasForecast && all.hasForecast)
+    #expect(pair.method.last == "Assimilates total aerosol depth, not these alone")
+    // The total is what NASA assimilates, so it must not carry the parts' caveat.
+    #expect(all.method.last == "Assimilates observations of this total")
+    for layer in Species.allCases {
+        #expect(Show(rawValue: layer.rawValue)?.species == [layer])
+        #expect(!(layer.method + [layer.name, layer.title, layer.variableNote]).joined().lowercased().contains("pollution"))
+    }
+}
+
 // MARK: Forecast
 
 private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step is 13:30 that day
