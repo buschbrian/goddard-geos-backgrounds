@@ -11,6 +11,7 @@ final class Engine {
         var longitude: Double
         var saltOpacity: Double
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
+        var motion: NSData?
     }
 
     let store: FieldStore
@@ -19,6 +20,8 @@ final class Engine {
     private(set) var phase = 0.0
     private var lastTime: CFTimeInterval?
     private var opacity = 0.0
+    private let motions: MotionCache
+    private var motion: NSData?
     private var shown: (a: ModelStep, b: ModelStep, mix: Double)?
 
     var secondsPerTurn = 240.0
@@ -28,18 +31,22 @@ final class Engine {
 
     init(store: FieldStore) {
         self.store = store
+        motions = MotionCache(store: store)
         window = store.bestWindow
     }
+
+    /// A few fields that keep failing may fade out. They must not hold back everything newer.
+    static let holesAllowed = 4
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn.
     func offer(_ next: FieldWindow) {
         guard next != window else { pending = nil; return }
-        if window == nil || store.missing(in: window!).count > FieldWindow.count / 2 {
+        if window == nil || store.missing(in: window!).count > Self.holesAllowed {
             window = next
             pending = nil
             phase = 0
         } else {
-            pending = next
+            pending = store.missing(in: next).count <= Self.holesAllowed ? next : nil
         }
     }
 
@@ -47,6 +54,7 @@ final class Engine {
         self.phase = phase
         lastTime = nil
         opacity = 1
+        if let a = window?.bracket(at: phase).a { motions.computeNow(a) }
     }
 
     func advance(to now: CFTimeInterval) -> Moment {
@@ -57,7 +65,7 @@ final class Engine {
             phase += elapsed / secondsPerTurn
             if phase >= 1 {
                 phase -= 1
-                if let next = pending, store.missing(in: next).count <= store.missing(in: window!).count {
+                if let next = pending {
                     window = next
                     pending = nil
                     store.prune(before: next.oldest)
@@ -67,6 +75,11 @@ final class Engine {
 
         var target = 0.0
         if let pair = window?.bracket(at: phase), store.available.contains(pair.a), store.available.contains(pair.b) {
+            if shown?.a != pair.a {
+                // Set once per pair. Arriving halfway through would make the salt jump.
+                motion = motions[pair.a]
+                motions.prepare([pair.b, pair.b.advanced(by: 1)])
+            }
             shown = pair
             target = 1
         }
@@ -79,7 +92,7 @@ final class Engine {
                       label: window.map { w in let p = w.bracket(at: phase); return (p.mix < 0.5 ? p.a : p.b).label },
                       longitude: -150 - 360 * phase,
                       saltOpacity: opacity * loopFade * loopFade * (3 - 2 * loopFade),
-                      pair: shown)
+                      pair: shown, motion: motion)
     }
 }
 
@@ -88,6 +101,8 @@ final class Engine {
 final class Updater {
     private let engine: Engine
     private var task: Task<Void, Never>?
+    private var nap: Task<Void, Never>?
+    private var lastSuccess: ContinuousClock.Instant?
     var onChange: () -> Void = {}
 
     init(engine: Engine) { self.engine = engine }
@@ -100,9 +115,19 @@ final class Updater {
                 let ok = await self.update()
                 failures = ok ? 0 : failures + 1
                 let minutes = ok ? 60 : min(1 << (failures - 1), 15)
-                try? await Task.sleep(for: .seconds(minutes * 60))
+                if ok { self.lastSuccess = .now }
+                let nap = Task { _ = try? await Task.sleep(for: .seconds(minutes * 60)) }
+                self.nap = nap
+                await nap.value
+                self.nap = nil
             }
         }
+    }
+
+    /// Called when the Mac wakes or the network returns. Does nothing if data was checked in the last 10 minutes.
+    func checkSoon() {
+        if let lastSuccess, lastSuccess.duration(to: .now) < .seconds(600) { return }
+        nap?.cancel()
     }
 
     private func update() async -> Bool {
@@ -110,7 +135,8 @@ final class Updater {
         do {
             let catalog = try await NASAFeed.catalog()
             let window = FieldWindow(newest: catalog.newest)
-            engine.offer(window)
+            // With nothing worth showing yet, switch now and fill in as fields arrive.
+            if engine.window.map({ store.missing(in: $0).count > Engine.holesAllowed }) ?? true { engine.offer(window) }
             var queue = store.missing(in: window)
             if engine.window == window {
                 let next = window.bracket(at: engine.phase).a
@@ -132,6 +158,8 @@ final class Updater {
                     if failed < 6 { addNext() }
                 }
             }
+            engine.offer(window)
+            if let shown = engine.window { store.prune(before: min(shown.oldest, window.oldest)) }
             if let problem { throw problem }
             set(nil)
             return true

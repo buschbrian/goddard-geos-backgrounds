@@ -26,6 +26,11 @@ void salt_color(float opticalDepth, float rgbaOut[4]);
 // Position on the fixed square-root scale, 0 to 1.
 float salt_scale_position(float opticalDepth);
 
+enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };
+
+// Estimated movement from field A to the next field B, as (east, north) half floats in grid cells.
+void salt_motion(const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut);
+
 typedef struct SaltRenderer SaltRenderer;
 
 typedef struct {
@@ -38,6 +43,7 @@ typedef struct {
     int64_t idA, idB;         // stable identity of each field, so uploads happen once
     const uint16_t *fieldA;   // may be NULL: draws no salt
     const uint16_t *fieldB;
+    const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
 } SaltFrame;
 
 // device is an id<MTLDevice>. On failure returns NULL and writes a message.

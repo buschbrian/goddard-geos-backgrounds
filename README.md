@@ -14,7 +14,9 @@ The globe icon in the menu bar has pause, speed, labels, open at login and quit.
 - `Sources/SeaSaltBackground` is Swift: the desktop window, labels, menu, downloads and timing.
 - Each hour it asks NASA's subset server for new `SSEXTTAU` fields from `tavg3_2d_aer_Nx`. It keeps 136 of them (about 225 MB) in `~/Library/Application Support/SeaSaltBackground/fields`. The first load is about 450 MB and stays off hotspots and Low Data Mode networks.
 - A field is refused if its grid, values or date are not as expected. A missing field makes the salt fade out. New data joins when the loop restarts.
-- It draws at 60 frames a second on power and 30 on battery, and stops while windows cover the desktop.
+- Between two fields, `Motion.cpp` estimates how the salt moved and slides both fields along that path. On 27 held-out fields this cut the error 41% against a plain blend. Each field is still exact at its own time.
+- It draws only as many frames as the globe's speed needs, 15 to 60 a second, and stops while windows cover the desktop.
+- It checks for new data after the Mac wakes or the network returns.
 
 Draw a still from the stored data, at a point from 0 to 1 in the loop:
 

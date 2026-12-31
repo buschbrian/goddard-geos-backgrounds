@@ -39,11 +39,11 @@ final class Painter {
 
     deinit { salt_renderer_destroy(renderer) }
 
-    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ layout: Layout, height: CGFloat, scale: CGFloat,
+    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero,
                        _ draw: (UnsafePointer<SaltFrame>) -> Void) {
         var f = SaltFrame()
-        f.centerX = Float(layout.center.x * scale)
-        f.centerY = Float((height - layout.center.y) * scale)
+        f.centerX = Float((layout.center.x - origin.x) * scale)
+        f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
         f.centerLatitude = -14
@@ -55,13 +55,14 @@ final class Painter {
             f.idB = Int64(pair.b.index)
             f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
             f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
+            f.motion = moment.motion?.bytes.assumingMemoryBound(to: UInt16.self)
         }
-        withExtendedLifetime((a, b)) { draw(&f) }
+        withExtendedLifetime((a, b, moment.motion)) { draw(&f) }
     }
 
     func present(_ moment: Engine.Moment, store: FieldStore, layout: Layout, on layer: CAMetalLayer) {
         guard let drawable = layer.nextDrawable() else { return }
-        frame(moment, store, layout, height: layer.bounds.height, scale: layer.contentsScale) {
+        frame(moment, store, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
             salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
         }
     }

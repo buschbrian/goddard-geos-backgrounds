@@ -18,7 +18,7 @@ namespace {
 
 struct Uniforms {
     float center[2];
-    float radius, longitude, latitude, saltOpacity, mix, hasSalt;
+    float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, unused;
 };
 
 struct Slot {
@@ -38,6 +38,7 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Texture> earth, ramp;
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
     std::array<Slot, 4> slots;
+    std::array<Slot, 3> motionSlots;
     uint64_t tick = 0;
 
     NS::SharedPtr<MTL::Texture> makeTexture(MTL::PixelFormat format, uint32_t w, uint32_t h, bool mips,
@@ -48,13 +49,15 @@ struct SaltRenderer {
         return NS::TransferPtr(device->newTexture(d));
     }
 
-    MTL::Texture *field(int64_t id, const uint16_t *data) {
-        Slot *oldest = &slots[0];
-        for (auto &slot : slots) {
+    template <size_t N>
+    MTL::Texture *upload(std::array<Slot, N> &pool, int64_t id, const uint16_t *data, size_t bytesPerCell) {
+        Slot *oldest = &pool[0];
+        for (auto &slot : pool) {
             if (slot.id == id) { slot.lastUsed = tick; return slot.texture.get(); }
             if (slot.lastUsed < oldest->lastUsed) oldest = &slot;
         }
-        oldest->texture->replaceRegion(MTL::Region(0, 0, SALT_COLUMNS, SALT_ROWS), 0, data, SALT_COLUMNS * 2);
+        const auto w = oldest->texture->width(), h = oldest->texture->height();
+        oldest->texture->replaceRegion(MTL::Region(0, 0, w, h), 0, data, w * bytesPerCell);
         oldest->id = id;
         oldest->lastUsed = tick;
         return oldest->texture.get();
@@ -63,11 +66,13 @@ struct SaltRenderer {
     void encode(MTL::CommandBuffer *buffer, MTL::Texture *target, const SaltFrame &f) {
         ++tick;
         const bool hasSalt = f.fieldA && f.fieldB && f.saltOpacity > 0;
-        MTL::Texture *a = hasSalt ? field(f.idA, f.fieldA) : slots[0].texture.get();
-        MTL::Texture *b = hasSalt ? field(f.idB, f.fieldB) : slots[0].texture.get();
+        MTL::Texture *a = hasSalt ? upload(slots, f.idA, f.fieldA, 2) : slots[0].texture.get();
+        MTL::Texture *b = hasSalt ? upload(slots, f.idB, f.fieldB, 2) : slots[0].texture.get();
+        const bool hasMotion = hasSalt && f.motion;
+        MTL::Texture *motion = hasMotion ? upload(motionSlots, f.idA, f.motion, 4) : motionSlots[0].texture.get();
         const float rad = float(M_PI) / 180.0f;
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
-                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f};
+                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f, 0.0f};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
@@ -81,6 +86,7 @@ struct SaltRenderer {
         encoder->setFragmentTexture(a, 1);
         encoder->setFragmentTexture(b, 2);
         encoder->setFragmentTexture(ramp.get(), 3);
+        encoder->setFragmentTexture(motion, 4);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
         encoder->endEncoding();
     }
@@ -114,6 +120,11 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
     for (auto &slot : r->slots) {
         slot.texture = r->makeTexture(MTL::PixelFormatR16Float, SALT_COLUMNS, SALT_ROWS, false);
         if (!slot.texture) return fail("Field texture was not created");
+    }
+
+    for (auto &slot : r->motionSlots) {
+        slot.texture = r->makeTexture(MTL::PixelFormatRG16Float, SALT_MOTION_COLUMNS, SALT_MOTION_ROWS, false);
+        if (!slot.texture) return fail("Motion texture was not created");
     }
 
     std::array<float, 512 * 4> colors;

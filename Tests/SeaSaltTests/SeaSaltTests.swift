@@ -75,19 +75,21 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     for s in old.steps { try store.save(blank, for: s) }
     let engine = Engine(store: store)
     #expect(engine.window == old)
+    // One field NASA never repairs must not hold back the rest.
     engine.offer(new)
     _ = engine.advance(to: 0)
     #expect(engine.window == old)
     engine.seek(0.9999)
     _ = engine.advance(to: 10)
-    _ = engine.advance(to: 10.2)
-    #expect(engine.window == old, "still missing a field")
-    try store.save(blank, for: new.newest)
-    engine.seek(0.9999)
-    _ = engine.advance(to: 20)
-    #expect(engine.advance(to: 20.2).phase < 0.01)
+    #expect(engine.advance(to: 10.2).phase < 0.01)
     #expect(engine.window == new)
     #expect(!store.available.contains(old.oldest), "fields older than 17 days are cleared")
+    // Too many holes: keep showing the complete days.
+    engine.offer(FieldWindow(newest: new.newest.advanced(by: 20)))
+    engine.seek(0.9999)
+    _ = engine.advance(to: 20)
+    _ = engine.advance(to: 20.2)
+    #expect(engine.window == new)
 }
 
 /// Only fails in optimized builds, so run the tests with ./test.sh.
@@ -109,4 +111,26 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
         }
     }
     #expect(seen == Set(steps.map(\.fileName)))
+}
+
+@Test func followsAMovingStorm() {
+    func storm(at column: Float) -> NSData {
+        var cells = [Float16](repeating: 0.01, count: Int(SALT_CELLS))
+        for y in 0..<Int(SALT_ROWS) {
+            for x in 0..<Int(SALT_COLUMNS) {
+                var dx = abs(Float(x) - column)
+                dx = min(dx, Float(SALT_COLUMNS) - dx)
+                let dy = Float(y) - 300
+                cells[y * Int(SALT_COLUMNS) + x] += Float16(0.2 * exp(-(dx * dx + dy * dy) / 450))
+            }
+        }
+        return cells.withUnsafeBytes { NSData(bytes: $0.baseAddress!, length: $0.count) }
+    }
+    // Crosses the date line, where the grid wraps.
+    let motion = MotionCache.compute(storm(at: 1148), storm(at: 4))
+    let values = motion.bytes.assumingMemoryBound(to: Float16.self)
+    let center = 2 * (150 * Int(SALT_MOTION_COLUMNS))
+    #expect(abs(Float(values[center]) - 8) < 1)
+    #expect(abs(Float(values[center + 1])) < 0.5)
+    #expect((0..<Int(SALT_MOTION_VALUES)).allSatisfy { values[$0].isFinite })
 }

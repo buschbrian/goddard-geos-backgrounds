@@ -13,6 +13,8 @@ struct Uniforms {
     float saltOpacity;
     float mix;
     float hasSalt;
+    float hasMotion;
+    float unused;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -50,7 +52,8 @@ fragment float4 globe(Varying in [[stage_in]],
                       texture2d<float> earth [[texture(0)]],
                       texture2d<float> fieldA [[texture(1)]],
                       texture2d<float> fieldB [[texture(2)]],
-                      texture2d<float> ramp [[texture(3)]]) {
+                      texture2d<float> ramp [[texture(3)]],
+                      texture2d<float> motion [[texture(4)]]) {
     float2 p = (in.position.xy - u.center) / u.radius;
     p.y = -p.y;
     float r = length(p);
@@ -60,6 +63,8 @@ fragment float4 globe(Varying in [[stage_in]],
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
     float3 color = air * side * (0.17 * exp(-above * 75.0) + 0.012 * exp(-above * 14.0));
+    // The glow ends inside the drawn square, so the square's edge never shows.
+    color *= 1.0 - smoothstep(1.06, 1.24, r);
 
     float edge = 1.0 / u.radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
@@ -91,11 +96,20 @@ fragment float4 globe(Varying in [[stage_in]],
     if (u.hasSalt > 0.5) {
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
         cell.x -= 1152.0 * floor(cell.x / 1152.0);
-        float depth = mix(sampleField(fieldA, cell), sampleField(fieldB, cell), u.mix);
+        // Slide both real fields along the estimated movement. At mix 0 and 1 this is exactly NASA's field.
+        constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
+        float2 at = (float2((cell.x - 0.5) * 0.5, (cell.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
+        float2 moved = u.hasMotion * motion.sample(ms, at, level(0)).rg;
+        float depth = mix(sampleField(fieldA, cell - moved * u.mix), sampleField(fieldB, cell + moved * (1.0 - u.mix)), u.mix);
         float t = sqrt(saturate(depth / 0.25));
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
-        surface = mix(surface, salt.rgb, salt.a * u.saltOpacity);
+        float cover = salt.a * u.saltOpacity;
+        surface = mix(surface, salt.rgb, cover);
+        // Salt haze scatters city light, so lights under it get a soft warm halo.
+        float3 near = earth.sample(es, uv, level(2.5)).rgb, wide = earth.sample(es, uv, level(4.0)).rgb;
+        float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
+        surface += float3(1.0, 0.72, 0.42) * warm * cover * 0.9;
     }
 
     float rim = pow(1.0 - facing, 5.0);

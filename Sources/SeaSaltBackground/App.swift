@@ -1,5 +1,6 @@
 import AppKit
 import IOKit.ps
+import Network
 import ServiceManagement
 
 @MainActor
@@ -14,6 +15,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
+    private let network = NWPathMonitor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true])
@@ -43,7 +45,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.matchPower() }
         }
         updater = Updater(engine: engine)
+        updater.onChange = { [weak self] in
+            guard let self, engine.paused else { return }
+            wallpapers.forEach { $0.visibilityChanged() }
+        }
         updater.start()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // Wi-Fi needs a moment after waking.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { self?.updater.checkSoon() } }
+        }
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            MainActor.assumeIsolated { self?.updater.checkSoon() }
+        }
+        network.start(queue: .main)
     }
 
     static var earth: URL {
@@ -51,8 +66,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func rebuild() {
+        let first = wallpapers.isEmpty
         wallpapers.forEach { $0.close() }
-        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter) }
+        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
         wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
         matchPower()
     }
@@ -60,7 +76,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func matchPower() {
         let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
         let saving = source == kIOPMBatteryPowerKey || ProcessInfo.processInfo.isLowPowerModeEnabled
-        wallpapers.forEach { $0.setFrameRate(saving ? 30 : 60) }
+        wallpapers.forEach { $0.setFrameRate(saving: saving) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -98,6 +114,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setSpeed(_ item: NSMenuItem) {
         engine.secondsPerTurn = Self.speeds[item.tag].seconds
         settings.set(engine.secondsPerTurn, forKey: "secondsPerTurn")
+        matchPower()
     }
 
     @objc private func toggleLabels() {
@@ -117,7 +134,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = """
         Salt: NASA GEOS-FP assimilation, tavg3_2d_aer_Nx, SSEXTTAU. These are three-hour averages from a weather model that takes in observations. They are not direct measurements of salt.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Motion between two times is a straight blend of the two neighboring fields. Salt fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved from the two neighboring fields and slides both along that path. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
 
         Colors use a fixed square-root scale. Everything above 0.25 looks the same.
 

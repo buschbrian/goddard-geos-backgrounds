@@ -13,7 +13,7 @@ final class Wallpaper: NSObject {
     private let painter: Painter
     private var link: CADisplayLink?
 
-    init(screen: NSScreen, engine: Engine, painter: Painter) {
+    init(screen: NSScreen, engine: Engine, painter: Painter, fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
         let size = screen.frame.size
@@ -35,10 +35,12 @@ final class Wallpaper: NSObject {
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metal.isOpaque = true
         metal.contentsScale = screen.backingScaleFactor
-        metal.drawableSize = CGSize(width: size.width * screen.backingScaleFactor, height: size.height * screen.backingScaleFactor)
+        metal.maximumDrawableCount = 2
         view.wantsLayer = true
         view.frame = CGRect(origin: .zero, size: size)
-        metal.frame = view.bounds
+        view.layer?.backgroundColor = .black
+        metal.frame = layout.drawn(in: size)
+        metal.drawableSize = CGSize(width: metal.frame.width * screen.backingScaleFactor, height: metal.frame.height * screen.backingScaleFactor)
         labels.frame = view.bounds
         view.layer?.addSublayer(metal)
         view.layer?.addSublayer(labels)
@@ -46,6 +48,7 @@ final class Wallpaper: NSObject {
 
         window.contentView = view
         window.setFrame(screen.frame, display: false)
+        if fadeIn { window.alphaValue = 0 }
         window.orderFront(nil)
 
         let link = view.displayLink(target: self, selector: #selector(tick))
@@ -53,10 +56,20 @@ final class Wallpaper: NSObject {
         self.link = link
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        link.isPaused = engine.paused
         tick()
+        if fadeIn {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 2
+                window.animator().alphaValue = 1
+            }
+        }
     }
 
-    func setFrameRate(_ rate: Float) {
+    /// Fast enough that the globe moves about a pixel per frame. More frames than that look the same.
+    func setFrameRate(saving: Bool) {
+        let pixelsPerSecond = 2 * .pi * layout.radius * metal.contentsScale / engine.secondsPerTurn
+        let rate: Float = pixelsPerSecond > 60 && !saving ? 60 : pixelsPerSecond > 15 ? 30 : 15
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
     }
 

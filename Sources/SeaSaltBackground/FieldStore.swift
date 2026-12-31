@@ -43,7 +43,7 @@ final class FieldStore {
               let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
               data.length == Self.fileSize else { return nil }
         open.append((step, data))
-        if open.count > 4 { open.removeFirst() }
+        if open.count > 6 { open.removeFirst() }
         return data
     }
 

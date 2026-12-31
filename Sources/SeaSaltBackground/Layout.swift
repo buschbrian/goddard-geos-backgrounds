@@ -11,6 +11,13 @@ struct Layout {
     let timeline: CGRect
     let scale: CGRect
 
+    /// The globe and its glow. Only this part of the screen is redrawn.
+    func drawn(in size: CGSize) -> CGRect {
+        let r = radius * 1.25
+        return CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
+            .integral.intersection(CGRect(origin: .zero, size: size))
+    }
+
     /// free is the part of the screen not covered by the menu bar or Dock.
     init(size: CGSize, free: CGRect) {
         let m = Self.margin
