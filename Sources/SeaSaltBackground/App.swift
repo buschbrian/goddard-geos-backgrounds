@@ -127,6 +127,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyStyle() {
         guard painter.style != style else { return }
+        if style.showsLights, !painter.hasLights {
+            // Reading them takes a third of a second, so the old look stays until they are here.
+            Task {
+                guard await painter.prepareLights() else { return }
+                // Setting the same look again frees the lights, if another was chosen meanwhile.
+                if painter.style == style { painter.style = style } else { applyStyle() }
+            }
+            return
+        }
         painter.style = style
         build()
     }

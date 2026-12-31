@@ -1786,3 +1786,49 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         }
     }
 }
+
+/// The city lights are most of the memory, so only a globe that shows them keeps them. They must come back as they were.
+@MainActor @Test func onlyALitGlobeKeepsTheCityLights() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 1200, format: .bgra8Unorm)
+    let store = try FieldStore(folder: folder), size = CGSize(width: 400, height: 400), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    @MainActor func picture(_ style: Style) -> Data {
+        painter.style = style
+        return painter.snapshot(Engine.Moment(phase: 0, longitude: -90, saltOpacity: 0), store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+    }
+    let lit = Style(theme: .night, globe: .lights), before = picture(lit)
+    for plain in [Style(theme: .day, globe: .lights), Style(theme: .night, globe: .dark)] {
+        let full = painter.device.currentAllocatedSize
+        #expect(picture(plain) != before)
+        #expect(!painter.hasLights)
+        #expect(painter.device.currentAllocatedSize < full - 30_000_000, "\(full) to \(painter.device.currentAllocatedSize)")
+        async let first = painter.prepareLights(), second = painter.prepareLights()
+        #expect(await (first, second) == (true, true))
+        #expect(picture(lit) == before)
+    }
+    _ = picture(Style(theme: .day))
+    #expect(picture(lit) == before, "Without preparing them first")
+}
+
+/// Aurora is one ramp for every layer, so the same place on two layers' scales must be the same color on the globe.
+@MainActor @Test func theGlobeUsesEachLayersOwnScale() throws {
+    try withFolder { folder in
+        let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 200, format: .bgra8Unorm)
+        let size = CGSize(width: 400, height: 400), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        for theme in [Theme.night, .day] {
+            painter.style = Style(theme: theme, palette: .aurora, globe: .dark)
+            for (i, place) in [Float(0.3), 0.6, 0.9].enumerated() {
+                let greens = try Species.allCases.map { species in
+                    let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString)), time = step.advanced(by: i)
+                    let cells = [Float16](repeating: Float16(salt_scale_value(species.core, place)), count: Int(SALT_CELLS))
+                    try store.save(cells.withUnsafeBytes { Data($0) }, for: time)
+                    let moment = Engine.Moment(species: species, phase: 0, longitude: -150, saltOpacity: 1, pair: (time, time, 0))
+                    let data = painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+                    return Int(data[(Int(size.height - layout.center.y) * 400 + Int(layout.center.x)) * 4 + 1])
+                }
+                #expect(greens.max()! - greens.min()! <= 2, "\(theme) at \(place): \(greens)")
+            }
+        }
+    }
+}

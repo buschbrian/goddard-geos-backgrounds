@@ -10,7 +10,53 @@ struct SetupError: Error, CustomStringConvertible { let description: String }
 final class Painter {
     let device: MTLDevice
     private let renderer: OpaquePointer
-    var style = Style()
+    private let earth: URL, width: Int
+    private(set) var hasLights = true
+    private var loading: Task<Bool, Never>?
+    var style = Style() {
+        didSet {
+            salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core)
+            // Only a night globe shows the city lights, and they take 140 MB on a large screen.
+            if style.showsLights {
+                if !hasLights { hasLights = Self.loadLights(earth, width, Handle(renderer: renderer)) }
+            } else if hasLights {
+                salt_renderer_set_lights(renderer, nil, 0, 0)
+                hasLights = false
+            }
+        }
+    }
+
+    /// Reads the city lights again in the background, before a style that shows them. False if that failed.
+    func prepareLights() async -> Bool {
+        if hasLights { return true }
+        let (earth, width, handle) = (earth, width, Handle(renderer: renderer))
+        let work = loading ?? Task.detached { Self.loadLights(earth, width, handle) }
+        loading = work
+        hasLights = await work.value
+        loading = nil
+        return hasLights
+    }
+
+    private struct Handle: @unchecked Sendable { let renderer: OpaquePointer }
+
+    nonisolated private static func loadLights(_ earth: URL, _ width: Int, _ handle: Handle) -> Bool {
+        guard let picture = pixels(earth, width) else { return false }
+        return salt_renderer_set_lights(handle.renderer, picture.data!.assumingMemoryBound(to: UInt8.self), UInt32(picture.width), UInt32(picture.height))
+    }
+
+    nonisolated private static func pixels(_ earth: URL, _ width: Int) -> CGContext? {
+        guard let source = CGImageSourceCreateWithURL(earth as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: width,
+              ] as CFDictionary),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context
+    }
 
     init(earth: URL, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
@@ -22,19 +68,10 @@ final class Painter {
         self.renderer = renderer
 
         // One texel per pixel at the middle of the globe is enough, and saves memory on small screens.
-        let width = min(max(Int(widestGlobe * .pi), 4096), 8192)
-        guard let source = CGImageSourceCreateWithURL(earth as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: width,
-              ] as CFDictionary),
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                      bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { throw SetupError(description: "The Black Marble image could not be read") }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard salt_renderer_set_earth(renderer, context.data!.assumingMemoryBound(to: UInt8.self),
-                                      UInt32(image.width), UInt32(image.height))
+        width = min(max(Int(widestGlobe * .pi), 4096), 8192)
+        self.earth = earth
+        guard let picture = Self.pixels(earth, width) else { throw SetupError(description: "The Black Marble image could not be read") }
+        guard salt_renderer_set_earth(renderer, picture.data!.assumingMemoryBound(to: UInt8.self), UInt32(picture.width), UInt32(picture.height))
         else { throw SetupError(description: "The Black Marble image did not load on the GPU") }
     }
 
@@ -82,10 +119,9 @@ final class Painter {
         return [a, b]
     }
 
-    func present(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, on layer: CAMetalLayer, at time: CFTimeInterval) {
-        guard let drawable = layer.nextDrawable() else { return }
+    func present(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, on layer: CAMetalLayer, drawable: CAMetalDrawable) {
         frame(moment, store, second, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
-            salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0, time)
+            salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
         }
     }
 

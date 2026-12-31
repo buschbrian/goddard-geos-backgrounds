@@ -19,14 +19,10 @@ struct Uniforms {
     float beyondRate;
     packed_float3 beyond;
     float scaleBottom;
-    float linear;
     float hasSecond;   // both layers then share scaleTop
     float secondHasMotion;
     float coast;
-    float isShared;   // the cube-root scale for layers side by side
     packed_float3 page;
-    float isDay;
-    float globe;   // 0 city lights, 1 dark land, 2 outlines
 };
 
 struct Varying { float4 position [[position]]; };
@@ -36,40 +32,47 @@ vertex Varying screenTriangle(uint id [[vertex_id]]) {
     return { float4(p * 2.0 - 1.0, 0.0, 1.0) };
 }
 
+// Known when the pipeline is made, so each look and scale has a shader without the others' work in it.
+constant bool kIsDay [[function_constant(0)]];
+constant int kGlobe [[function_constant(1)]];   // 0 city lights, 1 dark land, 2 outlines
+constant int kScale [[function_constant(2)]];   // 0 square root, 1 linear, 2 logarithmic, 3 the cube root for layers side by side
+constant bool kIsLit = !kIsDay && kGlobe == 0;
+constant bool kIsDrawn = kGlobe == 2;
+constant bool kIsLogarithmic = kScale == 2;
+
 constant float2 kGrid = float2(1152.0, 721.0);
 constant float kDistance = 6.0;   // camera distance in Earth radii
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
 // Contrast above 0 also removes that share of a cubic B-spline blur of the same 4 by 4 values, for blended fields.
-static float sampleField(texture2d<float> field, float2 cell, float contrast, float soft) {
+// T weighs the texels. Half precision is enough on the root scales, not on the linear and logarithmic ones.
+template <typename T>
+static float sampleField(texture2d<half> field, float2 cell, float contrast, float soft) {
     constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float2 base = floor(cell - 0.5) + 0.5;
     float2 f = cell - base;
-    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-    float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
-    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
-    float2 w3 = f * f * (-0.5 + 0.5 * f);
-    float2 g = 1.0 - f;
-    w0 += contrast * (w0 - g * g * g / 6.0);
-    w1 += contrast * (w1 - (4.0 + f * f * (3.0 * f - 6.0)) / 6.0);
-    w2 += contrast * (w2 - (4.0 + g * g * (3.0 * g - 6.0)) / 6.0);
-    w3 += contrast * (w3 - f * f * f / 6.0);
+    // Each weight is Catmull-Rom's times (1 + c), less c times the spline's, gathered by powers of f.
+    float c = contrast;
+    float2 w0 = f * (f * (f * (-0.5 - c / 3.0) + (1.0 + 0.5 * c)) - 0.5) - c / 6.0;
+    float2 w1 = f * f * (f * (1.5 + c) - (2.5 + 1.5 * c)) + (1.0 + c / 3.0);
+    float2 w3 = f * f * (f * (0.5 + c / 3.0) - 0.5 * (1.0 + c));
+    float2 w2 = 1.0 - w0 - w1 - w3;
     // Four gathers read the 16 texels themselves, so the weights are exact and there are 4 fetches, not 9.
     // Gather returns (left, below), (right, below), (right, above), (left, above), "below" being the later row.
     float2 lo = (base - 0.5) / kGrid, hi = (base + 1.5) / kGrid;
-    float4 nw = field.gather(s, lo), ne = field.gather(s, float2(hi.x, lo.y));
-    float4 sw = field.gather(s, float2(lo.x, hi.y)), se = field.gather(s, hi);
-    // Soft above 0 works on a logarithm that bends at that value, where a downpour is a gentle hill, not a spike.
-    if (soft > 0.0) {
-        nw = log(1.0 + nw / soft); ne = log(1.0 + ne / soft);
-        sw = log(1.0 + sw / soft); se = log(1.0 + se / soft);
+    using T4 = vec<T, 4>;
+    T4 nw = T4(field.gather(s, lo)), ne = T4(field.gather(s, float2(hi.x, lo.y)));
+    T4 sw = T4(field.gather(s, float2(lo.x, hi.y))), se = T4(field.gather(s, hi));
+    // Soft is for the logarithmic scale: on a logarithm that bends at that value a downpour is a gentle hill, not a spike.
+    if (kIsLogarithmic) {
+        nw = T4(log(1.0 + float4(nw) / soft)); ne = T4(log(1.0 + float4(ne) / soft));
+        sw = T4(log(1.0 + float4(sw) / soft)); se = T4(log(1.0 + float4(se) / soft));
     }
-    float4 wx = float4(w0.x, w1.x, w2.x, w3.x);
-    float4 rows = float4(dot(float4(nw.wz, ne.wz), wx), dot(float4(nw.xy, ne.xy), wx),
-                         dot(float4(sw.wz, se.wz), wx), dot(float4(sw.xy, se.xy), wx));
-    float sum = dot(rows, float4(w0.y, w1.y, w2.y, w3.y));
+    T4 wx = T4(w0.x, w1.x, w2.x, w3.x), wy = T4(w0.y, w1.y, w2.y, w3.y);
+    T4 rows = T4(dot(T4(nw.wz, ne.wz), wx), dot(T4(nw.xy, ne.xy), wx), dot(T4(sw.wz, se.wz), wx), dot(T4(sw.xy, se.xy), wx));
+    float sum = dot(rows, wy);
     // What is left of the curve's dip beside a peak stays within the four values around.
-    if (soft > 0.0) {
+    if (kIsLogarithmic) {
         float4 around = float4(nw.y, ne.x, sw.z, se.w);
         sum = clamp(sum, min(min(around.x, around.y), min(around.z, around.w)), max(max(around.x, around.y), max(around.z, around.w)));
         sum = (exp(sum) - 1.0) * soft;
@@ -78,7 +81,7 @@ static float sampleField(texture2d<float> field, float2 cell, float contrast, fl
 }
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
-static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, texture2d<float> before,
+static float saltDepth(texture2d<half> a, texture2d<half> b, texture2d<float> motion, texture2d<float> before,
                        texture2d<float> after, constant Uniforms &u, float hasMotion, float2 cell, float2 across) {
     constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
@@ -91,7 +94,6 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
-    float soft = u.linear > 1.5 ? u.scaleBottom : 0.0;
     for (int i = 0; i < taps; ++i) {
         float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
         // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
@@ -101,7 +103,10 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
         // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
         float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
-        sum += mix(sampleField(a, c - moved, contrast, soft), sampleField(b, c + remain, contrast, soft), blend);
+        float2 from = c - moved, to = c + remain;
+        sum += kScale == 1 || kIsLogarithmic
+            ? mix(sampleField<float>(a, from, contrast, u.scaleBottom), sampleField<float>(b, to, contrast, u.scaleBottom), blend)
+            : mix(sampleField<half>(a, from, contrast, u.scaleBottom), sampleField<half>(b, to, contrast, u.scaleBottom), blend);
     }
     return sum / float(taps);
 }
@@ -115,14 +120,14 @@ static float4 encodeColor(float3 color, float noise, float colorStep) {
 fragment float4 globe(Varying in [[stage_in]],
                       constant Uniforms &u [[buffer(0)]],
                       texture2d<float> earth [[texture(0)]],
-                      texture2d<float> fieldA [[texture(1)]],
-                      texture2d<float> fieldB [[texture(2)]],
+                      texture2d<half> fieldA [[texture(1)]],
+                      texture2d<half> fieldB [[texture(2)]],
                       texture2d<float> ramp [[texture(3)]],
                       texture2d<float> motion [[texture(4)]],
                       texture2d<float> before [[texture(5)]],
                       texture2d<float> after [[texture(6)]],
-                      texture2d<float> secondA [[texture(7)]],
-                      texture2d<float> secondB [[texture(8)]],
+                      texture2d<half> secondA [[texture(7)]],
+                      texture2d<half> secondB [[texture(8)]],
                       texture2d<float> secondRamp [[texture(9)]],
                       texture2d<float> secondMotion [[texture(10)]],
                       texture2d<float> secondBefore [[texture(11)]],
@@ -136,13 +141,12 @@ fragment float4 globe(Varying in [[stage_in]],
     float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
-    const bool isDay = u.isDay > 0.5, isLit = !isDay && u.globe < 0.5, isDrawn = u.globe > 1.5;
     float3 glow = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
     // The glow ends inside the drawn square, so the square's edge never shows.
     glow *= 1.0 - smoothstep(1.06, 1.24, r);
     float3 color = float3(u.page) + glow;
     // On a light page the air is a soft blue shade, not a light.
-    if (isDay) color = mix(float3(u.page), float3(0.30, 0.52, 0.78), 0.55 * exp(-above * 45.0) * (1.0 - smoothstep(1.06, 1.24, r)));
+    if (kIsDay) color = mix(float3(u.page), float3(0.30, 0.52, 0.78), 0.55 * exp(-above * 45.0) * (1.0 - smoothstep(1.06, 1.24, r)));
 
     float edge = 1.0 / u.radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
@@ -170,7 +174,7 @@ fragment float4 globe(Varying in [[stage_in]],
     // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
     // Half precision is plenty for color. Positions stay float.
     half3 lights = 0.0h;
-    for (int i = 0; i < 4 && isLit; ++i) {
+    for (int i = 0; i < 4 && kIsLit; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
         half3 texel = half3(earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
@@ -184,12 +188,12 @@ fragment float4 globe(Varying in [[stage_in]],
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
     surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
 
-    if (isDay) {
+    if (kIsDay) {
         float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
-        surface = mix(float3(0.604, 0.767, 0.847), isDrawn ? float3(0.68, 0.81, 0.87) : float3(0.805, 0.800, 0.785), smoothstep(0.35, 0.65, ground));
-    } else if (!isLit) {
+        surface = mix(float3(0.604, 0.767, 0.847), kIsDrawn ? float3(0.68, 0.81, 0.87) : float3(0.805, 0.800, 0.785), smoothstep(0.35, 0.65, ground));
+    } else if (!kIsLit) {
         float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
-        surface = mix(float3(0.0014, 0.0046, 0.0112), isDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
+        surface = mix(float3(0.0014, 0.0046, 0.0112), kIsDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
         surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
     }
 
@@ -201,7 +205,7 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 across = dot(cx, cx) > dot(cy, cy) ? cx : cy;
         float depth = saltDepth(fieldA, fieldB, motion, before, after, u, u.hasMotion, cell, across);
         float along = saturate((depth - u.scaleBottom) / (u.scaleTop - u.scaleBottom));
-        float t = u.isShared > 0.5 ? pow(along, 1.0 / 3.0) : u.linear > 1.5 ? saturate(log(max(depth, u.scaleBottom) / u.scaleBottom) / log(u.scaleTop / u.scaleBottom)) : u.linear > 0.5 ? along : sqrt(along);
+        float t = kScale == 3 ? pow(along, 1.0 / 3.0) : kIsLogarithmic ? saturate(log(max(depth, u.scaleBottom) / u.scaleBottom) / log(u.scaleTop / u.scaleBottom)) : kScale == 1 ? along : sqrt(along);
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;
@@ -220,7 +224,7 @@ fragment float4 globe(Varying in [[stage_in]],
         }
         surface = mix(surface, body, cover);
         haze = cover;
-        if (u.coast > 0.0 && !isDay && !isDrawn) {
+        if (u.coast > 0.0 && !kIsDay && !kIsDrawn) {
             // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
             float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
             float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
@@ -228,17 +232,17 @@ fragment float4 globe(Varying in [[stage_in]],
         }
     }
 
-    if (isDay) {
+    if (kIsDay) {
         // No lamps by day. Thin shores everywhere, and a soft shade that rounds the globe.
         float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
         float line = 1.0 - smoothstep(0.5, 1.4, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
-        surface = mix(surface, float3(0.010, 0.030, 0.090), (isDrawn ? 0.75 : 0.60) * line * smoothstep(0.1, 0.4, facing));
+        surface = mix(surface, float3(0.010, 0.030, 0.090), (kIsDrawn ? 0.75 : 0.60) * line * smoothstep(0.1, 0.4, facing));
         surface *= mix(0.72, 1.0, smoothstep(0.0, 0.62, facing)) * (1.0 + 0.06 * dot(p, normalize(float2(-0.6, 0.8))));
         surface = mix(surface, float3(0.45, 0.66, 0.90), 0.55 * pow(1.0 - facing, 4.0));
         return encodeColor(mix(color, surface, coverage), noise, u.colorStep);
     }
 
-    if (isDrawn) {
+    if (kIsDrawn) {
         // Shores drawn in light, over the data.
         float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
         float line = 1.0 - smoothstep(0.5, 1.5, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
@@ -246,7 +250,7 @@ fragment float4 globe(Varying in [[stage_in]],
     }
 
     // Lights bloom a little in clear air and more under salt haze.
-    if (isLit) {
+    if (kIsLit) {
     float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);

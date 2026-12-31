@@ -85,8 +85,13 @@ typedef struct SaltFrame {
 SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *error, size_t errorLength);
 void salt_renderer_destroy(SaltRenderer *renderer);
 bool salt_renderer_set_earth(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
-// Draws to a drawable and presents it for the time it was drawn for, or to a texture and waits.
-void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame, double time);
+// The city lights alone, which are most of the memory. NULL frees them. Only a night globe with SALT_GLOBE_LIGHTS reads them,
+// so any thread may set them while nothing like that is drawn.
+bool salt_renderer_set_lights(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
+// Makes the shaders for every scale in a look, so that no frame waits for one.
+void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe globe);
+// Draws to a drawable and presents it, or to a texture and waits.
+void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
 void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);
 
 #ifdef __cplusplus

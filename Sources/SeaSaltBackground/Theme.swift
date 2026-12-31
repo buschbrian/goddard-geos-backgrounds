@@ -109,6 +109,8 @@ enum Tilt: String, CaseIterable, Sendable {
 struct Style: Equatable, Sendable {
     var theme = Theme.night, palette = Palette.byLayer, globe = Globe.lights, tilt = Tilt.south
 
+    var showsLights: Bool { theme != .day && globe == .lights }
+
     func core(layers: Int) -> SaltStyle {
         SaltStyle(look: theme.look, palette: (layers > 1 && !palette.tellsLayersApart ? .byLayer : palette).core)
     }

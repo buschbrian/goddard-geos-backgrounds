@@ -3,7 +3,7 @@ import QuartzCore
 
 /// One borderless window per screen, above the system wallpaper and below the desktop icons.
 @MainActor
-final class Wallpaper: NSObject {
+final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let window: NSWindow
     private let view = NSView()
     private let metal = CAMetalLayer()
@@ -13,7 +13,10 @@ final class Wallpaper: NSObject {
     private let layout: Layout
     private let engine: Engine
     private let painter: Painter
-    private var link: CADisplayLink?
+    /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
+    private var link: CAMetalDisplayLink?
+    private var frameRate = CAFrameRateRange.default
+    private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
 
@@ -64,12 +67,8 @@ final class Wallpaper: NSObject {
         window.animationBehavior = .none
         window.orderFront(nil)
 
-        let link = view.displayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        link.isPaused = engine.paused
         start()
         if fadeIn { fade() }
     }
@@ -84,7 +83,7 @@ final class Wallpaper: NSObject {
         }
         Task { [weak self] in
             for cache in motions { await cache.prepared() }
-            guard let self, link != nil else { return }
+            guard let self, !isClosed else { return }
             isReady = true
             draw()
         }
@@ -115,7 +114,8 @@ final class Wallpaper: NSObject {
             else if slow { 30 }
             else if onBattery { 60 }
             else { (window.screen?.maximumFramesPerSecond ?? 60) >= 120 ? 120 : 60 }
-        link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+        frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+        link?.preferredFrameRateRange = frameRate
     }
 
     func setLabels(visible: Bool) { labels.isHidden = !visible }
@@ -135,23 +135,46 @@ final class Wallpaper: NSObject {
 
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
-        link?.isPaused = engine.paused || !window.occlusionState.contains(.visible)
+        if engine.paused || !window.occlusionState.contains(.visible) {
+            link?.invalidate()
+            link = nil
+        } else if link == nil {
+            // It hands over a drawable that is ready and the time that frame will be seen. Asking the layer for one at 120 Hz
+            // held the main thread until the next refresh, on every frame.
+            let link = CAMetalDisplayLink(metalLayer: metal)
+            link.delegate = self
+            link.preferredFrameLatency = 2
+            link.preferredFrameRateRange = frameRate
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
         if engine.paused { draw() }
     }
 
-    /// Draws for the moment the frame will be seen, so late callbacks do not make the motion uneven.
-    @objc private func tick(_ link: CADisplayLink) { draw(at: link.targetTimestamp) }
+    /// One picture now. A running link shows any change with its next frame.
+    private func draw() {
+        guard isReady, link == nil, let drawable = metal.nextDrawable() else { return }
+        draw(on: drawable, at: CACurrentMediaTime())
+    }
 
-    private func draw(at time: CFTimeInterval = CACurrentMediaTime()) {
-        guard isReady else { return }
+    /// Draws for the moment the frame will be seen, so late callbacks do not make the motion uneven.
+    nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        MainActor.assumeIsolated {
+            guard isReady else { return }
+            draw(on: update.drawable, at: update.targetPresentationTimestamp)
+        }
+    }
+
+    private func draw(on drawable: CAMetalDrawable, at time: CFTimeInterval) {
         let moment = engine.advance(to: time)
-        painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, at: time)
+        painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }
 
     func close() {
+        isClosed = true
         link?.invalidate()
         link = nil
         NotificationCenter.default.removeObserver(self)
