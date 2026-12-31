@@ -21,11 +21,16 @@ struct ModelStep: Hashable, Comparable, Strideable {
 
     var date: Date { Date(timeIntervalSince1970: Double(index * Self.seconds + offset)) }
 
-    /// The server counts days from year 1 with GrADS's calendar, one day ahead of the usual count.
+    /// The server counts days from 1-1-1 in the Julian calendar, and in the Gregorian one since 1582.
     var serverDays: Double { date.timeIntervalSince1970 / 86_400 + 719_164 }
 
     var fileName: String { Self.fileFormat.string(from: date) + ".f16" }
-    var label: String { Self.labelFormat.string(from: date) }
+    /// The day and, for an average, the three hours it covers, or for an instant its time.
+    var label: String {
+        guard offset != 0 else { return Self.labelFormat.string(from: date) }
+        let hour = (index * Self.seconds + offset - Self.seconds / 2) % 86_400 / 3600
+        return String(format: "%@  %02d:00–%02d:00 UTC", Self.dateFormat.string(from: date), hour, hour + 3)
+    }
     var dayLabel: String { Self.dayFormat.string(from: date) }
 
     static func < (a: Self, b: Self) -> Bool { a.index < b.index }
@@ -37,6 +42,7 @@ struct ModelStep: Hashable, Comparable, Strideable {
     static let catalogFormat = format("HH:mm'z'ddMMMyyyy")
     static let catalogHourFormat = format("HH'z'ddMMMyyyy")   // the server drops zero minutes
     static let labelFormat = format("d MMM yyyy  HH:mm 'UTC'")
+    static let dateFormat = format("d MMM yyyy")
     private static let dayFormat = format("d MMM")
 
     static func format(_ pattern: String) -> DateFormatter {
@@ -88,9 +94,10 @@ struct FieldPair: Hashable {
     var number: Int64 { b.number * 2 + (a.run == nil ? 0 : 1) }
 }
 
-/// 136 consecutive fields of analysis: 17 days. With a run, 40 forecast fields (5 days) follow.
+/// 240 consecutive fields of analysis: 30 days. With a run, 40 forecast fields (5 days) follow.
 struct FieldWindow: Equatable {
-    static let count = 136
+    static let days = 30
+    static let count = days * 86_400 / ModelStep.seconds
     static let forecastCount = 40
     let newest: ModelStep
     var run: ForecastRun?
@@ -102,7 +109,7 @@ struct FieldWindow: Equatable {
     var forecast: [FieldID] { run == nil ? [] : (1...Self.forecastCount).map { id(newest.advanced(by: $0)) } }
     /// Steps from each field to the next in the whole loop.
     var intervals: Int { oldest.distance(to: last) }
-    /// Length of the loop, where 1 is the 17 days.
+    /// Length of the loop, where 1 is the analysis.
     var span: Double { Double(oldest.distance(to: last)) / Double(Self.count - 1) }
     /// Where the analysis ends, in the loop.
     var boundary: Double { 1 / span }

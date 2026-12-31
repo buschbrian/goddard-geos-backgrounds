@@ -114,9 +114,9 @@ private let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
         entry("later", "Wildfire in C", "wildfires", [("2027-02-01T00:00:00Z", 0, 0)]),
         entry("small", "Wildfire in D", "wildfires", [(day, 0, 0)], hectares: 4_000),
         entry("other", "Iceberg A81", "seaLakeIce", [(day, 0, 0)]),
-        entry("blank", " ", "volcanoes", [(day, 0, 0)]),
+        entry("blank", " ", "severeStorms", [(day, 0, 0)]),
         entry("good", "Wildfire twice", "wildfires", [(day, 0, 0)]),
-        entry("long", String(repeating: "Long name ", count: 30), "volcanoes", [(day, 0, 0)]),
+        entry("long", String(repeating: "Long name ", count: 30), "severeStorms", [(day, 0, 0)]),
         entry("number", "Tropical Cyclone 08", "severeStorms", [("2026-12-20T00:00:00Z", 10, 0), ("2026-12-20T06:00:00Z", 11, 0)]),
         entry("area", "Wildfire in E", "wildfires", [(day, 0, 0)]).replacingOccurrences(of: #""type": "Point", "coordinates": [0.0, 0.0]"#, with: #""type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 0]]]"#),
     ])
@@ -141,25 +141,25 @@ private actor Server {
 @MainActor @Test func theLastListIsKeptWhenNASADoesNotAnswer() async throws {
     let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }
-    let list = Data("{\"events\": [\(entry("a", "Volcano A", "volcanoes", [("2026-12-20T00:00:00Z", 0, 0)]))]}".utf8)
+    let list = Data("{\"events\": [\(entry("a", "Storm A", "severeStorms", [("2026-12-20T00:00:00Z", 0, 0)])), \(entry("b", "Fire B", "wildfires", [("2026-12-20T00:00:00Z", 0, 0)]))]}".utf8)
     let server = Server([list, nil, Data("<html>".utf8)])
     let store = EventStore(file: file) { try await server.next() }
     await store.refresh()
-    #expect(store.events.map(\.id) == ["a"])
+    #expect(store.events.map(\.id) == ["a", "b"])
     await store.refresh()
     #expect(await server.asked == 1, "asks again only after six hours")
     for hours in [7.0, 14] { await store.refresh(now: .now + hours * 3_600) }
     #expect(await server.asked == 3)
-    #expect(store.events.map(\.id) == ["a"])
+    #expect(store.events.map(\.id) == ["a", "b"])
     #expect(try Data(contentsOf: file) == list)
     let offline = EventStore(file: file) { throw URLError(.notConnectedToInternet) }
     await offline.load()
-    #expect(offline.events.map(\.id) == ["a"])
+    #expect(offline.events.map(\.id) == ["a", "b"])
     // The menu says when a layer has none in the days shown.
-    #expect(!offline.has([.sulfateNitrate], in: window, secondsPerDay: 1.4), "too fast to read")
+    #expect(offline.has([.carbon], in: window) && !offline.has([.carbon], in: window, secondsPerDay: 2), "too fast to read")
     #expect(EventStore(file: file).has([.rain], in: window), "not known before there is a list")
-    #expect(offline.has([.sulfateNitrate], in: window) && !offline.has([.rain], in: window))
-    #expect(!offline.has([.sulfateNitrate], in: FieldWindow(newest: newest.advanced(by: 200))))
+    #expect(offline.has([.rain], in: window) && !offline.has([.sulfateNitrate], in: window))
+    #expect(!offline.has([.rain], in: FieldWindow(newest: newest.advanced(by: 200))))
 }
 
 @MainActor @Test func aNameBelongsToItsLayerAndLeavesWithIt() throws {
@@ -168,7 +168,7 @@ private actor Server {
         entry("s", "Storm", "severeStorms", [("2026-12-20T00:00:00Z", 0, 30), ("2026-12-21T00:00:00Z", 0, 30)]),
         entry("f", "Fire", "wildfires", [("2026-12-20T00:00:00Z", 0, 0)]), entry("v", "Volcano", "volcanoes", [("2026-12-20T00:00:00Z", 0, -30)]),
     ]))
-    for (species, expected) in [(Species.salt, ["Storm"]), (.rain, ["Storm"]), (.carbon, ["Fire"]), (.sulfateNitrate, ["Volcano"]), (.dust, []), (.allAerosols, ["Storm", "Volcano", "Fire"])] {
+    for (species, expected) in [(Species.salt, ["Storm"]), (.rain, ["Storm"]), (.carbon, ["Fire"]), (.sulfateNitrate, []), (.dust, []), (.allAerosols, ["Storm", "Fire"])] {
         layer.update(moment(species, at, longitude: 0), at: nil)
         #expect(layer.shown.map(\.name) == expected)
         #expect(layer.shown.allSatisfy { $0.opacity == 1 })
@@ -177,8 +177,8 @@ private actor Server {
     #expect(layer.shown.allSatisfy { $0.opacity == 0.25 })
     layer.update(moment(.allAerosols, at, longitude: 180), at: nil)
     #expect(layer.shown.isEmpty)
-    // A day passes in 1.4 seconds at the fastest speed. A storm's track is still long enough to read.
-    layer.update(moment(.allAerosols, at, longitude: 0), at: nil, secondsPerDay: 1.4)
+    // A day passes in 2 seconds at the fastest speed. A storm's track is still long enough to read.
+    layer.update(moment(.allAerosols, at, longitude: 0), at: nil, secondsPerDay: 2)
     #expect(layer.shown.map(\.name) == ["Storm"])
 }
 
@@ -278,6 +278,6 @@ private actor Server {
 /// One request to NASA: EVENTS_LIVE=1
 @Test(.enabled(if: ProcessInfo.processInfo.environment["EVENTS_LIVE"] != nil)) func asksNASAForEvents() async throws {
     let reply = try await EventFeed.fetch(), events = try EventFeed.decode(reply)
-    let kinds = [NaturalEvent.Kind.storm, .volcano, .fire].map { kind in events.count { $0.kind == kind } }
-    print("LIVE \(reply.count) bytes, storms, volcanoes and fires: \(kinds)")
+    let kinds = [NaturalEvent.Kind.storm, .fire].map { kind in events.count { $0.kind == kind } }
+    print("LIVE \(reply.count) bytes, storms and fires: \(kinds)")
 }

@@ -116,7 +116,7 @@ final class LabelsLayer: CALayer {
     private var theme: Theme { look.theme }
     /// The land outline also comes from the picture of the lights.
     private static func earthCredit(_ look: Style) -> String { look.theme != .day && look.globe == .lights ? "Lights" : "Land" }
-    private static let estimate = "Model output. Motion between fields is estimated."
+    private static let estimate = "Model output. Between fields it is an estimate."
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
@@ -296,7 +296,7 @@ final class LabelsLayer: CALayer {
         for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + Layout.track - 1, width: l.width - end, height: 2) }
         ahead.path = Self.dash(l.width - end)
         mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + Layout.track - 6, width: 1.5, height: 12)
-        markDate.put(x: l.minX + end, baseline: l.minY + Layout.dateLine, edge: .center)
+        markDate.put(x: l.minX + end, baseline: l.minY + Layout.dateLine, edge: .right)
     }
 
     private static func dash(_ width: CGFloat) -> CGPath {
@@ -339,8 +339,8 @@ final class LabelsLayer: CALayer {
         // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
             written = words
-            date.say((forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
-            run.say(moment.run.map { "Forecast run started \($0.label)" } ?? "")
+            date.say(moment.label ?? "Waiting for NASA data")
+            run.say(moment.run.map { "Forecast, run started \($0.label)" } ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
@@ -366,7 +366,7 @@ final class LabelsLayer: CALayer {
         loading.isHidden = !beside
         let name = layers.count > 1 ? Show.together.name : layers[0].name
         let share = here.map { "\($0 * 100 / FieldWindow.count)%" } ?? "", count = here.map { "\($0) of \(FieldWindow.count) fields" } ?? ""
-        percent.say(beside || here == nil ? "" : share + " loaded")
+        percent.say(beside || here == nil ? "" : share)
         note.say(beside || here == nil ? usual : problem ?? "Loading \(name.lowercased()), \(count)")
         note.foregroundColor = theme.ink(beside || here == nil ? 0.9 : 1)
         guard beside else { return }

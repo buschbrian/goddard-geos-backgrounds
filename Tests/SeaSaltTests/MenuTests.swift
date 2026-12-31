@@ -5,7 +5,7 @@ import Testing
 
 private let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-31T13:30:00Z")!)!
 
-/// Layers in a folder of their own, with this many of the 136 fields each. The files are empty but have the right size.
+/// Layers in a folder of their own, with this many of the 240 fields each. The files are empty but have the right size.
 @MainActor private func withLayers(_ counts: [Species: Int], _ body: ([FieldStore]) throws -> Void) throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -30,25 +30,25 @@ private func blank(at file: URL) throws {
     return contents.items().first { $0.action == #selector(App.setShow) && $0.tag == Show.allCases.firstIndex(of: show) }?.subtitle
 }
 
-/// The sizes come from what NASA sends: 4 bytes a cell for each variable, 136 times.
+/// The sizes come from what NASA sends: 4 bytes a cell for each variable, 240 times.
 @Test func sizesFollowFromTheData() {
-    #expect(Species.salt.downloadBytes == 136 * (721 * 1152 * 4 + (721 + 1152) * 8))
-    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["450 MB", "450 MB", "450 MB", "1.4 GB", "900 MB", "450 MB", "450 MB"])
-    #expect(LayerState.size(FieldStore.fileSize * FieldWindow.count) == "225 MB" && LayerState.size(3_300_000) == "5 MB" && LayerState.size(10) == "1 MB")
+    #expect(Species.salt.downloadBytes == 240 * (721 * 1152 * 4 + (721 + 1152) * 8))
+    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB"])
+    #expect(LayerState.size(FieldStore.fileSize * FieldWindow.count) == "400 MB" && LayerState.size(3_300_000) == "5 MB" && LayerState.size(10) == "1 MB")
 }
 
 @MainActor @Test func theMenuSaysWhatIsDownloaded() throws {
-    try withLayers([.salt: 136, .dust: 60, .rain: 45]) { stores in
+    try withLayers([.salt: 240, .dust: 60, .rain: 45]) { stores in
         let engine = Engine(stores: stores, show: .rain)
         var contents = MenuContents(engine: engine, loading: .rain)
-        #expect(contents.state(of: .salt) == .ready(newest: newest, bytes: 136 * FieldStore.fileSize))
-        #expect(words(.salt, in: contents) == "Downloaded up to 31 Dec, 225 MB on disk")
-        #expect(words(.dust, in: contents) == "Partly downloaded, 60 of 136 fields, about 255 MB to go")
-        #expect(words(.rain, in: contents) == "Loading, 45 of 136 fields, about 300 MB to go")
-        #expect(words(.carbon, in: contents) == "Not downloaded yet, about 1.4 GB")
-        #expect(words(.together, in: contents) == "Partly downloaded, 196 of 272 fields, about 255 MB to go")
-        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 241 of 952 fields, about 3.") == true)
-        #expect(contents.items().contains { $0.title == "Loading rain and snow, 45 of 136 fields" })
+        #expect(contents.state(of: .salt) == .ready(newest: newest, bytes: 240 * FieldStore.fileSize))
+        #expect(words(.salt, in: contents) == "Downloaded up to 31 Dec, 400 MB on disk")
+        #expect(words(.dust, in: contents) == "Partly downloaded, 60 of 240 fields, about 600 MB to go")
+        #expect(words(.rain, in: contents) == "Loading, 45 of 240 fields, about 650 MB to go")
+        #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
+        #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
+        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
+        #expect(contents.items().contains { $0.title == "Loading rain and snow, 45 of 240 fields" })
         // Chosen but stopped, it gives the reason. Another layer being loaded says so.
         engine[.rain].problem = "No internet connection. Trying again soon"
         contents.loading = .dust
@@ -59,14 +59,14 @@ private func blank(at file: URL) throws {
 
 /// VoiceOver reads the state with the name.
 @MainActor @Test func eachLayerIsSpokenWithItsState() throws {
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         let row = MenuContents(engine: Engine(stores: stores)).items().first { $0.title == "Dust" }
-        #expect(row?.accessibilityLabel() == "Dust. Not downloaded yet, about 450 MB")
+        #expect(row?.accessibilityLabel() == "Dust. Not downloaded yet, about 800 MB")
     }
 }
 
 @MainActor @Test func theMenuStartsWithWhatIsOnScreen() throws {
-    try withLayers([.salt: 136, .dust: 136]) { stores in
+    try withLayers([.salt: 240, .dust: 240]) { stores in
         let engine = Engine(stores: stores, show: .together), contents = MenuContents(engine: engine)
         #expect(contents.items().first?.title == "On screen: Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
@@ -76,7 +76,7 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor @Test func keysAreNeverUsedTwice() throws {
-    try withLayers([.salt: 136, .dust: 136]) { stores in
+    try withLayers([.salt: 240, .dust: 240]) { stores in
         for show in Show.allCases {
             let items = every(MenuContents(engine: Engine(stores: stores, show: show)).items())
             let keys = items.filter { !$0.keyEquivalent.isEmpty }
@@ -90,7 +90,7 @@ private func blank(at file: URL) throws {
 
 /// Next Layer must not start a large download, so it passes layers that are not here.
 @MainActor @Test func nextLayerIsOneAlreadyHere() throws {
-    try withLayers([.salt: 136, .vapor: 136, .carbon: 10, .rain: 133]) { stores in
+    try withLayers([.salt: 240, .vapor: 240, .carbon: 10, .rain: 237]) { stores in
         let engine = Engine(stores: stores), contents = MenuContents(engine: engine)
         var seen: [Show] = []
         for _ in 0..<4 {
@@ -100,43 +100,43 @@ private func blank(at file: URL) throws {
         }
         #expect(seen == [.vapor, .rain, .salt, .vapor])
     }
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         let item = MenuContents(engine: Engine(stores: stores)).items().first { $0.keyEquivalent == "n" }
         #expect(item?.title == "Next Layer" && item?.action == nil)
     }
 }
 
 @MainActor @Test func aLayerNotInUseCanBeRemoved() throws {
-    try withLayers([.salt: 136, .dust: 136, .rain: 20]) { stores in
+    try withLayers([.salt: 240, .dust: 240, .rain: 20]) { stores in
         let run = try #require(ForecastRun(name: "20261231_00")), dust = stores.first { $0.species == .dust }!, salt = stores.first { $0.species == .salt }!
         try #require(dust.forecast(run)).save(Data(count: FieldStore.fileSize), for: run.first)
         let engine = Engine(stores: stores)
         var contents = MenuContents(engine: engine)
-        #expect(contents.removable.map(\.species) == [.dust, .rain] && contents.removable[0].bytes == 137 * FieldStore.fileSize)
+        #expect(contents.removable.map(\.species) == [.dust, .rain] && contents.removable[0].bytes == 241 * FieldStore.fileSize)
         let offered = contents.items().first { $0.title == "Remove Downloaded Data" }?.submenu?.items
-        #expect(offered?.map(\.title) == ["Dust, 230 MB…", "Rain and snow, 35 MB…"] && offered?.map(\.tag) == [1, 6])
+        #expect(offered?.map(\.title) == ["Dust, 400 MB…", "Rain and snow, 35 MB…"] && offered?.map(\.tag) == [1, 6])
         let question = MenuContents.removalQuestion(.dust, bytes: contents.removable[0].bytes)
-        #expect(question.title.contains("dust") && question.text.contains("frees 230 MB") && question.text.contains("about 450 MB"))
+        #expect(question.title.contains("dust") && question.text.contains("frees 400 MB") && question.text.contains("about 800 MB"))
         contents.loading = .rain
         #expect(contents.removable.map(\.species) == [.dust], "not while it is loading")
 
         try engine.remove(.dust)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dust.folder.path).isEmpty)
-        #expect(contents.state(of: .dust) == .absent(toGo: Species.dust.downloadBytes / 136 * 136) && !engine[.dust].isReady && engine[.dust].window == nil)
+        #expect(contents.state(of: .dust) == .absent(toGo: Species.dust.downloadBytes / 240 * 240) && !engine[.dust].isReady && engine[.dust].window == nil)
         // It can be loaded again.
         try engine[.dust].store.save(Data(count: FieldStore.fileSize), for: newest)
         #expect(engine[.dust].store.available == [newest])
 
         // What is in use stays, whoever asks.
         try engine.remove(.salt)
-        #expect(salt.bytesOnDisk == 136 * FieldStore.fileSize && engine[.salt].isReady)
+        #expect(salt.bytesOnDisk == 240 * FieldStore.fileSize && engine[.salt].isReady)
         engine.show = .rain
         try engine.remove(.salt)
-        #expect(salt.bytesOnDisk == 136 * FieldStore.fileSize, "still on screen until it has faded")
+        #expect(salt.bytesOnDisk == 240 * FieldStore.fileSize, "still on screen until it has faded")
         try engine.remove(.rain)
         #expect(engine[.rain].store.available.count == 20, "chosen, though not on screen yet")
     }
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         let item = MenuContents(engine: Engine(stores: stores)).items().first { $0.title == "Remove Downloaded Data" }
         #expect(item != nil && item?.submenu == nil && item?.action == nil)
     }
@@ -144,14 +144,14 @@ private func blank(at file: URL) throws {
 
 /// While it is open the menu keeps its items, so the highlight does not jump, and only the words change.
 @MainActor @Test func anOpenMenuFollowsTheDownload() throws {
-    try withLayers([.salt: 136, .rain: 45]) { stores in
+    try withLayers([.salt: 240, .rain: 45]) { stores in
         let engine = Engine(stores: stores, show: .rain), contents = MenuContents(engine: engine, loading: .rain), menu = NSMenu()
         menu.items = contents.items()
         let before = menu.items
         for step in engine.window!.steps.prefix(5) { try engine.store.save(Data(count: FieldStore.fileSize), for: step) }
         MenuContents.refresh(menu, with: contents.items())
-        #expect(menu.items == before && menu.items.contains { $0.title == "Loading rain and snow, 50 of 136 fields" })
-        #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 136") ?? false })
+        #expect(menu.items == before && menu.items.contains { $0.title == "Loading rain and snow, 50 of 240 fields" })
+        #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
         let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5], show: .rain))
         MenuContents.refresh(menu, with: whole.items())
@@ -160,13 +160,13 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor @Test func theLoopJumpsWithoutTurningTheGlobe() throws {
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         for paused in [false, true] {
             let engine = Engine(stores: stores)
             engine.seek(0.4)
             engine.paused = paused
             var before = engine.advance(to: 0)
-            for (jump, first) in [(engine.jumpToNewestDay, newest.advanced(by: -8)), (engine.jumpToStart, engine.window!.oldest.advanced(by: 1))] {
+            for (jump, first) in [(engine.jumpToNewestDay, newest.advanced(by: -8)), (engine.jumpToStart, engine.window!.oldest.advanced(by: 2))] {
                 jump()
                 var now = engine.advance(to: 1.0 / 60)
                 #expect(abs((now.longitude - before.longitude).remainder(dividingBy: 360)) < 0.2)
@@ -185,10 +185,10 @@ private func blank(at file: URL) throws {
 @MainActor @Test func aStillGlobeKeepsItsData() throws {
     #expect(App.turnsGlobe(chosen: nil, reduceMotion: false) && !App.turnsGlobe(chosen: nil, reduceMotion: true))
     #expect(App.turnsGlobe(chosen: true, reduceMotion: true) && !App.turnsGlobe(chosen: false, reduceMotion: false))
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         let engine = Engine(stores: stores)
         engine.turnsGlobe = false
-        engine.secondsPerTurn = 24
+        engine.secondsPerDay = 2
         engine.seek(0.9)
         let start = engine.advance(to: 0).longitude
         var dates = Set<String>()
@@ -212,7 +212,7 @@ private func blank(at file: URL) throws {
     }
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
-                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "1.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
+                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "2.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
@@ -242,15 +242,15 @@ private func blank(at file: URL) throws {
 @MainActor @Test func theMenuSaysHowCurrentTheDataIs() throws {
     let noon = Date(timeIntervalSince1970: 1_798_718_400), utc = TimeZone(identifier: "UTC")!
     let step = ModelStep(index: Int(noon.timeIntervalSince1970) / ModelStep.seconds), old = step.advanced(by: -2)
-    let current = Freshness(newest: step, here: 136, checked: noon, next: noon + 3600, state: "Up to date")
-    let late = Freshness(newest: old, here: 136, checked: noon + 60, next: noon + 900, state: "NASA's next fields are late")
+    let current = Freshness(newest: step, here: 240, checked: noon, next: noon + 3600, state: "Up to date")
+    let late = Freshness(newest: old, here: 240, checked: noon + 60, next: noon + 900, state: "NASA's next fields are late")
     let words = try #require(Freshness.summary([current, late], in: utc))
     #expect(words.title == "Data: NASA's next fields are late")
     #expect(words.times.contains("12:00") && words.times.contains("12:15"))
     var loading = current
     loading.here = 40
     #expect(Freshness.summary([loading]) == nil && Freshness.summary([]) == nil)
-    try withLayers([.salt: 136]) { stores in
+    try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
         #expect(items.contains { $0.title == "Data: Up to date" })
         #expect(items.contains { $0.action == #selector(App.checkForData) })

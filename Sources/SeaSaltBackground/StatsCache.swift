@@ -8,7 +8,7 @@ final class StatsCache {
     private let queue = DispatchQueue(label: "sea-salt.statistics", qos: .utility)
     private var asked: Set<FieldID> = []
     private var last: (window: FieldWindow, stored: Int)?
-    /// Analysis only. Forecast fields are kept apart, so they cannot reach the 17-day numbers.
+    /// Analysis only. Forecast fields are kept apart, so they cannot reach the 30-day numbers.
     private(set) var values: [ModelStep: SaltStats] = [:]
     private var forecasts: [FieldID: SaltStats] = [:]
     private(set) var revision = 0

@@ -62,7 +62,7 @@ extension FieldStore {
 @MainActor
 struct MenuContents {
     static let speeds: [(name: String, seconds: Double)] = [
-        ("Fast, 24 seconds a turn", 24), ("Normal, 4 minutes a turn", 240), ("Slow, 20 minutes a turn", 1200),
+        ("Fast, 2 seconds a day", 2), ("Normal, 8 seconds a day", 8), ("Slow, 40 seconds a day", 40),
     ]
 
     let engine: Engine
@@ -122,7 +122,7 @@ struct MenuContents {
         let names = engine.layers.map(\.name).enumerated().map { $0 == 0 ? $1 : $1.lowercased() }.joined(separator: " and ")
         func plain(_ label: String) -> String { label.replacingOccurrences(of: "  ", with: " ") }
         var all = [item((engine.paused ? "Paused: " : "On screen: ") + names,
-                        under: engine.window.map { plain("\($0.oldest.label) to \($0.newest.label)") } ?? "No data yet")]
+                        under: engine.window.map { plain("\($0.oldest.dayLabel) to \($0.newest.label)") } ?? "No data yet")]
         all += engine.statuses.map { item($0) }
         if let words = Freshness.summary(freshness) { all.append(item(engine.statuses.isEmpty ? words.title : "Data", under: words.times)) }
         if engine.includesForecast, let window = engine.window {
@@ -158,7 +158,7 @@ struct MenuContents {
                 item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"),
                 item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
                 item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
-                submenu("Speed", Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerTurn == $1.seconds, tag: $0) }),
+                submenu("Speed", Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
                 item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe)]
 
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }

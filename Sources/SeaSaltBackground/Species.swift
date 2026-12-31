@@ -36,7 +36,7 @@ enum Species: String, CaseIterable, Sendable {
         case .salt: "Sea salt"
         case .dust: "Dust"
         case .vapor: "Water vapor"
-        case .carbon: "Carbon"
+        case .carbon: "Carbon aerosols"
         case .sulfateNitrate: "Sulfate and nitrate"
         case .allAerosols: "All aerosols"
         case .rain: "Rain and snow"
@@ -77,8 +77,7 @@ enum Species: String, CaseIterable, Sendable {
         if self == .rain { return ["Weather: hybrid 4D-EnVar data assimilation", "Rain and snow are made by the model", "Model grid ~12.5 km"] }
         let assimilated = switch self {
         case .allAerosols: "Assimilates observations of this total"
-        case .sulfateNitrate: "Assimilates total aerosol depth, not these alone"
-        default: "Assimilates total aerosol depth, not \(rawValue) alone"
+        default: "Only total aerosol optical depth is assimilated"
         }
         return ["Weather: hybrid 4D-EnVar data assimilation"] + (self == .vapor
             ? ["Inputs include radiosondes and satellite radiances", "Model grid ~12.5 km"]

@@ -3,7 +3,7 @@ import Foundation
 /// A natural event as NASA's EONET lists it: its source's name, and the places and dates of its reports. A report, not model output.
 struct NaturalEvent: Equatable, Sendable {
     /// In the order they are chosen. Dust storms are left out: EONET has listed none since 2018.
-    enum Kind: Int, Sendable { case storm, volcano, fire }
+    enum Kind: Int, Sendable { case storm, fire }
 
     struct Fix: Equatable, Sendable {
         /// Seconds since 1970.
@@ -49,7 +49,7 @@ struct NaturalEvent: Equatable, Sendable {
         return (p / (p * p).sum().squareRoot(), strength)
     }
 
-    /// A storm moves along its reports where they are at most a day apart. A fire or a volcano has a date and a place only,
+    /// A storm moves along its reports where they are at most a day apart. A fire has a date and a place only,
     /// so it is shown on that date.
     static func spans(_ kind: Kind, _ fixes: [Fix]) -> [Span] {
         var groups: [[Fix]] = []
@@ -77,8 +77,7 @@ extension Species {
         switch self {
         case .salt, .vapor, .rain: [.storm]
         case .carbon: [.fire]
-        case .sulfateNitrate: [.volcano]
-        case .allAerosols: [.storm, .volcano, .fire]
+        case .allAerosols: [.storm, .fire]
         case .dust: []
         }
     }
@@ -86,8 +85,8 @@ extension Species {
 
 /// NASA's Earth Observatory Natural Event Tracker, https://eonet.gsfc.nasa.gov/docs/v3. No key.
 enum EventFeed {
-    /// The loop is 17 days, and its newest field may be a day or two old.
-    static let address = "https://eonet.gsfc.nasa.gov/api/v3/events?status=all&days=20&category=severeStorms,wildfires,volcanoes"
+    /// The loop is 30 days, and its newest field may be a day or two old.
+    static let address = "https://eonet.gsfc.nasa.gov/api/v3/events?status=all&days=33&category=severeStorms,wildfires"
     /// The reply was 0.2 MB on December 31, 2026.
     static let largest = 4_000_000
     /// GDACS lists fires from 5,000 hectares. Smaller ones, often planned burns, are too small to explain a field of 17-mile cells.
@@ -113,7 +112,7 @@ enum EventFeed {
         var seen: Set<String> = []
         let events = reply.events.prefix(5_000).compactMap { entry -> NaturalEvent? in
             guard let item = entry.value else { return nil }
-            let kinds = item.categories.compactMap { ["severeStorms": NaturalEvent.Kind.storm, "volcanoes": .volcano, "wildfires": .fire][$0.id] }
+            let kinds = item.categories.compactMap { ["severeStorms": NaturalEvent.Kind.storm, "wildfires": .fire][$0.id] }
             guard let kind = kinds.first, let name = name(item.title, sources: item.sources?.compactMap { $0.value?.url } ?? []), !seen.contains(item.id) else { return nil }
             var hectares = 0.0
             let fixes = item.geometry.prefix(1_000).compactMap { entry -> NaturalEvent.Fix? in
@@ -213,7 +212,7 @@ final class EventStore {
     }
 
     /// Whether there is anything to show. Unknown, so true, until a first list is here.
-    func has(_ layers: [Species], in window: FieldWindow?, secondsPerDay: Double = 14) -> Bool {
+    func has(_ layers: [Species], in window: FieldWindow?, secondsPerDay: Double = 8) -> Bool {
         guard !events.isEmpty else { return true }
         let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
         guard let window else { return false }

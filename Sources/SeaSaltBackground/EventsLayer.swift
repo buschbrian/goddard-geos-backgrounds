@@ -103,7 +103,7 @@ final class EventsLayer: CALayer {
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 14) {
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

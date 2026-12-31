@@ -28,7 +28,12 @@ enum About {
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers at the upper right and beside the globe from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.",
+                "This app computes the numbers at the upper right and beside the globe from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out.",
+            ]),
+            ("Time and speed", [
+                "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
+                "At the Normal speed a day takes 8 seconds and the \(FieldWindow.days) days about 4 minutes. Fast is 2 seconds a day and Slow is 40.",
+                "The globe turns once in \(FieldWindow.days) days so that every side is seen. That is a camera move, not the Earth's rotation.",
             ]),
             ("Movement", [
                 "The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind.",
@@ -36,12 +41,12 @@ enum About {
                 "Each layer fades out where a field is missing and at the end of each loop.",
             ]),
             ("Forecast", [
-                "Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
-                "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.",
+                "Include Forecast adds 5 days of any layer but water vapor after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
+                "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
-                "Show Events adds names of storms, large wildfires and volcanoes from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center, the Global Disaster Alert and Coordination System and the Smithsonian Institution's Global Volcanism Program. EONET calls its places and times approximate, and for general information only.",
-                "A storm moves in a straight line between reports at most a day apart. A fire or volcano shows only on the day of its report, and not at 24 seconds a turn, where a day is too short to read.",
+                "Show Events adds names of storms and large wildfires from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
+                "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
             ("The globe", [

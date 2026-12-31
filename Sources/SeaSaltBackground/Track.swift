@@ -1,6 +1,6 @@
 import Foundation
 
-/// One layer's fields, statistics and motion, and the 17 days it shows.
+/// One layer's fields, statistics and motion, and the 30 days it shows.
 @MainActor
 final class Track {
     let store: FieldStore

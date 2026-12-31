@@ -110,7 +110,7 @@ final class Wallpaper: NSObject {
 
     /// The slowest speed looks the same with fewer frames. onBattery holds a 120 Hz screen to 60.
     func setFrameRate(saving onBattery: Bool) {
-        let slow = engine.secondsPerTurn > 600
+        let slow = engine.secondsPerDay > 20
         let rate: Float = if ProcessInfo.processInfo.isLowPowerModeEnabled { slow ? 15 : 30 }
             else if slow { 30 }
             else if onBattery { 60 }
@@ -146,7 +146,7 @@ final class Wallpaper: NSObject {
         guard isReady else { return }
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, at: time)
-        events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerTurn / 17)
+        events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

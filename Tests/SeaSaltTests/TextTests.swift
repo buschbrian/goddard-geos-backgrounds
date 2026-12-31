@@ -174,7 +174,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
             let whole = folder.appending(path: show.rawValue), part = folder.appending(path: "part-" + show.rawValue)
             let forecast = Engine(stores: try show.species.map { try store($0, in: whole, run: true) }, show: show, includesForecast: true)
             forecast.seek(0.9)
-            let loading = Engine(stores: try show.species.map { try store($0, in: part, fields: 103..<136) }, show: show)
+            let loading = Engine(stores: try show.species.map { try store($0, in: part, fields: 207..<240) }, show: show)
             for size in screens {
                 for (name, layout) in layouts(size) {
                     func check(_ what: String, _ all: [Seen], says: [String]) {
@@ -182,16 +182,16 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(what), \(show) \(name):\n\(found.joined(separator: "\n"))")
                         for words in says { #expect(all.contains { $0.text.hasPrefix(words) }, "\(what), \(show) \(name): \(words)") }
                     }
-                    check("forecast", written(forecast, layout, size: size), says: ["Forecast for ", "Forecast run started ", "Experimental"])
+                    check("forecast", written(forecast, layout, size: size), says: ["Forecast, run started ", "Experimental"])
                     let error = "NASA's server sent no usable data. Trying again soon", of = show == .together ? "salt and dust" : "sulfate and nitrate"
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1)
-                    check("waiting", written(loading, layout, size: size), says: ["Loading \(of)", "24%", "33 of 136 fields", "Waiting for NASA data"])
-                    check("waiting with a problem", written(loading, layout, size: size, status: error), says: ["24%", "33 of 136 fields", "NASA's server sent"])
+                    check("waiting", written(loading, layout, size: size), says: ["Loading \(of)", "13%", "33 of 240 fields", "Waiting for NASA data"])
+                    check("waiting with a problem", written(loading, layout, size: size, status: error), says: ["13%", "33 of 240 fields", "NASA's server sent"])
                     // Then beside the date.
                     loading.seek(0.9)
-                    check("playing", written(loading, layout, size: size), says: ["Loading \(of), 33 of 136 fields", "24% loaded"])
-                    check("playing with a problem", written(loading, layout, size: size, status: error), says: [error, "24% loaded"])
+                    check("playing", written(loading, layout, size: size), says: ["Loading \(of), 33 of 240 fields", "13%"])
+                    check("playing with a problem", written(loading, layout, size: size, status: error), says: [error, "13%"])
                 }
             }
         }
@@ -205,13 +205,13 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
         let whole = Engine(stores: [try store(.dust, in: folder)], show: .dust)
         whole.seek(0.5)
         #expect(!written(whole, layout, size: size).contains { $0.text.contains("oad") || $0.text.hasSuffix(" so far") })
-        let part = Engine(stores: [try store(.salt, in: folder, fields: 100..<136, run: true)], show: .salt, includesForecast: true)
-        part.seek(0.7)
+        let part = Engine(stores: [try store(.salt, in: folder, fields: 204..<240, run: true)], show: .salt, includesForecast: true)
+        part.seek(0.78)
         let all = written(part, layout, size: size)
-        #expect(all.contains { $0.text == "26% loaded" } && all.contains { $0.text == "Loading sea salt, 36 of 136 fields" })
+        #expect(all.contains { $0.text == "15%" } && all.contains { $0.text == "Loading sea salt, 36 of 240 fields" })
         let empty = Engine(stores: [try FieldStore(species: .rain, folder: folder.appending(path: "none"))], show: .rain)
         let none = written(empty, layout, size: size)
-        #expect(none.contains { $0.text == "0%" } && none.contains { $0.text == "0 of 136 fields" })
+        #expect(none.contains { $0.text == "0%" } && none.contains { $0.text == "0 of 240 fields" })
     }
 }
 

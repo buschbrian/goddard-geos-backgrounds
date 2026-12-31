@@ -43,7 +43,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func chosen<T: RawRepresentable>(_ key: String, _ standard: T) -> T where T.RawValue == String { settings.string(forKey: key).flatMap(T.init) ?? standard }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
@@ -57,7 +57,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.runModal()
             return NSApp.terminate(nil)
         }
-        engine.secondsPerTurn = settings.double(forKey: "secondsPerTurn")
+        engine.secondsPerDay = max(settings.double(forKey: "secondsPerDay"), 1)
         matchReduceMotion()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -172,7 +172,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsLabels: settings.bool(forKey: "showLabels"),
                      showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerTurn / 17), opensAtLogin: SMAppService.mainApp.status == .enabled)
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -225,8 +225,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func setSpeed(_ item: NSMenuItem) {
-        engine.secondsPerTurn = MenuContents.speeds[item.tag].seconds
-        settings.set(engine.secondsPerTurn, forKey: "secondsPerTurn")
+        engine.secondsPerDay = MenuContents.speeds[item.tag].seconds
+        settings.set(engine.secondsPerDay, forKey: "secondsPerDay")
         matchPower()
     }
 

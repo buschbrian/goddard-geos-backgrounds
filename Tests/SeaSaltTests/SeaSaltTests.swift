@@ -83,14 +83,14 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
 @Test func readsCatalog() throws {
     let das = "Attributes {\n    time {\n        String grads_size \"2453\";\n        String grads_min \"01:30z27feb2026\";\n        String grads_step \"180mn\";\n    }\n}"
     let catalog = try Catalog(das: das)
-    #expect(catalog.newest.label == "30 Dec 2026  13:30 UTC")
+    #expect(catalog.newest.label == "30 Dec 2026  12:00–15:00 UTC")
     #expect(catalog.first.distance(to: step) == 2332)
     #expect(throws: FeedError.self) { try Catalog(das: "Attributes {}") }
 }
 
 @Test func blendsOnlyNeighbors() {
     let w = FieldWindow(newest: step)
-    #expect(w.steps.count == 136)
+    #expect(w.steps.count == 240)
     for phase in stride(from: 0.0, through: 1.0, by: 0.001) {
         let p = w.bracket(at: phase)
         #expect(p.a.distance(to: p.b) == 1 && p.a >= w.oldest && p.b <= w.newest && (0...1).contains(p.mix))
@@ -124,7 +124,7 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     _ = engine.advance(to: 10)
     #expect(engine.advance(to: 10.2).phase < 0.01)
     #expect(engine.window == new)
-    #expect(!store.available.contains(old.oldest), "fields older than 17 days are cleared")
+    #expect(!store.available.contains(old.oldest), "fields older than 30 days are cleared")
     // Too many holes: keep showing the complete days.
     engine.offer(FieldWindow(newest: new.newest.advanced(by: 20)), for: .salt)
     engine.seek(0.9999)
@@ -257,8 +257,8 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     _ = engine.advance(to: 100)
     for i in 1...600 {
         let time = 100 + Double(i) / 60
-        #expect(abs(engine.advance(to: time).phase - (time - 100) / 240) < 1e-9)
-        #expect(abs(engine.advance(to: time - 0.006).phase - (time - 100.006) / 240) < 1e-9)
+        #expect(abs(engine.advance(to: time).phase - (time - 100) / engine.secondsPerTurn) < 1e-9)
+        #expect(abs(engine.advance(to: time - 0.006).phase - (time - 100.006) / engine.secondsPerTurn) < 1e-9)
     }
 }
 
@@ -423,7 +423,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let url = URL(filePath: "/x/20261215_1200.f16")
     #expect(FieldStore.step(for: url, offset: 0) == noon && FieldStore.step(for: url) == nil)
     let w = FieldWindow(newest: noon)
-    #expect(w.steps.count == 136 && w.oldest.offset == 0 && w.bracket(at: 1).b == noon)
+    #expect(w.steps.count == 240 && w.oldest.offset == 0 && w.bracket(at: 1).b == noon)
 
     // The server writes whole hours without minutes, and other hours with them.
     func das(_ start: String, _ size: Int) -> String {
@@ -465,7 +465,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let pair = Species.sulfateNitrate, all = Species.allAerosols
     #expect(pair.variable == "suexttau,niexttau" && all.variable == "totexttau")
     #expect(pair.top == 0.75 && all.top == 1.5 && pair.hasForecast && all.hasForecast)
-    #expect(pair.method.last == "Assimilates total aerosol depth, not these alone")
+    #expect(pair.method.last == "Only total aerosol optical depth is assimilated")
     // The total is what NASA assimilates, so it must not carry the parts' caveat.
     #expect(all.method.last == "Assimilates observations of this total")
     for layer in Species.allCases {
@@ -628,7 +628,7 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
     let das = "Attributes {\n    time {\n        String grads_size \"81\";\n        String grads_min \"22:30z30dec2026\";\n        String grads_step \"180mn\";\n    }\n}"
     let catalog = try Catalog(das: das), served = ForecastRun(name: "20261231_00")!
     let analysis = served.first.advanced(by: 3)
-    #expect(analysis.label == "31 Dec 2026  07:30 UTC")
+    #expect(analysis.label == "31 Dec 2026  06:00–09:00 UTC")
     #expect(catalog.covers(served, after: analysis))
     #expect(!catalog.covers(run, after: analysis), "another run's name")
     #expect(!catalog.covers(served, after: served.first.advanced(by: -2)), "a gap after the analysis")
@@ -637,7 +637,7 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
 
 @Test func theForecastFollowsTheAnalysisWithoutAGap() {
     let w = FieldWindow(newest: step, run: run)
-    #expect(w.steps.count == 136 && w.forecast.count == 40 && w.oldest.distance(to: w.last) == 175)
+    #expect(w.steps.count == 240 && w.forecast.count == 40 && w.oldest.distance(to: w.last) == 279)
     #expect(w.steps.allSatisfy { w.id($0).run == nil } && w.forecast.allSatisfy { $0.run == run })
     #expect(w.forecast[0].step == step.advanced(by: 1))
     for phase in stride(from: 0.0, through: 1.0, by: 0.001) {
@@ -669,11 +669,11 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
         #expect(first(FieldID(step: next)) == 0.3 && first(FieldID(step: next, run: run)) == 0.2)
         #expect(FieldWindow(newest: next, run: run).id(next).run == nil)
 
-        // Numbers: a forecast field has its own, and the 17 days have none of them.
+        // Numbers: a forecast field has its own, and the 30 days have none of them.
         let window = FieldWindow(newest: step, run: run)
         let stats = StatsCache(store: store)
         stats.computeNow(window)
-        #expect(stats.values.count == 136 && stats.values.keys.allSatisfy { $0 <= step })
+        #expect(stats.values.count == 240 && stats.values.keys.allSatisfy { $0 <= step })
         #expect(stats.values.values.allSatisfy { abs($0.mean - 0.1) < 1e-3 })
         #expect(abs(stats.value(window.forecast[0])!.mean - 0.2) < 1e-3 && stats.value(FieldID(step: next)) == nil)
     }
@@ -735,14 +735,14 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
             // Off is the same as having no forecast at all.
             #expect(a.phase == b.phase && a.label == b.label && a.longitude == b.longitude && a.saltOpacity == b.saltOpacity && b.run == nil && b.window == FieldWindow(newest: step))
             #expect(b.longitude == -150 - 360 * b.phase)
-            if t < 230 { #expect(abs(c.phase * 175 - a.phase * 135) < 1e-6 && abs(c.longitude - a.longitude) < 1e-6) }
+            if t < 230 { #expect(abs(c.phase * 279 - a.phase * 239) < 1e-6 && abs(c.longitude - a.longitude) < 1e-6) }
             // The globe turns evenly, through the restart of the longer loop too.
             var turn = (last.longitude - c.longitude).truncatingRemainder(dividingBy: 360)
             if turn < -1 { turn += 360 }
-            #expect(abs(turn - 0.3) < 1e-6)
+            #expect(abs(turn - 72 / on.secondsPerTurn) < 1e-6)
             last = c
         }
-        #expect(last.phase * 175 / 135 < 1 && last.window?.run == run)
+        #expect(last.phase * 279 / 239 < 1 && last.window?.run == run)
     }
 }
 
@@ -787,7 +787,7 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
         engine.paused = true
         engine.includesForecast = false
         now = engine.advance(to: 61)
-        #expect(now.run == nil && now.window?.run == nil && now.saltOpacity > 0.9 && now.pair!.b >= step.advanced(by: -1))
+        #expect(now.run == nil && now.window?.run == nil && now.saltOpacity > 0.9 && now.pair!.b >= step.advanced(by: -2))
     }
 }
 
@@ -822,9 +822,9 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
         let store = try filled(.salt, in: folder)
         try save(run, into: store, after: step, skipping: [10])
         let engine = Engine(stores: [store], includesForecast: true)
-        engine.seek((135 + 9.5) / 175)
+        engine.seek((239 + 9.5) / 279)
         var moment = engine.advance(to: 0)
-        engine.secondsPerTurn = 1e9
+        engine.secondsPerDay = 1e9
         for i in 1...100 { moment = engine.advance(to: Double(i) / 5) }
         #expect(moment.saltOpacity < 0.01)
     }
@@ -853,13 +853,13 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
         let store = try filled(.salt, in: folder)
         try save(run, into: store, after: step)
         let engine = Engine(stores: [store], includesForecast: true)
-        engine.seek(135.0 / 175 - 0.001)
+        engine.seek(239.0 / 279 - 0.001)
         let start = engine.advance(to: 100).phase
         for i in 1...600 {
             for time in [100 + Double(i) / 60, 100 + Double(i) / 60 - 0.006] {
                 let moment = engine.advance(to: time)
-                #expect(abs(moment.phase - start - (time - 100) / (240 * 175 / 135)) < 1e-9)
-                #expect((moment.run != nil) == (moment.phase > 135.0 / 175) && moment.saltOpacity > 0.99)
+                #expect(abs(moment.phase - start - (time - 100) / (engine.secondsPerTurn * 279 / 239)) < 1e-9)
+                #expect((moment.run != nil) == (moment.phase > 239.0 / 279) && moment.saltOpacity > 0.99)
             }
         }
     }
@@ -1270,8 +1270,8 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             #expect(moment.path?.across != nil && moment.secondPath?.across != nil)
         }
         // A forecast field only dust lacks hides both.
-        engine.seek((135 + 19.5) / 175)
-        engine.secondsPerTurn = 1e9
+        engine.seek((239 + 19.5) / 279)
+        engine.secondsPerDay = 1e9
         var moment = engine.advance(to: 2000)
         for i in 1...100 { moment = engine.advance(to: 2000 + Double(i) / 5) }
         #expect(moment.saltOpacity < 0.01)
@@ -1393,10 +1393,10 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         draws.sort(); hitches.sort(); bare.sort()
         print("COST \(show.rawValue): wait median \(hitches[6]) max \(hitches[11]) ms, cpu \(cpu / 12) ms, draw median \(draws[48]) ms with readback, \(bare[48]) ms with no layer, footprint +\(footprint() - before) MB")
         // Then as it plays, at the default and the fastest speed.
-        for seconds in [240.0, 24] {
+        for seconds in [8.0, 2] {
             // Lets the jumps above finish first.
             try await Task.sleep(for: .seconds(3))
-            engine.secondsPerTurn = seconds
+            engine.secondsPerDay = seconds
             engine.seek(0.3)
             _ = engine.advance(to: 1000)
             try await Task.sleep(for: .seconds(1))
@@ -1408,7 +1408,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
                 try await Task.sleep(for: .milliseconds(16))
             }
             let share = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - used) / 12e9
-            print("COST \(show.rawValue) at \(seconds) s a turn: longest wait \(waits.max()!) ms, over 8 ms \(waits.filter { $0 > 8 }.count) of \(waits.count), cpu \(share * 100)% of a core, footprint +\(footprint() - before) MB")
+            print("COST \(show.rawValue) at \(seconds) s a day: longest wait \(waits.max()!) ms, over 8 ms \(waits.filter { $0 > 8 }.count) of \(waits.count), cpu \(share * 100)% of a core, footprint +\(footprint() - before) MB")
             var heap = malloc_statistics_t()
             malloc_zone_statistics(nil, &heap)
             print("COST \(show.rawValue) in use: textures \(Double(painter.device.currentAllocatedSize) / 1_048_576) MB, heap \(Double(heap.size_in_use) / 1_048_576) MB")
@@ -1439,12 +1439,12 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(Updater.reason(for: URLError(.serverCertificateUntrusted)).contains("sign-in page"))
 }
 
-/// Paused for weeks, new data keeps arriving but only the days on screen and the newest 17 days stay.
+/// Paused for weeks, new data keeps arriving but only the days on screen and the newest 30 days stay.
 @MainActor @Test func aPausedLoopDoesNotFillTheDisk() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = try FieldStore(folder: folder), blank = Data(count: FieldStore.fileSize)
-    let shown = FieldWindow(newest: step), latest = FieldWindow(newest: step.advanced(by: 200))
+    let shown = FieldWindow(newest: step), latest = FieldWindow(newest: step.advanced(by: 300))
     let between = step.advanced(by: 30), kept = [shown.oldest, shown.newest, latest.oldest, latest.newest]
     for s in kept + [between, shown.oldest.advanced(by: -1)] { try store.save(blank, for: s) }
     store.prune(before: latest.oldest, except: shown)
@@ -1606,7 +1606,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             if let label = moment.label { dates.insert(label) }
             last = moment.phase
         }
-        #expect(last * 135 > 27 && dates.count > 25)
+        #expect(last * 239 > 27 && dates.count > 25)
     }
 }
 
@@ -1615,7 +1615,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     try withFolder { folder in
         let salt = try filled(.salt, in: folder), whole = try filled(.rain, in: folder), window = FieldWindow(newest: own(.rain))
         for s in window.steps.dropFirst(63) { try FileManager.default.removeItem(at: whole.folder.appending(path: s.fileName)) }
-        // The newest field anchors the same 17 days.
+        // The newest field anchors the same 30 days.
         try whole.save(Data(count: FieldStore.fileSize), for: window.newest)
         let engine = Engine(stores: [salt, try FieldStore(species: .rain, folder: whole.folder)])
         engine.seek(0.8)
@@ -1628,8 +1628,8 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             last = moment
         }
         #expect(last.species == .rain && last.pair != nil && last.saltOpacity > 0.9 && !last.isWaiting && last.label != nil)
-        #expect(last.loaded == [0...62, 135...135])
-        #expect(engine.status == "Loading rain and snow, 64 of 136 fields" && engine.statuses.count == 1)
+        #expect(last.loaded == [0...62, 239...239])
+        #expect(engine.status == "Loading rain and snow, 64 of 240 fields" && engine.statuses.count == 1)
         #expect(abs((last.longitude - turn).remainder(dividingBy: 360) + 3) < 0.2, "and turns at its usual speed")
     }
 }
@@ -1649,7 +1649,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         }
         #expect(changed > 0 && changed < 0.8, "and the change is quick")
         #expect(last.isWaiting && last.label == nil && last.captions > 0.99)
-        #expect(engine.status == "Loading sulfate and nitrate, 0 of 136 fields")
+        #expect(engine.status == "Loading sulfate and nitrate, 0 of 240 fields")
         engine[.sulfateNitrate].problem = "No internet connection. Trying again soon"
         #expect(engine.status == "No internet connection. Trying again soon")
     }
@@ -1680,7 +1680,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         #expect(engine.window?.newest == window.oldest.advanced(by: 62))
         _ = engine.advance(to: 0)
         engine.offer(window, for: .rain)
-        #expect(engine.window == window && engine.status == "Loading rain and snow, 63 of 136 fields")
+        #expect(engine.window == window && engine.status == "Loading rain and snow, 63 of 240 fields")
         for i in 1...60 { _ = engine.advance(to: Double(i) / 60) }
         #expect(!engine.advance(to: 1.02).isWaiting)
     }
@@ -1696,9 +1696,9 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         var dark = 0, time = 0.0
         @MainActor func run(_ seconds: Int) { for _ in 0..<seconds * 20 { time += 0.05; if engine.advance(to: time).saltOpacity < 0.5 { dark += 1 } } }
         run(300)
-        #expect(dark < 80 && engine.phase * 135 < 45, "\(Double(dark) / 20) seconds of a blank globe")
+        #expect(dark < 80 && engine.phase * 239 < 45, "\(Double(dark) / 20) seconds of a blank globe")
         // Even from inside the gap it finds its way back.
-        engine.seek(50.0 / 135)
+        engine.seek(50.0 / 239)
         dark = 0
         run(20)
         #expect(dark < 120, "\(Double(dark) / 20) seconds of a blank globe")
@@ -1715,7 +1715,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let engine = Engine(stores: [try FieldStore(folder: store.folder)], includesForecast: true)
         engine[.salt].failed = Set(missing)
         #expect(engine.window?.run == run)
-        engine.seek(150.0 / 175)
+        engine.seek(254.0 / 279)
         for i in 0..<1200 { _ = engine.advance(to: Double(i) / 20) }
         #expect(engine.phase < 0.5, "the loop went on past the hole and started again")
     }
@@ -1752,5 +1752,37 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             return Int(q[o]) - Int(q[o + 2])
         }
         #expect(inKey(little, much) > 30 && inKey(much, little) < -30, "\(theme) key \(inKey(little, much)) \(inKey(much, little))")
+    }
+}
+
+/// An average is named by the three hours it covers and an instant by its time. Between two averages the name changes when one period ends and the next begins.
+@MainActor @Test func timesOnScreenAreThePeriodsAveraged() throws {
+    let format = ISO8601DateFormatter()
+    func label(_ text: String, _ offset: Int) -> String? { ModelStep(date: format.date(from: text)!, offset: offset)?.label }
+    #expect(label("2026-12-22T22:30:00Z", 5400) == "22 Dec 2026  21:00–24:00 UTC")
+    #expect(label("2027-01-01T01:30:00Z", 5400) == "1 Jan 2027  00:00–03:00 UTC")
+    #expect(label("2026-12-22T21:00:00Z", 0) == "22 Dec 2026  21:00 UTC")
+    let window = FieldWindow(newest: step), one = 1 / Double(window.intervals)
+    for i in [0, 7, 100] {
+        #expect(window.shown(at: (Double(i) + 0.49) * one).step == window.oldest.advanced(by: i))
+        #expect(window.shown(at: (Double(i) + 0.51) * one).step == window.oldest.advanced(by: i + 1))
+    }
+    #expect(window.steps.count == 240 && step.date.timeIntervalSince(window.oldest.date) == 29.875 * 86_400)
+}
+
+/// The speeds in the menu are true: a day of data takes as many seconds as its name says.
+@MainActor @Test func aDayTakesAsLongAsTheMenuSays() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        for speed in MenuContents.speeds {
+            #expect(speed.name.contains(" \(Int(speed.seconds)) seconds a day"))
+            let engine = Engine(stores: [store])
+            engine.secondsPerDay = speed.seconds
+            engine.seek(0.1)
+            var phase = engine.advance(to: 0).phase
+            let before = phase
+            for i in 1...(20 * Int(speed.seconds)) { phase = engine.advance(to: Double(i) / 20).phase }
+            #expect(abs((phase - before) * 29.875 - 1) < 1e-6, "\(speed.name)")
+        }
     }
 }

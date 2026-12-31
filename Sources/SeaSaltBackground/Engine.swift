@@ -44,7 +44,9 @@ final class Engine {
     private var paths: [Path] = []
     private var shown: (a: ModelStep, b: ModelStep, mix: Double)?
 
-    var secondsPerTurn = 240.0
+    var secondsPerDay = 8.0
+    /// The analysis from its first field to its last, and one turn of the globe.
+    var secondsPerTurn: Double { secondsPerDay * Double((FieldWindow.count - 1) * ModelStep.seconds) / 86_400 }
     var paused = false
     /// Off keeps the globe still while the data goes on.
     var turnsGlobe = true
@@ -85,7 +87,7 @@ final class Engine {
     /// The forecast on screen is fading out because it was turned off.
     private var leaving = false
 
-    /// Length of this loop, where 1 is the 17 days.
+    /// Length of this loop, where 1 is the analysis.
     private var span: Double { window?.span ?? 1 }
 
     /// For a change that makes the loop longer or shorter. A date past the new end restarts it.
@@ -349,7 +351,7 @@ final class Engine {
         // While paused there is one picture and no later frame to finish a fade.
         opacity = paused ? target : opacity + (target - opacity) * (1 - exp(-max(elapsed, 0) * (wanted == nil ? 2.5 : 8)))
 
-        // The last field is 17 days or more from the first, so fade between them instead of blending them.
+        // The last field is 30 days or more from the first, so fade between them instead of blending them.
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
         return Moment(species: species, phase: phase, window: window,

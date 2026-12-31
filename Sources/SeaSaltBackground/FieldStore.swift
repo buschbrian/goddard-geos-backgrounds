@@ -130,7 +130,7 @@ final class FieldStore {
         }
     }
 
-    /// The newest unbroken 17 days on disk, else the 17 days ending at the newest field.
+    /// The newest unbroken 30 days on disk, else the 30 days ending at the newest field.
     var bestWindow: FieldWindow? {
         guard let newest = available.max() else { return nil }
         let complete = available.sorted(by: >).lazy.map { FieldWindow(newest: $0) }.first { self.missing(in: $0).isEmpty }

@@ -4,7 +4,7 @@ import Foundation
 struct Freshness: Equatable {
     /// The newest analysis field on this Mac.
     var newest: ModelStep?
-    /// Fields on this Mac, of the 136 in the newest 17 days.
+    /// Fields on this Mac, of the newest 30 days.
     var here: Int
     /// When NASA last answered about this layer, since the app started.
     var checked: Date?
@@ -43,7 +43,7 @@ final class Updater {
     private var lastSuccess: ContinuousClock.Instant?
     private var next: Date?
     var onChange: () -> Void = {}
-    /// Layers already here stay current while another is on screen, until nobody has looked at them for 17 days.
+    /// Layers already here stay current while another is on screen, until nobody has looked at them for 30 days.
     var keepsOtherLayers = true
 
     private let feed: NASAFeed
@@ -140,7 +140,7 @@ final class Updater {
         return Freshness(newest: newest, here: track.here, checked: track.checked, next: inUse ? next : nil, state: state)
     }
 
-    /// Whole, and looked at in the last 17 days. After that none of its days would be shown again anyway.
+    /// Whole, and looked at in the last 30 days. After that none of its days would be shown again anyway.
     private func isKept(_ track: Track) -> Bool {
         keepsOtherLayers && track.isReady && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
     }

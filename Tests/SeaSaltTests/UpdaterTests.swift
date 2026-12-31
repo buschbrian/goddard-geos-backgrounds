@@ -88,29 +88,29 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 /// The app was quit partway. The next start asks only for what is not here, and then for nothing.
 @MainActor @Test func aRestartAsksOnlyForWhatIsMissing() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let store = try stored(.salt, in: folder, whole.filter { $0 % 4 != 0 })
         let engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
         #expect(await updater.update())
         #expect(nasa.asked.sorted() == whole.filter { $0 % 4 == 0 })
-        #expect(await updater.update() && nasa.asked.count == 34)
+        #expect(await updater.update() && nasa.asked.count == 60)
         nasa.newest = 2
         let again = Updater(engine: Engine(stores: [try FieldStore(folder: store.folder)]), feed: nasa.feed)
-        #expect(await again.update() && nasa.asked.suffix(2).sorted() == [1, 2] && nasa.asked.count == 36)
+        #expect(await again.update() && nasa.asked.suffix(2).sorted() == [1, 2] && nasa.asked.count == 62)
     }
 }
 
-/// Left at 60 of 136 fields and opened days later. The loop moves to the days being loaded, and the count goes on.
+/// Left at 60 of 240 fields and opened days later. The loop moves to the days being loaded, and the count goes on.
 @MainActor @Test func aPartLoadedLayerMovesToTheDaysBeingLoaded() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-135 ... -76) + [0])
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-239 ... -76) + [0])
         nasa.newest = 100
         let engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
         #expect(engine.window?.newest == base)
         var words = Set<String>()
         updater.onChange = { engine.status.map { _ = words.insert($0) } }
         #expect(await updater.update())
-        #expect(words.count > 40 && words.contains("Loading sea salt, 100 of 136 fields"))
+        #expect(words.count > 40 && words.contains("Loading sea salt, 100 of 240 fields"))
         #expect(engine.window?.newest == base.advanced(by: 100) && engine.status == nil)
     }
 }
@@ -118,7 +118,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 /// A field NASA cannot give must not cost 3 MB every 15 minutes, nor count as a fault for good.
 @MainActor @Test func aFieldAlwaysRefusedIsLeftAlone() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-135 ... -1))])
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-239 ... -1))])
         nasa.fault = { k, _ in k == 0 ? FakeNASA.holed(0) : nil }
         let updater = Updater(engine: engine, feed: nasa.feed)
         var last = false
@@ -131,20 +131,20 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 @MainActor @Test func badFieldsDoNotBlockTheRest() async throws {
     try await inFolder { folder in
         let nasa = FakeNASA(), store = try stored(.salt, in: folder, [])
-        nasa.fault = { k, _ in k < -120 ? FakeNASA.holed(k) : nil }
+        nasa.fault = { k, _ in k < -224 ? FakeNASA.holed(k) : nil }
         let engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
         var tries = 0
         while tries < 8, await updater.update() == false { tries += 1 }
-        #expect(store.available.count == 121 && tries < 8)
-        #expect(engine.status == nil, "and it does not say Loading for 17 days")
-        #expect(nasa.asked.count <= 121 + 15 * 3)
+        #expect(store.available.count == 225 && tries < 8)
+        #expect(engine.status == nil, "and it does not say Loading for 30 days")
+        #expect(nasa.asked.count <= 225 + 15 * 3)
     }
 }
 
 /// NASA's own gap of a day must not hold back everything after it.
 @MainActor @Test func aGapAtNASADoesNotFreezeTheDays() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-135...0))])
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-239...0))])
         nasa.newest = 20
         nasa.fault = { k, _ in (3..<12).contains(k) ? FakeNASA.holed(k) : nil }
         let updater = Updater(engine: engine, feed: nasa.feed)
@@ -153,7 +153,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     }
 }
 
-/// After an upgrade NASA starts a series anew, as on February 27, 2026. Then it has fewer than 17 days.
+/// After an upgrade NASA starts a series anew, as on February 27, 2026. Then it has fewer than 30 days.
 @MainActor @Test func aShortSeriesLoadsWhatThereIs() async throws {
     try await inFolder { folder in
         let nasa = FakeNASA(), store = try stored(.salt, in: folder, [])
@@ -168,7 +168,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 /// A catalog that steps back, as when NASA reloads it, must not bring back older days.
 @MainActor @Test func aCatalogThatStepsBackChangesNothing() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-140...0))])
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-244...0))])
         nasa.newest = -3
         #expect(await Updater(engine: engine, feed: nasa.feed).update())
         #expect(engine.window?.newest == base && engine.track.pending == nil && nasa.asked.isEmpty)
@@ -191,7 +191,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 /// The forecast is found from the data's own dates, so a Mac with the wrong date still gets it.
 @MainActor @Test func aWrongClockStillFindsTheForecast() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-135...0)), run = ForecastRun(dayOf: base)
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-239...0)), run = ForecastRun(dayOf: base)
         nasa.runs = [run]
         let engine = Engine(stores: [store], includesForecast: true)
         #expect(await Updater(engine: engine, feed: nasa.feed).update())
@@ -202,7 +202,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 /// A sign-in page, an error page and a cut reply change nothing here, and the next good reply mends it.
 @MainActor @Test func aBadReplyChangesNothing() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-135 ... -8)), engine = Engine(stores: [store])
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-239 ... -8)), engine = Engine(stores: [store])
         let updater = Updater(engine: engine, feed: nasa.feed)
         nasa.catalogFault = { Data("<html>Please sign in to this network</html>".utf8) }
         #expect(await updater.update() == false && nasa.asked.isEmpty)
@@ -216,16 +216,16 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
             }
             #expect(await updater.update() == false)
         }
-        #expect(store.available.count == 128)
+        #expect(store.available.count == 232)
         nasa.fault = { _, _ in nil }
-        #expect(await updater.update() && store.available.count == 136, "all are asked for again as soon as the server is well")
+        #expect(await updater.update() && store.available.count == 240, "all are asked for again as soon as the server is well")
     }
 }
 
 /// The network comes back while a try is still failing. The next try follows at once, not after the long wait.
 @MainActor @Test func aCheckAskedForDuringATryIsNotLost() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-135...0))])
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-239...0))])
         let updater = Updater(engine: engine, feed: nasa.feed)
         var waits: [Double] = [], done = false
         updater.rest = { seconds in
@@ -272,8 +272,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         updater.room = { _ in 1_100_000_000 }
         #expect(await updater.update() == false && nasa.asked.isEmpty)
         #expect(engine.status?.contains("disk is nearly full") == true)
-        updater.room = { _ in 1_300_000_000 }
-        #expect(await updater.update() && nasa.asked.count == 136 && engine.status == nil)
+        updater.room = { _ in 1_500_000_000 }
+        #expect(await updater.update() && nasa.asked.count == 240 && engine.status == nil)
     }
 }
 
@@ -291,14 +291,14 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["20261215_1330.f16.sb-ad16a09f-LgofrY", "notes.txt"])
 }
 
-/// Layers already here stay current behind the one on screen. One never finished, or not looked at for 17 days, does not.
+/// Layers already here stay current behind the one on screen. One never finished, or not looked at for 30 days, does not.
 @MainActor @Test func otherLayersStayCurrentAfterTheOneOnScreen() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let salt = try stored(.salt, in: folder, whole), dust = try stored(.dust, in: folder, whole)
         let rain = try stored(.rain, in: folder, [-3, -2, 0]), vapor = try stored(.vapor, in: folder, whole)
         vapor.markShown()
-        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-18 * 86_400)], ofItemAtPath: vapor.folder.appending(path: "last-shown").path)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-31 * 86_400)], ofItemAtPath: vapor.folder.appending(path: "last-shown").path)
         let engine = Engine(stores: [salt, dust, rain, vapor]), updater = Updater(engine: engine, feed: nasa.feed)
         nasa.newest = 2
         var names: [String] = []
@@ -308,7 +308,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         #expect(await updater.update() && names == ["salt", "salt"])
         updater.keepsOtherLayers = true
         #expect(await updater.update() && names == ["salt", "salt", "dust", "dust"])
-        #expect(engine[.dust].window?.newest == base.advanced(by: 2) && dust.available.count == 136, "older days go at once")
+        #expect(engine[.dust].window?.newest == base.advanced(by: 2) && dust.available.count == 240, "older days go at once")
         #expect(engine[.salt].window?.newest == base && engine[.salt].pending != nil, "the one on screen waits for the loop")
 
         // With trouble on the layer on screen, the others wait.
@@ -321,7 +321,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 /// Choosing a layer stops a quiet update of another one at once.
 @MainActor @Test func aChoiceComesBeforeTheOtherLayers() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let engine = Engine(stores: [try stored(.salt, in: folder, whole), try stored(.dust, in: folder, whole), try stored(.rain, in: folder, [])])
         let updater = Updater(engine: engine, feed: nasa.feed)
         nasa.newest = 100
@@ -338,14 +338,14 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         updater.start()
         while !done { await Task.yield() }
         #expect((10...16).contains(rainAfter), "rain started after \(rainAfter) fields of dust")
-        #expect(engine[.rain].store.available.count == 136)
+        #expect(engine[.rain].store.available.count == 240)
     }
 }
 
 /// Taking turns loads the one on screen first, and one that fails does not hold up the rest.
 @MainActor @Test func takingTurnsLoadsEveryLayer() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let stores = try Species.allCases.map { try stored($0, in: folder, $0 == .salt ? whole : Array(whole.dropFirst(6))) }
         let engine = Engine(stores: stores, show: .turns), updater = Updater(engine: engine, feed: nasa.feed)
         nasa.newest = 1
@@ -366,8 +366,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 /// What the menu can say about each layer.
 @MainActor @Test func saysHowFreshEachLayerIs() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), salt = try stored(.salt, in: folder, Array(-135...0))
-        let engine = Engine(stores: [salt, try stored(.dust, in: folder, [-1, 0]), try stored(.rain, in: folder, []), try stored(.carbon, in: folder, Array(-135...0))])
+        let nasa = FakeNASA(), salt = try stored(.salt, in: folder, Array(-239...0))
+        let engine = Engine(stores: [salt, try stored(.dust, in: folder, [-1, 0]), try stored(.rain, in: folder, []), try stored(.carbon, in: folder, Array(-239...0))])
         let updater = Updater(engine: engine, feed: nasa.feed)
         var clock = base.date.addingTimeInterval(8 * 3600)
         updater.now = { clock }
@@ -377,9 +377,9 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         updater.onChange = { during.append(updater.freshness(of: .salt).state) }
         nasa.newest = 1
         #expect(await updater.update())
-        #expect(during.first == "Loading, 135 of 136 fields")
+        #expect(during.first == "Loading, 239 of 240 fields")
         var fresh = updater.freshness(of: .salt)
-        #expect(fresh == Freshness(newest: base.advanced(by: 1), here: 136, checked: clock, next: nil, state: "Up to date"))
+        #expect(fresh == Freshness(newest: base.advanced(by: 1), here: 240, checked: clock, next: nil, state: "Up to date"))
         #expect(updater.freshness(of: .carbon).state == "Up to date" && updater.freshness(of: .carbon).newest == base.advanced(by: 1))
         updater.keepsOtherLayers = false
         #expect(updater.freshness(of: .carbon).state == "Not updated since it was last shown")
@@ -412,7 +412,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         let engine = Engine(stores: stores, show: .together), updater = Updater(engine: engine, feed: nasa.feed)
         var apart = 0
         updater.onChange = { apart = max(apart, abs(stores[0].available.count - stores[1].available.count)) }
-        #expect(await updater.update() && stores.allSatisfy { $0.available.count == 136 })
+        #expect(await updater.update() && stores.allSatisfy { $0.available.count == 240 })
         #expect(apart <= NASAFeed.atOnce, "one layer was \(apart) fields ahead")
 
         // One layer's trouble is its own.
@@ -426,7 +426,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 /// The reply about a forecast lands just after another layer was chosen, whose forecast it says nothing about.
 @MainActor @Test func wordsAboutAForecastStayWithTheirLayer() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let engine = Engine(stores: [try stored(.salt, in: folder, whole), try stored(.vapor, in: folder, whole)], includesForecast: true)
         let updater = Updater(engine: engine, feed: nasa.feed)
         nasa.catalogFault = { if nasa.pages == 5 { engine.show = .vapor }; return nil }
@@ -440,9 +440,9 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     try await inFolder { folder in
         for (species, wanted) in [(Species.salt, 3), (.vapor, 1), (.rain, 1)] {
             let catalog = try await NASAFeed().catalog(of: species), newest = catalog.newest.index - base.index
-            let store = try stored(species, in: folder, Array(newest - 135 ... newest - wanted))
+            let store = try stored(species, in: folder, Array(newest - 239 ... newest - wanted))
             let engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!), updater = Updater(engine: engine)
-            #expect(await updater.update() && store.available.count == 136)
+            #expect(await updater.update() && store.available.count == 240)
             let first = try #require(store.field(catalog.newest)), again = Date.now
             #expect(Set(UnsafeBufferPointer(start: first.bytes.assumingMemoryBound(to: UInt16.self), count: Int(SALT_CELLS))).count > 1000, "a real field varies")
             #expect(await updater.update() && Date.now.timeIntervalSince(again) < 5, "nothing is downloaded twice")
@@ -455,7 +455,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 /// Turned off partway, the forecast stops loading.
 @MainActor @Test func turningTheForecastOffStopsItsDownload() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-135...0))], includesForecast: true)
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-239...0))], includesForecast: true)
         nasa.runs = [ForecastRun(dayOf: base)]
         nasa.fault = { _, _ in if nasa.asked.count == 8 { engine.includesForecast = false }; return nil }
         _ = await Updater(engine: engine, feed: nasa.feed).update()
@@ -466,7 +466,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 /// A layer the user removed while others were being updated must not come back.
 @MainActor @Test func aRemovedLayerIsNotDownloadedAgain() async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), whole = Array(-135...0)
+        let nasa = FakeNASA(), whole = Array(-239...0)
         let engine = Engine(stores: [try stored(.salt, in: folder, whole), try stored(.dust, in: folder, whole), try stored(.rain, in: folder, whole)])
         nasa.newest = 1
         var rain = 0

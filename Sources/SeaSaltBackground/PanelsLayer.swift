@@ -55,7 +55,7 @@ final class PanelsLayer: CALayer {
         heading("THE DATA", in: data).put(x: 0, baseline: upper(1))
         text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1).put(x: 0, baseline: upper(2))
         text("NASA Goddard Space Flight Center", in: data).put(x: 0, baseline: upper(3))
-        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "136 fields, 17 days")]
+        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "")]
             .map { (text($0.0, in: data), text($0.1, in: data)) }
         more = text(in: data)
         (collection, measure, measured, cadence) = (facts[0].value, facts[2].name, facts[2].value, facts[4].value)
@@ -75,7 +75,7 @@ final class PanelsLayer: CALayer {
         columns = (0..<2).map { i in
             Column(name: text(in: statistics, weight: .medium, alpha: 1), mean: rows[0].values[i], peak: rows[1].values[i], place: rows[2].values[i], share: rows[3].values[i])
         }
-        spans = heading("GLOBAL MEAN, 17 DAYS", in: statistics)
+        spans = heading("GLOBAL MEAN, \(FieldWindow.days) DAYS", in: statistics)
         range = text(in: statistics)
         note = text(Self.computed, in: statistics)
 
@@ -234,7 +234,7 @@ final class PanelsLayer: CALayer {
         measure.say(first.measure.label)
         measured.say(first.measure.value)
         cadence.say(first.cadence)
-        let words = isShared ? first.method.dropLast() + ["Assimilates total aerosol depth, not each alone"] : first.method
+        let words = first.method
         for (i, line) in method.enumerated() { line.say(i < words.count ? words[i] : "") }
         let above = "above " + String(format: "%g", first.shareLevel) + first.shareUnit
         rows[3].label.say("Area " + above)
@@ -291,10 +291,10 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let isForecast = shown.run != nil, isShared = species.count > 1
-        field.say(isForecast ? "Forecast" : "At the time shown")
-        facts[5].value.say(window.run == nil ? "136 fields, 17 days" : "17 days, then 5 of forecast")
+        field.say(isForecast ? "Forecast" : step.offset == 0 ? "At the time shown" : "Over these 3 hours")
+        facts[5].value.say(window.run == nil ? "\(FieldWindow.count) fields, \(FieldWindow.days) days" : "\(FieldWindow.days) days, then 5 of forecast")
         note.say(moment.loaded != nil ? "From \(stats.map { stats in window.steps.filter { stats.values[$0] != nil }.count }.min() ?? 0) of \(FieldWindow.count) fields so far"
-            : window.run == nil ? Self.computed : "Area-weighted by this app. \(isShared ? "Lines are" : "Line is") analysis only")
+            : window.run == nil ? Self.computed : isShared ? "Weighted by area. Lines are past days only" : "Area-weighted by this app. Line is past days only")
         for (i, (column, stats)) in zip(columns, stats).enumerated() {
             let now = stats.value(shown)
             let mean = now.map { species[i].mean($0.mean) } ?? "—", share = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
