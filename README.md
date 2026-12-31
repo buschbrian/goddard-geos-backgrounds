@@ -1,6 +1,6 @@
 # Sea Salt Background
 
-A live Mac desktop background of sea salt or dust moving through the atmosphere over the last 17 days. Both are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
+A live Mac desktop background of sea salt, dust, water vapor or carbon moving through the atmosphere over the last 17 days. All are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
 ![A dark globe centered on the Atlantic, with teal bands and swirls of sea salt over the ocean and city lights on land. Small panels list the dataset, live statistics, sources, date and color scale.](docs/still.jpg)
 
@@ -20,14 +20,16 @@ A globe icon in the menu bar has pause, show, forecast, speed, labels, data pane
 ## What it shows
 
 - **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 136 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
-- **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
+- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15.
+- **Carbon:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. It comes from fire smoke, plants and pollution, so it is not all smoke. Choose it from Show in the menu. Its 17 days are about 1.4 GB.
+- **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1 (40 kg/m² for water vapor), and the mean across the 17 days. The app computes these from the same fields.
 - **Salt and dust together:** in the Show menu. Both use one square-root scale from 0 to 0.5, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path.
 - **Forecast:** off unless you choose Include Forecast in the menu. See below.
 
 ## Include Forecast
 
-This adds 5 days (40 fields) of salt or dust after the newest analysis, from NASA's GEOS-FP forecast. NASA says: "Forecasts using the GEOS system are experimental and are produced for research purposes only. Use of these forecasts for purposes other than research is not recommended."
+This adds 5 days (40 fields) of salt, dust or carbon after the newest analysis, from NASA's GEOS-FP forecast. NASA says: "Forecasts using the GEOS system are experimental and are produced for research purposes only. Use of these forecasts for purposes other than research is not recommended."
 
 - **On screen:** the word Forecast, the time the run started, the time the field is for, a dashed timeline with a mark where the analysis ends, and a hollow marker. The label changes as soon as any forecast field starts to show.
 - **One run:** all forecast fields in a loop come from one run that starts at 00 UTC. That is the run that reaches 10 days. The 12 UTC run ends 5 days after its start, so it cannot give 5 days past an analysis that is newer than that start. A newer run waits for the loop to restart.
@@ -38,14 +40,15 @@ This adds 5 days (40 fields) of salt or dust after the newest analysis, from NAS
 - **Where they join:** there is no fade. On December 31, 2026, the step from the last analysis to the first forecast field was 0.0155 (area-weighted root mean square), and ordinary 3-hour steps were about 0.0152. With a run a day older it was at most 0.0168. The motion across the join is an estimate between two model fields, as everywhere else.
 - **Salt and dust together:** the forecast is shown only when both layers have the same run. Otherwise this view shows the 17 days.
 - **Water vapor:** no forecast yet. It comes from another collection on another clock.
-- **Download:** about 130 MB for each layer when a new run arrives, once a day, and then one 3 MB field for each new analysis field.
+- **Download:** about 130 MB for each layer, or 400 MB for carbon, when a new run arrives, once a day, and then one 3 MB field for each new analysis field.
 
 ## How far to trust it
 
-- This is model output, not a measurement of salt or dust.
-- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error for salt is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`.
+- This is model output, not a measurement.
+- The motion between fields comes from the images alone, not from GEOS winds. In a test that hides each of 134 fields and rebuilds it from the fields three hours either side, the error for salt is 47% lower than a plain blend. That spans six hours, while the app only fills three. Repeat it with `tools/holdout.sh`. On the 17 days to December 31, 2026, the figure was 38% for water vapor, 27% for dust and 16% for carbon.
+- Brown carbon is a large part of the carbon layer. At five times between March and December 2026, its global mean in the `seamless` dataset was 0.3 to 1.6 times that of organic plus black carbon. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
-- Values beyond the end of a color scale, 0.25 for salt and 1 for dust, get slightly paler.
+- Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, and 70 kg/m² for water vapor, get slightly paler.
 - The lights are one fixed picture from 2016, and every place is shown at night. Land is cooled and Antarctica is darkened, so that the data stands out.
 - A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in.
 
@@ -67,7 +70,7 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 ### Layers
 
-The menu's Show item picks sea salt, dust, water vapor, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only when it is chosen: about 450 MB the first time, and about 225 MB of disk per layer.
+The menu's Show item picks sea salt, dust, water vapor, carbon, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only when it is chosen: about 450 MB the first time (1.4 GB for carbon, which has three variables), and about 225 MB of disk per layer. Taking turns loads every layer, about 2.8 GB.
 
 ![The same globe centered on Africa, with pale sand-colored dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
 
@@ -89,6 +92,7 @@ The last number is the point in the loop, from 0 to 1. Add `--forecast` to inclu
 | Water vapor: `TQV`, total precipitable water vapor in kg m⁻², from `inst3_2d_asm_Nx`, instants every three hours (00, 03, 06 UTC and so on, as the server lists them). In `tools/holdout.sh vapor` on 14 to 31 December 2026, the motion estimate's error over 134 hidden fields was 38% lower than a plain blend's | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), sections 3 and 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/inst3_2d_asm_Nx.das) |
 | The weather analysis takes in radiosonde profiles and satellite infrared and microwave radiances, among other observations | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), "Observing System" (version 5.43.0) |
 | Water vapor is drawn on a fixed linear scale from 15 to 70 kg/m², and "Globe above 40 kg/m²" counts the very moist share. All three numbers are this app's choice | This app |
+| `OCEXTTAU`, `BCEXTTAU` and `BREXTTAU` are organic, black and brown carbon aerosol optical depth. The server's current names give no wavelength for them. This app shows 550 nm because they are parts of `TOTEXTTAU`, which is named as total optical depth at 550 nm: in two fields of December 2026, the total less all seven species was at most 0.006. Organic carbon has anthropogenic, biomass burning and biogenic emissions | File Specification 2.0, section 6; [server attributes](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx.das) |
 | Total aerosol optical depth at 550 nm is assimilated (neural net retrievals from satellite images, and AERONET). The satellite source was MODIS. NASA announced a change to VIIRS on NOAA-20, tentatively set for November 18, 2026. This project has not confirmed that it took place | [GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf); File Specification 2.0, section 1; [GMAO upgrade notice](https://gmao.gsfc.nasa.gov/geos-system-news/aerosol-updates-in-the-geos-fp-upgrade-to-geos-5445/) |
 | GEOS forecasts are experimental and for research | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/), notice marked Important |
 | Forecast runs: 81 fields from 00 UTC, 41 from 12 UTC, 11 from 06 and 18 UTC, the first centered 90 minutes before the start | [Server listing](https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/tavg3_2d_aer_Nx), read December 31, 2026 |

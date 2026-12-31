@@ -11,7 +11,7 @@ extern "C" {
 enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_ROWS };
 
 // Each kind of field has its own variable, scale and colors, set in Layers.cpp.
-typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_WATER_VAPOR, SALT_LAYER_COUNT } SaltLayer;
+typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_WATER_VAPOR, SALT_LAYER_CARBON, SALT_LAYER_COUNT } SaltLayer;
 const char *salt_layer_variable(SaltLayer layer);
 // The two ends of the layer's color scale.
 float salt_layer_top(SaltLayer layer);
@@ -24,7 +24,7 @@ typedef enum {
     SALT_DECODE_BAD_VALUE,
 } SaltDecodeResult;
 
-// Reads one field of the layer's variable from an OPeNDAP .dods reply into half floats.
+// Reads one field of the layer from an OPeNDAP .dods reply into half floats, summing its variables.
 // timeValue receives the server's own time coordinate for the field.
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
 

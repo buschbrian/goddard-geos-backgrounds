@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -24,26 +25,58 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
     const std::string_view text(reinterpret_cast<const char *>(bytes), std::min<size_t>(length, 4096));
     const size_t found = text.find(marker);
     if (found == std::string_view::npos) return SALT_DECODE_MALFORMED;
-    if (text.substr(0, found).find(std::string(" ") + layerInfo(layer).variable + "[time = 1][lat = 721][lon = 1152]") == std::string_view::npos)
-        return SALT_DECODE_WRONG_GRID;
+    const std::string_view header = text.substr(0, found);
 
-    // DAP2 writes each array as its length twice, then big-endian values.
-    const size_t start = found + marker.size();
-    const size_t timeStart = start + 8 + size_t(SALT_CELLS) * 4;
-    if (length < timeStart + 16) return SALT_DECODE_MALFORMED;
-    const uint8_t *p = bytes + start;
-    if (be32(p) != SALT_CELLS || be32(p + 4) != SALT_CELLS) return SALT_DECODE_WRONG_GRID;
-    if (be32(bytes + timeStart) != 1) return SALT_DECODE_MALFORMED;
+    // A layer may be the sum of several variables. The reply must declare each one, on the right grid.
+    size_t count = 0;
+    for (std::string_view names = layerInfo(layer).variables; !names.empty(); ++count) {
+        const size_t comma = std::min(names.find(','), names.size());
+        const std::string declared = " " + std::string(names.substr(0, comma)) + "[time = 1][lat = 721][lon = 1152]";
+        if (header.find(declared) == std::string_view::npos) return SALT_DECODE_WRONG_GRID;
+        names.remove_prefix(std::min(comma + 1, names.size()));
+    }
+    // And no other, which would shift where each array starts.
+    size_t arrays = 0;
+    for (size_t i = header.find("[time = 1][lat"); i != std::string_view::npos; i = header.find("[time = 1][lat", i + 1)) ++arrays;
+    if (arrays != count) return SALT_DECODE_WRONG_GRID;
 
-    p += 8;
-    for (size_t i = 0; i < SALT_CELLS; ++i, p += 4) {
-        const float value = std::bit_cast<float>(be32(p));
-        // The model's missing value is 1e15. A field with any hole is rejected, not patched.
-        if (!std::isfinite(value) || value < 0.0f || value > layerInfo(layer).limit) return SALT_DECODE_BAD_VALUE;
-        const __fp16 half = static_cast<__fp16>(value);
+    // DAP2 writes each array as its length twice, then big-endian values. The array's time, latitude
+    // and longitude follow it, in the same form.
+    constexpr size_t timeBytes = 16, mapBytes = 16 + size_t(SALT_ROWS + SALT_COLUMNS) * 8;
+    size_t at = found + marker.size();
+    std::vector<float> sum(SALT_CELLS, 0.0f);
+    double time = 0;
+    for (size_t k = 0; k < count; ++k) {
+        const size_t timeStart = at + 8 + size_t(SALT_CELLS) * 4;
+        if (length < timeStart + timeBytes) return SALT_DECODE_MALFORMED;
+        const uint8_t *p = bytes + at;
+        if (be32(p) != SALT_CELLS || be32(p + 4) != SALT_CELLS) return SALT_DECODE_WRONG_GRID;
+        if (be32(bytes + timeStart) != 1) return SALT_DECODE_MALFORMED;
+
+        p += 8;
+        for (size_t i = 0; i < SALT_CELLS; ++i, p += 4) {
+            const float value = std::bit_cast<float>(be32(p));
+            // The model's missing value is 1e15. A field with any hole is rejected, not patched.
+            if (!std::isfinite(value) || value < 0.0f || value > layerInfo(layer).limit) return SALT_DECODE_BAD_VALUE;
+            sum[i] += value;
+        }
+        const double own = beDouble(bytes + timeStart + 8);
+        if (k && own != time) return SALT_DECODE_MALFORMED;   // parts of one field share its time
+        time = own;
+
+        at = timeStart + timeBytes;
+        if (k + 1 < count) {
+            if (length < at + mapBytes) return SALT_DECODE_MALFORMED;
+            if (be32(bytes + at) != SALT_ROWS || be32(bytes + at + 8 + size_t(SALT_ROWS) * 8) != SALT_COLUMNS)
+                return SALT_DECODE_WRONG_GRID;
+            at += mapBytes;
+        }
+    }
+    for (size_t i = 0; i < SALT_CELLS; ++i) {
+        const __fp16 half = static_cast<__fp16>(sum[i]);
         std::memcpy(halfOut + i, &half, 2);
     }
-    *timeValue = beDouble(bytes + timeStart + 8);
+    *timeValue = time;
     return SALT_DECODE_OK;
 }
 

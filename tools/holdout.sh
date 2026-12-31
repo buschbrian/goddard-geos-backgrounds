@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Measures the motion estimate on the fields the app has stored. Pass dust or vapor to test those.
+# Measures the motion estimate on the fields the app has stored. Pass dust, vapor or carbon to test those.
 set -euo pipefail
 cd "${0:A:h}/.."
 mkdir -p build
@@ -8,6 +8,7 @@ case ${1:-salt} in
     salt) variable=ssexttau folder=fields ;;
     dust) variable=duexttau folder=dust ;;
     vapor) variable=tqv folder=vapor ;;
-    *) echo "Layers: salt, dust, vapor"; exit 1 ;;
+    carbon) variable=ocexttau,bcexttau,brexttau folder=carbon ;;
+    *) echo "Layers: salt, dust, vapor, carbon"; exit 1 ;;
 esac
 build/holdout $variable ~/Library/Application\ Support/SeaSaltBackground/$folder/*.f16

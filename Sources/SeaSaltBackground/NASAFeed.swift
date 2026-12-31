@@ -45,7 +45,7 @@ struct NASAFeed {
         c.timeoutIntervalForRequest = 90
         c.timeoutIntervalForResource = 240
         c.httpMaximumConnectionsPerHost = 3
-        // The first run is about 450 MB for each layer, so stay off phone hotspots and Low Data Mode networks.
+        // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.
         c.allowsExpensiveNetworkAccess = false
         c.allowsConstrainedNetworkAccess = false
         return URLSession(configuration: c)
@@ -83,7 +83,8 @@ struct NASAFeed {
     static func query(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) throws -> String {
         let t = catalog.first.distance(to: step)
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
-        let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
+        let part = "[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
+        let query = "?" + species.variable.split(separator: ",").map { $0 + part }.joined(separator: ",")
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
         return (address ?? base(species)) + ".dods" + query
     }

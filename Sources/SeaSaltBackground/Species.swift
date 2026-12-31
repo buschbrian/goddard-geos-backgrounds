@@ -4,10 +4,10 @@ import SaltCore
 
 /// One kind of field and the words that go with it. Its variable, scale and colors are in Layers.cpp.
 enum Species: String, CaseIterable, Sendable {
-    case salt, dust, vapor
+    case salt, dust, vapor, carbon
 
     var core: SaltLayer {
-        switch self { case .salt: SALT_LAYER_SEA_SALT; case .dust: SALT_LAYER_DUST; case .vapor: SALT_LAYER_WATER_VAPOR }
+        switch self { case .salt: SALT_LAYER_SEA_SALT; case .dust: SALT_LAYER_DUST; case .vapor: SALT_LAYER_WATER_VAPOR; case .carbon: SALT_LAYER_CARBON }
     }
     var variable: String { String(cString: salt_layer_variable(core)) }
     var top: Float { salt_layer_top(core) }
@@ -22,8 +22,9 @@ enum Species: String, CaseIterable, Sendable {
 
     /// Salt keeps the folder it had before there were other layers.
     var folderName: String { self == .salt ? "fields" : rawValue }
+    /// Not "smoke": organic carbon also comes from plants and pollution.
     var name: String {
-        switch self { case .salt: "Sea salt"; case .dust: "Dust"; case .vapor: "Water vapor" }
+        switch self { case .salt: "Sea salt"; case .dust: "Dust"; case .vapor: "Water vapor"; case .carbon: "Carbon" }
     }
     var title: String {
         self == .vapor ? "Total water vapor in the air column (kg/m²)" : "\(name) aerosol optical depth (dimensionless)"
@@ -32,7 +33,11 @@ enum Species: String, CaseIterable, Sendable {
         self == .vapor ? "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²" : "Fixed square-root scale, optical depth at 550 nm"
     }
     /// The variable, wavelength or units, and cadence lines of the data panel.
-    var variableNote: String { "\(variable.uppercased()), " + (self == .vapor ? "total water vapor" : "\(name.lowercased()) optical depth") }
+    var variableNote: String {
+        let parts = variable.uppercased().split(separator: ",")
+        if parts.count > 1 { return parts.joined(separator: " + ") }
+        return "\(parts[0]), " + (self == .vapor ? "total water vapor" : "\(name.lowercased()) optical depth")
+    }
     var measure: (label: String, value: String) { self == .vapor ? ("Units", "kg/m² of air column") : ("Wavelength", "550 nm") }
     var cadence: String { self == .vapor ? "3-hourly instants" : "3-hourly time averages" }
     var method: [String] {
@@ -54,7 +59,7 @@ enum Species: String, CaseIterable, Sendable {
     var ticks: [Float] {
         switch self {
         case .salt: [0, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25]
-        case .dust: [0, 0.05, 0.1, 0.2, 0.4, 0.6, 1]
+        case .dust, .carbon: [0, 0.05, 0.1, 0.2, 0.4, 0.6, 1]
         case .vapor: [15, 30, 40, 50, 60, 70]
         }
     }
@@ -67,12 +72,12 @@ enum Species: String, CaseIterable, Sendable {
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
 enum Show: String, CaseIterable {
-    case salt, dust, vapor, together, turns
+    case salt, dust, vapor, carbon, together, turns
 
     var species: [Species] {
-        switch self { case .salt: [.salt]; case .dust: [.dust]; case .vapor: [.vapor]; case .together: [.salt, .dust]; case .turns: Species.allCases }
+        switch self { case .salt: [.salt]; case .dust: [.dust]; case .vapor: [.vapor]; case .carbon: [.carbon]; case .together: [.salt, .dust]; case .turns: Species.allCases }
     }
     var name: String {
-        switch self { case .turns: "Take turns"; case .together: "Salt and dust"; default: species[0].name }
+        switch self { case .turns: "Take turns (loads every layer)"; case .together: "Salt and dust"; default: species[0].name }
     }
 }
