@@ -84,14 +84,23 @@ Grid load(const uint16_t *half) {
 }  // namespace
 
 void salt_motion(const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut) {
-    constexpr int levels = 4, passes = 3, window = 4;
+    constexpr int levels = 4;
     std::vector<Grid> a{load(fieldA)}, b{load(fieldB)};
     for (int i = 1; i < levels; ++i) { a.push_back(halve(a.back())); b.push_back(halve(b.back())); }
+
+    // Follow the texture, not salt that thickens or thins in place.
+    for (auto *pyramid : {&a, &b})
+        for (Grid &g : *pyramid) {
+            Grid mean = g;
+            smooth(mean, 4);
+            for (size_t i = 0; i < g.v.size(); ++i) g.v[i] -= mean.v[i];
+        }
 
     Grid u(a.back().w, a.back().h), v = u;
     for (int level = levels - 1; level >= 0; --level) {
         const Grid &A = a[level], &B = b[level];
         const int w = A.w, h = A.h;
+        const int passes = level ? 8 : 4, window = level ? 4 : 3;
         if (u.w != w) {
             Grid nu(w, h), nv(w, h);
             for (int y = 0; y < h; ++y)
@@ -128,8 +137,8 @@ void salt_motion(const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motio
                 u.v[i] -= std::clamp((q * xt.v[i] - xy.v[i] * yt.v[i]) / det, -2.0f, 2.0f);
                 v.v[i] -= std::clamp((p * yt.v[i] - xy.v[i] * xt.v[i]) / det, -2.0f, 2.0f);
             }
-            smooth(u, 2);
-            smooth(v, 2);
+            smooth(u, 3);
+            smooth(v, 3);
         }
     }
     static_assert(SALT_MOTION_COLUMNS == SALT_COLUMNS / 2 && SALT_MOTION_ROWS == (SALT_ROWS + 1) / 2);

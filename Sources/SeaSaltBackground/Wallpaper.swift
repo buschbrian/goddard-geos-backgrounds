@@ -37,7 +37,7 @@ final class Wallpaper: NSObject {
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metal.isOpaque = true
         metal.contentsScale = screen.backingScaleFactor
-        metal.maximumDrawableCount = 2
+        metal.maximumDrawableCount = 3
         view.wantsLayer = true
         view.frame = CGRect(origin: .zero, size: size)
         view.layer?.backgroundColor = .black
@@ -61,7 +61,7 @@ final class Wallpaper: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         link.isPaused = engine.paused
-        tick()
+        draw()
         if fadeIn { fade() }
     }
 
@@ -83,10 +83,13 @@ final class Wallpaper: NSObject {
         CATransaction.commit()
     }
 
-    /// Fast enough that the globe moves about a pixel per frame. More frames than that look the same.
-    func setFrameRate(saving: Bool) {
-        let pixelsPerSecond = 2 * .pi * layout.radius * metal.contentsScale / engine.secondsPerTurn
-        let rate: Float = pixelsPerSecond > 60 && !saving ? 60 : pixelsPerSecond > 15 ? 30 : 15
+    /// The slowest speed looks the same with fewer frames. onBattery holds a 120 Hz screen to 60.
+    func setFrameRate(saving onBattery: Bool) {
+        let slow = engine.secondsPerTurn > 600
+        let rate: Float = if ProcessInfo.processInfo.isLowPowerModeEnabled { slow ? 15 : 30 }
+            else if slow { 30 }
+            else if onBattery { 60 }
+            else { (window.screen?.maximumFramesPerSecond ?? 60) >= 120 ? 120 : 60 }
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
     }
 
@@ -94,17 +97,20 @@ final class Wallpaper: NSObject {
 
     func setPanels(visible: Bool) {
         panels.isHidden = !visible
-        if visible { tick() }
+        if visible { draw() }
     }
 
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
         link?.isPaused = engine.paused || !window.occlusionState.contains(.visible)
-        if engine.paused { tick() }
+        if engine.paused { draw() }
     }
 
-    @objc private func tick() {
-        let moment = engine.advance(to: CACurrentMediaTime())
+    /// Draws for the moment the frame will be seen, so late callbacks do not make the motion uneven.
+    @objc private func tick(_ link: CADisplayLink) { draw(at: link.targetTimestamp) }
+
+    private func draw(at time: CFTimeInterval = CACurrentMediaTime()) {
+        let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, layout: layout, on: metal)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: engine.statistics)

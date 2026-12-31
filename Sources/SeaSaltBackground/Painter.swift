@@ -55,9 +55,11 @@ final class Painter {
             f.idB = Int64(pair.b.index)
             f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
             f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
-            f.motion = moment.motion?.bytes.assumingMemoryBound(to: UInt16.self)
+            f.motion = moment.path?.across?.bytes.assumingMemoryBound(to: UInt16.self)
+            f.motionBefore = moment.path?.before?.bytes.assumingMemoryBound(to: UInt16.self)
+            f.motionAfter = moment.path?.after?.bytes.assumingMemoryBound(to: UInt16.self)
         }
-        withExtendedLifetime((a, b, moment.motion)) { draw(&f) }
+        withExtendedLifetime((a, b, moment.path)) { draw(&f) }
     }
 
     func present(_ moment: Engine.Moment, store: FieldStore, layout: Layout, on layer: CAMetalLayer) {

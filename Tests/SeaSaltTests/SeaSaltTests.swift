@@ -179,3 +179,66 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         }
     }
 }
+
+@MainActor @Test func pathsAreReadyAndNeverCrossTheLoop() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    let window = FieldWindow(newest: step)
+    for s in window.steps { try store.save(Data(count: FieldStore.fileSize), for: s) }
+    let engine = Engine(store: store)
+    // The first interval already has its path.
+    let first = engine.advance(to: 0)
+    #expect(first.path?.across != nil && first.path?.before == nil && first.path?.after != nil)
+    engine.seek(0.5)
+    let middle = engine.advance(to: 1)
+    #expect(middle.path?.across != nil && middle.path?.before != nil && middle.path?.after != nil)
+    engine.seek(0.9999)
+    #expect(engine.advance(to: 2).path?.after == nil)
+}
+
+@MainActor @Test func twoScreensKeepTheSameClock() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let engine = Engine(store: try FieldStore(folder: folder))
+    _ = engine.advance(to: 100)
+    for i in 1...600 {
+        let time = 100 + Double(i) / 60
+        #expect(abs(engine.advance(to: time).phase - (time - 100) / 240) < 1e-9)
+        #expect(abs(engine.advance(to: time - 0.006).phase - (time - 100.006) / 240) < 1e-9)
+    }
+}
+
+/// Draws through the shader: at a field's own time the picture must not depend on motion or the other field.
+@MainActor @Test func eachFieldIsExactAtItsOwnTime() throws {
+    func storm(at column: Float) -> Data {
+        var cells = [Float16](repeating: 0.01, count: Int(SALT_CELLS))
+        for y in 330..<430 {
+            for x in 0..<Int(SALT_COLUMNS) {
+                let dx = Float(x) - column, dy = Float(y) - 380
+                cells[y * Int(SALT_COLUMNS) + x] += Float16(0.2 * exp(-(dx * dx + dy * dy) / 450))
+            }
+        }
+        return cells.withUnsafeBytes { Data($0) }
+    }
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    let a = step, b = step.advanced(by: 1)
+    try store.save(storm(at: 570), for: a)
+    try store.save(storm(at: 582), for: b)
+    let motion = MotionCache.compute(store.field(a)!, store.field(b)!)
+    let bent = NSMutableData(data: motion as Data)
+    memset(bent.mutableBytes, 0x44, bent.length)   // a large, wrong neighbor movement
+    let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400)
+    let size = CGSize(width: 400, height: 400)
+    let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    func picture(_ pair: (ModelStep, ModelStep, Double), _ path: Engine.Path?) -> Data {
+        let moment = Engine.Moment(phase: 0, window: nil, label: nil, longitude: 0, saltOpacity: 1, pair: pair, path: path)
+        return painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+    }
+    let path = Engine.Path(before: bent, across: motion, after: bent)
+    #expect(picture((a, b, 0), path) == picture((a, a, 0), nil))
+    #expect(picture((a, b, 1), path) == picture((b, b, 0), nil))
+    #expect(picture((a, b, 0.5), path) != picture((a, b, 0.5), nil))
+}

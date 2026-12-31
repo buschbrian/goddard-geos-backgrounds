@@ -11,8 +11,11 @@ final class Engine {
         var longitude: Double
         var saltOpacity: Double
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
-        var motion: NSData?
+        var path: Path?
     }
+
+    /// Movement across the pair, and across the intervals on both sides, which only bend the path.
+    struct Path { let before: NSData?, across: NSData?, after: NSData? }
 
     let store: FieldStore
     private(set) lazy var statistics = StatsCache(store: store)
@@ -22,7 +25,7 @@ final class Engine {
     private var lastTime: CFTimeInterval?
     private var opacity = 0.0
     private let motions: MotionCache
-    private var motion: NSData?
+    private var path: Path?
     private var shown: (a: ModelStep, b: ModelStep, mix: Double)?
 
     var secondsPerTurn = 240.0
@@ -56,15 +59,15 @@ final class Engine {
         self.phase = phase
         lastTime = nil
         opacity = 1
-        if let a = window?.bracket(at: phase).a { motions.computeNow(a) }
     }
 
     func advance(to now: CFTimeInterval) -> Moment {
         // Hidden or asleep time does not count, so the loop resumes where it was.
-        let elapsed = min(max(now - (lastTime ?? now), 0), 0.25)
+        // A second screen may ask for a slightly earlier moment. Stepping back for it keeps both on time.
+        let elapsed = min(max(now - (lastTime ?? now), -0.05), 0.25)
         lastTime = now
         if !paused {
-            phase += elapsed / secondsPerTurn
+            phase = max(phase + elapsed / secondsPerTurn, 0)
             if phase >= 1 {
                 phase -= 1
                 if let next = pending {
@@ -76,16 +79,22 @@ final class Engine {
         }
 
         var target = 0.0
-        if let pair = window?.bracket(at: phase), store.available.contains(pair.a), store.available.contains(pair.b) {
+        if let window, case let pair = window.bracket(at: phase), store.available.contains(pair.a), store.available.contains(pair.b) {
             if shown?.a != pair.a {
                 // Set once per pair. Arriving halfway through would make the salt jump.
-                motion = motions[pair.a]
-                motions.prepare([pair.b, pair.b.advanced(by: 1)])
+                path = Path(before: pair.a > window.oldest ? motions.now(pair.a.advanced(by: -1)) : nil,
+                            across: motions.now(pair.a),
+                            after: pair.b < window.newest ? motions.now(pair.b) : nil)
+                // Ready well before they are needed, including across the restart of the loop.
+                motions.prepare((2...4).map { ahead in
+                    let step = pair.a.advanced(by: ahead), past = window.newest.distance(to: step)
+                    return past < 0 ? step : (pending ?? window).oldest.advanced(by: past)
+                })
             }
             shown = pair
             target = 1
         }
-        opacity += (target - opacity) * (1 - exp(-elapsed * 2.5))
+        opacity += (target - opacity) * (1 - exp(-max(elapsed, 0) * 2.5))
 
         // The last field is 17 days from the first, so fade between them instead of blending them.
         let edge = min(phase, 1 - phase) / 0.01
@@ -94,7 +103,7 @@ final class Engine {
                       label: window.map { w in let p = w.bracket(at: phase); return (p.mix < 0.5 ? p.a : p.b).label },
                       longitude: -150 - 360 * phase,
                       saltOpacity: opacity * loopFade * loopFade * (3 - 2 * loopFade),
-                      pair: shown, motion: motion)
+                      pair: shown, path: path)
     }
 }
 

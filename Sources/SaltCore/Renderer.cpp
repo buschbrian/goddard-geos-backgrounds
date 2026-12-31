@@ -38,7 +38,7 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Texture> earth, ramp;
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
     std::array<Slot, 4> slots;
-    std::array<Slot, 3> motionSlots;
+    std::array<Slot, 5> motionSlots;
     uint64_t tick = 0;
 
     NS::SharedPtr<MTL::Texture> makeTexture(MTL::PixelFormat format, uint32_t w, uint32_t h, bool mips,
@@ -70,6 +70,8 @@ struct SaltRenderer {
         MTL::Texture *b = hasSalt ? upload(slots, f.idB, f.fieldB, 2) : slots[0].texture.get();
         const bool hasMotion = hasSalt && f.motion;
         MTL::Texture *motion = hasMotion ? upload(motionSlots, f.idA, f.motion, 4) : motionSlots[0].texture.get();
+        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, f.idA - 1, f.motionBefore, 4) : motion;
+        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, f.idB, f.motionAfter, 4) : motion;
         const float rad = float(M_PI) / 180.0f;
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,
@@ -88,6 +90,8 @@ struct SaltRenderer {
         encoder->setFragmentTexture(b, 2);
         encoder->setFragmentTexture(ramp.get(), 3);
         encoder->setFragmentTexture(motion, 4);
+        encoder->setFragmentTexture(before, 5);
+        encoder->setFragmentTexture(after, 6);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
         encoder->endEncoding();
     }
