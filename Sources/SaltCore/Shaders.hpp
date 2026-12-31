@@ -37,7 +37,7 @@ constant float2 kGrid = float2(1152.0, 721.0);
 constant float kDistance = 6.0;   // camera distance in Earth radii
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
-static float sampleField(texture2d<float> field, float2 cell) {
+static float sampleField(texture2d<float> field, float2 cell, bool bounded) {
     constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float2 base = floor(cell - 0.5) + 0.5;
     float2 f = cell - base;
@@ -53,6 +53,11 @@ static float sampleField(texture2d<float> field, float2 cell) {
         (field.sample(s, float2(p0.x, p0.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p0.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p0.y), level(0)).r * w3.x) * w0.y +
         (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
         (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
+    // The curve dips beside a sharp peak, which a logarithmic scale shows as holes. Keep it within the four values around.
+    if (bounded) {
+        float4 around = field.gather(s, (base + 0.5) / kGrid);
+        sum = clamp(sum, min(min(around.x, around.y), min(around.z, around.w)), max(max(around.x, around.y), max(around.z, around.w)));
+    }
     return max(sum, 0.0);
 }
 
@@ -74,7 +79,7 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
         float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
+        sum += mix(sampleField(a, c - moved, u.linear > 1.5), sampleField(b, c + full - moved, u.linear > 1.5), blend);
     }
     return sum / float(taps);
 }
@@ -160,7 +165,7 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 across = dot(cx, cx) > dot(cy, cy) ? cx : cy;
         float depth = saltDepth(fieldA, fieldB, motion, before, after, u, u.hasMotion, cell, across);
         float along = saturate((depth - u.scaleBottom) / (u.scaleTop - u.scaleBottom));
-        float t = u.isShared > 0.5 ? pow(along, 1.0 / 3.0) : u.linear > 0.5 ? along : sqrt(along);
+        float t = u.isShared > 0.5 ? pow(along, 1.0 / 3.0) : u.linear > 1.5 ? saturate(log(max(depth, u.scaleBottom) / u.scaleBottom) / log(u.scaleTop / u.scaleBottom)) : u.linear > 0.5 ? along : sqrt(along);
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;

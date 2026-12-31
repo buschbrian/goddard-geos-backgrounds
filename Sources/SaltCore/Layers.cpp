@@ -49,6 +49,15 @@ constexpr Layer kLayers[] = {
       {0.555f, 0.433f, 0.589f, 0.70f},
       {0.804f, 0.612f, 0.690f, 0.83f},
       {1.000f, 0.901f, 0.829f, 0.90f}}},
+    // Millimeters per hour, from kg/m²/s. Logarithmic, since drizzle and downpours differ by hundreds of times.
+    {"prectot", 30.0f, 10.0f, {1.00f, 0.80f, 0.42f}, 0.02f,
+     {{0.000f, 0.100f, 0.420f, 0.00f},
+      {0.000f, 0.230f, 0.690f, 0.36f},
+      {0.000f, 0.420f, 0.930f, 0.68f},
+      {0.200f, 0.640f, 1.000f, 0.84f},
+      {0.660f, 0.850f, 1.000f, 0.91f},
+      {1.000f, 0.960f, 0.720f, 0.93f}},
+     1000.0f, 0.1f, false, 0, true, 3600.0f},
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 

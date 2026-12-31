@@ -17,7 +17,8 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     var d = Data("Dataset {\n\(shapes)} x;\nData:\n".utf8)
     func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
     for i in names.indices {
-        var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 }
+        // Rain comes per second and is shown per hour.
+        var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 / (species == .rain ? 3600 : 1) }
         if i == part { change(&values) }
         put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
         var raw = values.map { $0.bitPattern.bigEndian }
@@ -457,6 +458,61 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     }
 }
 
+@Test func rainIsConvertedToMillimetersPerHour() throws {
+    let data = reply(.rain) { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 }
+    let field = try NASAFeed.decode(data, of: .rain, expecting: step)
+    let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
+    #expect(abs(Float(halves[0]) - 2) < 0.002 && abs(Float(halves[1]) - 150) < 0.1 && halves[2] == 0)
+    for bad in [Float(1e15), -1e-9, .infinity, .nan, 0.3] {
+        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain) { $0[5] = bad }, of: .rain, expecting: step) }
+    }
+}
+
+@Test func rainScaleIsLogarithmic() {
+    #expect(Species.rain.bottom == 0.1 && Species.rain.top == 30 && Species.rain.name == "Rain and snow")
+    // Equal ratios take equal lengths of the bar.
+    let a = salt_scale_position(SALT_LAYER_RAIN, 0.3), b = salt_scale_position(SALT_LAYER_RAIN, 3)
+    #expect(abs((b - a) - (salt_scale_position(SALT_LAYER_RAIN, 30) - b)) < 1e-6)
+    #expect(salt_scale_position(SALT_LAYER_RAIN, 0) == 0 && salt_scale_position(SALT_LAYER_RAIN, 200) == 1)
+    for value in [Float(0.1), 0.3, 1, 3, 10, 30] {
+        #expect(abs(salt_scale_value(SALT_LAYER_RAIN, salt_scale_position(SALT_LAYER_RAIN, value)) - value) < value * 1e-5)
+    }
+    var color = [Float](repeating: 1, count: 4)
+    salt_color(SALT_LAYER_RAIN, 0.05, &color)
+    #expect(color[3] == 0)
+}
+
+@Test func rainAsksItsOwnCollection() throws {
+    let das = "Attributes {\n    time {\n        String grads_size \"81\";\n        String grads_min \"22:30z30dec2026\";\n        String grads_step \"180mn\";\n    }\n}"
+    let catalog = try Catalog(das: das), served = ForecastRun(name: "20261231_00")!
+    let forecast = try NASAFeed.query(served.first, of: .rain, in: catalog, at: NASAFeed.address(of: served, for: .rain))
+    #expect(forecast.contains("/fcast/tavg3_2d_smp_Nx/tavg3_2d_smp_Nx.20261231_00.dods?prectot"))
+    #expect(try NASAFeed.query(served.first, of: .rain, in: catalog).contains("/assim/tavg3_2d_smp_Nx.dods?prectot"))
+}
+
+/// A downpour in one cell must not punch holes in the light rain around it.
+@MainActor @Test func aSharpPeakLeavesNoHoles() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(species: .rain, folder: folder)
+    let even = step, peaks = step.advanced(by: 1)
+    var cells = [Float16](repeating: 0.5, count: Int(SALT_CELLS))
+    try store.save(cells.withUnsafeBytes { Data($0) }, for: even)
+    for y in stride(from: 200, to: 520, by: 12) {
+        for x in stride(from: 0, to: Int(SALT_COLUMNS), by: 12) { cells[y * Int(SALT_COLUMNS) + x] = 80 }
+    }
+    try store.save(cells.withUnsafeBytes { Data($0) }, for: peaks)
+    let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 800, format: .bgra8Unorm)
+    let size = CGSize(width: 800, height: 800), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    func picture(_ at: ModelStep) -> Data {
+        let moment = Engine.Moment(species: .rain, phase: 0, longitude: 0, saltOpacity: 1, pair: (at, at, 0))
+        return painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+    }
+    // Green rises with the scale, all the way.
+    let after = picture(peaks), before = picture(even)
+    #expect(stride(from: 1, to: after.count, by: 4).allSatisfy { Int(after[$0]) >= Int(before[$0]) - 2 })
+}
+
 // MARK: Forecast
 
 private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step is 13:30 that day
@@ -740,7 +796,7 @@ private let run = ForecastRun(dayOf: step)   // starts 15 Dec 00 UTC, and step i
 @Test func eachRequestGoesToItsOwnDataset() throws {
     let das = "Attributes {\n    time {\n        String grads_size \"81\";\n        String grads_min \"22:30z30dec2026\";\n        String grads_step \"180mn\";\n    }\n}"
     let catalog = try Catalog(das: das), served = ForecastRun(name: "20261231_00")!
-    let forecast = try NASAFeed.query(served.first, of: .dust, in: catalog, at: NASAFeed.address(of: served))
+    let forecast = try NASAFeed.query(served.first, of: .dust, in: catalog, at: NASAFeed.address(of: served, for: .dust))
     #expect(forecast.contains("/fcast/tavg3_2d_aer_Nx/tavg3_2d_aer_Nx.20261231_00.dods?duexttau"))
     #expect(try NASAFeed.query(served.first, of: .salt, in: catalog).contains("/assim/tavg3_2d_aer_Nx.dods?ssexttau"))
 }
@@ -1276,7 +1332,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
 @Test func aSumAsksForEveryPart() throws {
     let das = "Attributes {\n    time {\n        String grads_size \"81\";\n        String grads_min \"22:30z30dec2026\";\n        String grads_step \"180mn\";\n    }\n}"
     let served = ForecastRun(name: "20261231_00")!
-    let query = try NASAFeed.query(served.first.advanced(by: 3), of: .carbon, in: Catalog(das: das), at: NASAFeed.address(of: served))
+    let query = try NASAFeed.query(served.first.advanced(by: 3), of: .carbon, in: Catalog(das: das), at: NASAFeed.address(of: served, for: .carbon))
     let part = "[3:3][0:720][0:1151]"
     #expect(query.removingPercentEncoding!.hasSuffix("20261231_00.dods?ocexttau\(part),bcexttau\(part),brexttau\(part)"))
 }

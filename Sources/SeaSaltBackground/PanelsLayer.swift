@@ -112,7 +112,7 @@ final class PanelsLayer: CALayer {
         cadence.string = first.cadence
         let words = isShared ? first.method.dropLast() + ["Assimilates total aerosol depth, not each kind alone"] : first.method
         for (line, words) in zip(method, words) { line.string = words }
-        shareName.string = "Globe above " + String(format: "%g", first.shareLevel) + (first == .vapor ? " kg/m²" : "")
+        shareName.string = "Globe above " + String(format: "%g", first.shareLevel) + first.shareUnit
         for (i, column) in columns.enumerated() {
             let right = Layout.labelWidth - (isShared && i == 0 ? 115 : 0)
             for text in [column.name, column.mean, column.peak, column.place, column.share] {

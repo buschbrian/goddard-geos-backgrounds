@@ -9,10 +9,12 @@ struct Layer {
     float beyond[3];         // linear color that values past the scale approach
     float beyondRate;        // how fast they approach it, per unit of the field
     float stops[6][4];       // evenly spaced straight-alpha sRGB
-    float limit = 50;        // larger values fail the data check
+    float limit = 50;        // larger values, after the factor, fail the data check
     float scaleBottom = 0;   // start of the color scale
-    bool linear = false;     // square-root otherwise
+    bool linear = false;     // square-root otherwise, unless logarithmic
     float coast = 0;         // how much coastlines darken the color, for a field that hides the land
+    bool logarithmic = false;   // needs scaleBottom above 0
+    float factor = 1;           // from the server's units to the shown ones
 };
 
 const Layer &layerInfo(SaltLayer layer);

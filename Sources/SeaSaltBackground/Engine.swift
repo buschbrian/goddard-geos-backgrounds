@@ -293,7 +293,7 @@ final class Updater {
         guard let newest = (track.pending ?? track.window)?.newest else { return true }
         defer { onChange() }
         do {
-            guard let (run, catalog) = try await NASAFeed.run(after: newest), let fields = store.forecast(run) else {
+            guard let (run, catalog) = try await NASAFeed.run(of: species, after: newest), let fields = store.forecast(run) else {
                 engine.forecastStatus = "No forecast to show yet"
                 return true
             }
@@ -303,7 +303,7 @@ final class Updater {
                 func addNext() {
                     guard !queue.isEmpty else { return }
                     let step = queue.removeFirst()
-                    group.addTask { await Download(step) { try await NASAFeed.field($0, of: species, in: catalog, at: NASAFeed.address(of: run)) } }
+                    group.addTask { await Download(step) { try await NASAFeed.field($0, of: species, in: catalog, at: NASAFeed.address(of: run, for: species)) } }
                 }
                 for _ in 0..<3 { addNext() }
                 engine.forecastStatus = "Loading the forecast"

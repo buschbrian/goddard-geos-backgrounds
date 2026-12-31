@@ -55,7 +55,7 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
 
         p += 8;
         for (size_t i = 0; i < SALT_CELLS; ++i, p += 4) {
-            const float value = std::bit_cast<float>(be32(p));
+            const float value = std::bit_cast<float>(be32(p)) * layerInfo(layer).factor;
             // The model's missing value is 1e15. A field with any hole is rejected, not patched.
             if (!std::isfinite(value) || value < 0.0f || value > layerInfo(layer).limit) return SALT_DECODE_BAD_VALUE;
             sum[i] += value;
@@ -82,12 +82,15 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
 
 float salt_scale_position(SaltLayer layer, float value) {
     const Layer &info = layerInfo(layer);
+    if (info.logarithmic)
+        return std::clamp(std::log(std::max(value, info.scaleBottom) / info.scaleBottom) / std::log(info.scaleTop / info.scaleBottom), 0.0f, 1.0f);
     const float t = std::clamp((value - info.scaleBottom) / (info.scaleTop - info.scaleBottom), 0.0f, 1.0f);
     return info.linear ? t : std::sqrt(t);
 }
 
 float salt_scale_value(SaltLayer layer, float position) {
     const Layer &info = layerInfo(layer);
+    if (info.logarithmic) return info.scaleBottom * std::pow(info.scaleTop / info.scaleBottom, position);
     const float t = info.linear ? position : position * position;
     return info.scaleBottom + (info.scaleTop - info.scaleBottom) * t;
 }
