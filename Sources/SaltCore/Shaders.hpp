@@ -37,7 +37,8 @@ constant float2 kGrid = float2(1152.0, 721.0);
 constant float kDistance = 6.0;   // camera distance in Earth radii
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
-static float sampleField(texture2d<float> field, float2 cell) {
+// Contrast above 0 also removes that share of a cubic B-spline blur of the same 4 by 4 values, for blended fields.
+static float sampleField(texture2d<float> field, float2 cell, float contrast) {
     constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float2 base = floor(cell - 0.5) + 0.5;
     float2 f = cell - base;
@@ -45,6 +46,11 @@ static float sampleField(texture2d<float> field, float2 cell) {
     float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 g = 1.0 - f;
+    w0 += contrast * (w0 - g * g * g / 6.0);
+    w1 += contrast * (w1 - (4.0 + f * f * (3.0 * f - 6.0)) / 6.0);
+    w2 += contrast * (w2 - (4.0 + g * g * (3.0 * g - 6.0)) / 6.0);
+    w3 += contrast * (w3 - f * f * f / 6.0);
     // Four gathers read the 16 texels themselves, so the weights are exact and there are 4 fetches, not 9.
     // Gather returns (left, below), (right, below), (right, above), (left, above), "below" being the later row.
     float2 lo = (base - 0.5) / kGrid, hi = (base + 1.5) / kGrid;
@@ -64,8 +70,11 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
     float s = u.mix, e = 1.0 - s;
     float whole = s * s * (3.0 - 2.0 * s), leave = 0.5 * s * e * e, reach = -0.5 * s * s * e;
-    // Halfway to an eased blend, so growth and decay do not switch rate abruptly at a field.
-    float blend = 0.5 * (s + whole);
+    // Mostly eased, so growth and decay barely switch rate at a field. Fully eased, they would pulse within each interval.
+    float blend = mix(s, whole, 0.75);
+    // Two fields never line up exactly, so their blend loses fine contrast and the picture would soften and snap back at
+    // every field. This gives back over half of what is lost: nothing at mix 0 and 1, most halfway.
+    float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
     for (int i = 0; i < taps; ++i) {
@@ -75,7 +84,9 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
         float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
+        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+        float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
+        sum += mix(sampleField(a, c - moved, contrast), sampleField(b, c + remain, contrast), blend);
     }
     return sum / float(taps);
 }
