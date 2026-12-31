@@ -74,9 +74,9 @@ struct SaltRenderer {
         MTL::Texture *a = hasSalt ? upload(slots, key(f.idA), f.fieldA, 2) : slots[0].texture.get();
         MTL::Texture *b = hasSalt ? upload(slots, key(f.idB), f.fieldB, 2) : slots[0].texture.get();
         const bool hasMotion = hasSalt && f.motion;
-        MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idA), f.motion, 4) : motionSlots[0].texture.get();
-        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idA - 1), f.motionBefore, 4) : motion;
-        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idB), f.motionAfter, 4) : motion;
+        MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idMotion), f.motion, 4) : motionSlots[0].texture.get();
+        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idBefore), f.motionBefore, 4) : motion;
+        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idAfter), f.motionAfter, 4) : motion;
         const float rad = float(M_PI) / 180.0f;
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,

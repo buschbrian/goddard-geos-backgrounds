@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--forecast]
 @MainActor
 func snapshot(_ all: [String]) throws {
     var arguments = all, species = Species.salt
@@ -10,11 +10,14 @@ func snapshot(_ all: [String]) throws {
         species = named
         arguments.removeSubrange(i...(i + 1))
     }
+    let forecast = arguments.contains("--forecast")
+    arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--forecast]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let store = try FieldStore(species: species, folder: arguments.count == 4 ? URL(filePath: arguments[3]) : FieldStore.defaultFolder(species))
-    let engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!)
+    let engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!, includesForecast: forecast)
+    if forecast, engine.window?.run == nil { throw SetupError(description: "No forecast run in that folder meets the analysis") }
     engine.seek(phase)
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.

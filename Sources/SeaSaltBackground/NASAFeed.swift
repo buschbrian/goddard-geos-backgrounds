@@ -14,6 +14,11 @@ struct Catalog: Equatable {
     let count: Int
     var newest: ModelStep { first.advanced(by: count - 1) }
 
+    /// The run starts when its name says, and has every field from the next one on.
+    func covers(_ run: ForecastRun, after analysis: ModelStep) -> Bool {
+        first == run.first && first <= analysis.advanced(by: 1) && newest >= analysis.advanced(by: FieldWindow.forecastCount)
+    }
+
     init(das: String, offset: Int = ModelStep.seconds / 2) throws {
         guard let block = das.firstMatch(of: /\n\s*time \{(.*?)\}/.dotMatchesNewlines())?.1,
               let size = block.firstMatch(of: /grads_size "(\d+)"/).flatMap({ Int($0.1) }), size > 0,
@@ -31,6 +36,9 @@ struct NASAFeed {
     static func base(_ species: Species) -> String {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
     }
+
+    private static let forecasts = "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/tavg3_2d_aer_Nx/tavg3_2d_aer_Nx."
+    static func address(of run: ForecastRun) -> String { forecasts + run.name }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -55,12 +63,29 @@ struct NASAFeed {
         try Catalog(das: String(decoding: await get(base(species) + ".das", timeout: 25), as: UTF8.self), offset: species.timeOffset)
     }
 
-    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog) async throws -> Data {
+    /// The newest run that covers the 5 days after an analysis field. Nil if NASA has none yet.
+    static func run(after newest: ModelStep, now: Date = .now) async throws -> (ForecastRun, Catalog)? {
+        let today = ModelStep(index: Int(now.timeIntervalSince1970) / ModelStep.seconds)
+        for daysAgo in 0...3 {
+            let run = ForecastRun(dayOf: today.advanced(by: -8 * daysAgo))
+            // A run that is not there answers with an error page, which is not a catalog.
+            let page = String(decoding: try await get(address(of: run) + ".das", timeout: 25), as: UTF8.self)
+            if let catalog = try? Catalog(das: page), catalog.covers(run, after: newest) { return (run, catalog) }
+        }
+        return nil
+    }
+
+    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
+        try decode(await get(query(step, of: species, in: catalog, at: address)), of: species, expecting: step)
+    }
+
+    /// address is a forecast run's. Without one, the analysis.
+    static func query(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) throws -> String {
         let t = catalog.first.distance(to: step)
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
         let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
-        return try decode(await get(base(species) + ".dods" + query), of: species, expecting: step)
+        return (address ?? base(species)) + ".dods" + query
     }
 
     /// Rejects a field unless its grid, values and own timestamp are all as expected.

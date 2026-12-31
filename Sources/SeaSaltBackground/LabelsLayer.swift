@@ -22,6 +22,10 @@ final class LabelsLayer: CALayer {
     private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
+    /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
+    private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer()
+    private var window: FieldWindow?
+    private var drawnTo: CGFloat?
     private let title = CATextLayer(), scaleNote = CATextLayer(), bar = CAGradientLayer()
     private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
     private var timeline = CGRect.zero
@@ -30,6 +34,7 @@ final class LabelsLayer: CALayer {
     private let pixelsPerPoint: CGFloat
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
+    private static let experimental = "Experimental forecast, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static let shownCredit = [
         "GEOS-FP: Global Modeling and Assimilation Office,",
@@ -49,6 +54,8 @@ final class LabelsLayer: CALayer {
         style(date, 13, .medium, 0.92, .left)
         style(first, 11, .regular, 0.75, .left)
         style(last, 11, .regular, 0.75, .right)
+        style(markDate, 11, .regular, 0.75, .center)
+        style(run, 11, .medium, 0.85, .left)
         style(credit, 10, .regular, 0.72, .left)
         style(note, 11, .regular, 0.72, .left)
         style(title, 12, .medium, 0.9, .left)
@@ -62,7 +69,14 @@ final class LabelsLayer: CALayer {
         }
         track.backgroundColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.22)
         knob.cornerRadius = 3.5
-        [track, fill, knob].forEach(addSublayer)
+        for dashed in [ahead, aheadFill] {
+            dashed.lineWidth = 2
+            dashed.lineDashPattern = [4, 3]
+            dashed.contentsScale = pixelsPerPoint
+        }
+        ahead.strokeColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.5)
+        mark.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.9)
+        [track, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
 
         bar.startPoint = CGPoint(x: 0, y: 0.5)
         bar.endPoint = CGPoint(x: 1, y: 0.5)
@@ -79,6 +93,8 @@ final class LabelsLayer: CALayer {
         title.string = species.title
         scaleNote.string = species.scaleNote
         fill.backgroundColor = species.color(at: 0.8, alpha: 0.75)
+        aheadFill.strokeColor = species.color(at: 1, alpha: 0.9)
+        knob.borderColor = species.color(at: 1, alpha: 1)
         knob.backgroundColor = species.color(at: 1, alpha: 1)
 
         let stops = 48
@@ -123,7 +139,8 @@ final class LabelsLayer: CALayer {
         let l = layout.timeline, r = layout.scale
         timeline = l
         date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 18)
-        track.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
+        run.frame = CGRect(x: l.minX, y: l.minY + 62, width: l.width, height: 15)
+        divide()
         first.frame = CGRect(x: l.minX, y: l.minY + 15, width: 100, height: 15)
         last.frame = CGRect(x: l.maxX - 100, y: l.minY + 15, width: 100, height: 15)
         isFull = layout.sources != nil
@@ -149,23 +166,57 @@ final class LabelsLayer: CALayer {
         CATransaction.commit()
     }
 
+    /// Solid for the analysis, dashed for the forecast.
+    private func divide() {
+        let l = timeline, end = l.width * (window?.boundary ?? 1)
+        track.frame = CGRect(x: l.minX, y: l.minY + 34, width: end, height: 2)
+        let hidden = window?.run == nil
+        for layer in [ahead, aheadFill, mark, markDate] { layer.isHidden = hidden }
+        guard !hidden else { return }
+        for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + 34, width: l.width - end, height: 2) }
+        ahead.path = Self.dash(l.width - end)
+        mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + 31, width: 1.5, height: 12)
+        markDate.frame = CGRect(x: l.minX + end - 30, y: l.minY + 15, width: 60, height: 15)
+    }
+
+    private static func dash(_ width: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 3, y: 1))
+        p.addLine(to: CGPoint(x: max(width, 3), y: 1))
+        return p
+    }
+
     func update(_ moment: Engine.Moment, status: String?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if moment.species != species { show(moment.species) }
+        if moment.window != window {
+            window = moment.window
+            divide()
+            drawnTo = nil
+        }
         func set(_ layer: CATextLayer, _ text: String) {
             if layer.string as? String != text { layer.string = text }
         }
-        set(date, moment.label ?? "Waiting for NASA data")
+        let forecast = moment.run != nil
+        set(date, (forecast ? "Forecast for " : "") + (moment.label ?? "Waiting for NASA data"))
+        set(run, moment.run.map { "Forecast run started \($0.label)" } ?? "")
+        set(markDate, moment.window?.newest.dayLabel ?? "")
         set(first, moment.window?.oldest.dayLabel ?? "")
-        set(last, moment.window?.newest.dayLabel ?? "")
+        set(last, moment.window?.last.dayLabel ?? "")
         set(credit, Self.shortCredit)
-        set(note, status ?? Self.estimate)
+        set(note, forecast ? Self.experimental : status ?? Self.estimate)
         let x = timeline.width * moment.phase
         // Whole half-points keep this from redrawing on every frame.
         let snapped = (x * 2).rounded() / 2
-        if fill.frame.width != snapped || fill.frame.minX != timeline.minX {
-            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: snapped, height: 2)
+        if drawnTo != snapped || fill.frame.minX != timeline.minX {
+            drawnTo = snapped
+            let end = track.frame.width
+            fill.frame = CGRect(x: timeline.minX, y: timeline.minY + 34, width: min(snapped, end), height: 2)
+            aheadFill.path = Self.dash(snapped - end)
+            // Hollow in the forecast.
+            knob.borderWidth = forecast ? 1.5 : 0
+            knob.backgroundColor = forecast ? .black : moment.species.color(at: 1, alpha: 1)
             knob.frame = CGRect(x: timeline.minX + snapped - 3.5, y: timeline.minY + 31.5, width: 7, height: 7)
         }
         CATransaction.commit()

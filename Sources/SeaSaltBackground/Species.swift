@@ -17,6 +17,9 @@ enum Species: String, CaseIterable, Sendable {
     /// Seconds after 00:00 UTC of the first field each day: the middle of a 3-hour average, or an instant.
     var timeOffset: Int { self == .vapor ? 0 : 5_400 }
 
+    /// The forecast code follows the aerosol collection's clock.
+    var hasForecast: Bool { self != .vapor }
+
     /// Salt keeps the folder it had before there were other layers.
     var folderName: String { self == .salt ? "fields" : rawValue }
     var name: String {
