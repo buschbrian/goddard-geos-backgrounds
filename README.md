@@ -25,7 +25,7 @@ To remove the app, quit it, then delete it and `~/Library/Application Support/Se
 
 ## What it shows
 
-- **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 136 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
+- **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 240 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
 - **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view and in salt and dust together. They come from the Black Marble picture, without islands and lakes under about 4,000 square km.
 - **Carbon aerosols:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. In the model, brown carbon is mainly fire smoke, organic carbon is mostly from pollution and plants, and black carbon comes from both fires and fuel. Choose it from Layers in the menu. Its 30 days are about 2.4 GB.
 - **Sulfate and nitrate:** `SUEXTTAU` plus `NIEXTTAU` from the same collection, on a square-root scale from 0 to 0.75. Both come from people and from nature. Its 30 days are about 1.6 GB.
@@ -137,7 +137,7 @@ The last number is the point in the loop, from 0 to 1. Add `--forecast` to inclu
 | Data acknowledgement wording | [GMAO near-real-time data products](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) |
 | Lights image credit | [Night Light Maps Open Up New Applications](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/) |
 
-The window of 136 fields and the 40 forecast fields are this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
+The window of 240 fields and the 40 forecast fields are this app's choice. The statistics are this app's own, not NASA products. This app is not made or endorsed by NASA.
 
 ## Credit and license
 
