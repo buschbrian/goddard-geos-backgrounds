@@ -11,6 +11,7 @@ case ${1:-salt} in
     carbon) variable=ocexttau,bcexttau,brexttau folder=carbon ;;
     sulfate-nitrate) variable=suexttau,niexttau folder=sulfate-nitrate ;;
     all-aerosols) variable=totexttau folder=all-aerosols ;;
-    *) echo "Layers: salt, dust, vapor, carbon, sulfate-nitrate, all-aerosols"; exit 1 ;;
+    rain) variable=prectot folder=rain ;;
+    *) echo "Layers: salt, dust, vapor, carbon, sulfate-nitrate, all-aerosols, rain"; exit 1 ;;
 esac
 build/holdout $variable ~/Library/Application\ Support/SeaSaltBackground/$folder/*.f16

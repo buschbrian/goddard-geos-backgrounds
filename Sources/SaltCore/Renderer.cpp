@@ -149,7 +149,7 @@ struct SaltRenderer {
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
-                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, layer.linear ? 1.0f : 0.0f, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, f.scaleTop > 0 ? 1.0f : 0.0f};
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, layer.logarithmic ? 2.0f : layer.linear ? 1.0f : 0.0f, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, f.scaleTop > 0 ? 1.0f : 0.0f};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);

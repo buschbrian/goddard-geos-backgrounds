@@ -37,8 +37,9 @@ struct NASAFeed {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
     }
 
-    private static let forecasts = "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/tavg3_2d_aer_Nx/tavg3_2d_aer_Nx."
-    static func address(of run: ForecastRun) -> String { forecasts + run.name }
+    static func address(of run: ForecastRun, for species: Species) -> String {
+        "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/\(species.collection)/\(species.collection).\(run.name)"
+    }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -64,12 +65,12 @@ struct NASAFeed {
     }
 
     /// The newest run that covers the 5 days after an analysis field. Nil if NASA has none yet.
-    static func run(after newest: ModelStep, now: Date = .now) async throws -> (ForecastRun, Catalog)? {
+    static func run(of species: Species, after newest: ModelStep, now: Date = .now) async throws -> (ForecastRun, Catalog)? {
         let today = ModelStep(index: Int(now.timeIntervalSince1970) / ModelStep.seconds)
         for daysAgo in 0...3 {
             let run = ForecastRun(dayOf: today.advanced(by: -8 * daysAgo))
             // A run that is not there answers with an error page, which is not a catalog.
-            let page = String(decoding: try await get(address(of: run) + ".das", timeout: 25), as: UTF8.self)
+            let page = String(decoding: try await get(address(of: run, for: species) + ".das", timeout: 25), as: UTF8.self)
             if let catalog = try? Catalog(das: page), catalog.covers(run, after: newest) { return (run, catalog) }
         }
         return nil

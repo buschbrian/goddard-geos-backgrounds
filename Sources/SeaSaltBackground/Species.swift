@@ -4,7 +4,7 @@ import SaltCore
 
 /// One kind of field and the words that go with it. Its variable, scale and colors are in Layers.cpp.
 enum Species: String, CaseIterable, Sendable {
-    case salt, dust, vapor, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols"
+    case salt, dust, vapor, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", rain
 
     var core: SaltLayer {
         switch self {
@@ -14,17 +14,18 @@ enum Species: String, CaseIterable, Sendable {
         case .carbon: SALT_LAYER_CARBON
         case .sulfateNitrate: SALT_LAYER_SULFATE_NITRATE
         case .allAerosols: SALT_LAYER_ALL_AEROSOLS
+        case .rain: SALT_LAYER_RAIN
         }
     }
     var variable: String { String(cString: salt_layer_variable(core)) }
     var top: Float { salt_layer_top(core) }
     var bottom: Float { salt_layer_bottom(core) }
 
-    var collection: String { self == .vapor ? "inst3_2d_asm_Nx" : "tavg3_2d_aer_Nx" }
+    var collection: String { self == .vapor ? "inst3_2d_asm_Nx" : self == .rain ? "tavg3_2d_smp_Nx" : "tavg3_2d_aer_Nx" }
     /// Seconds after 00:00 UTC of the first field each day: the middle of a 3-hour average, or an instant.
     var timeOffset: Int { self == .vapor ? 0 : 5_400 }
 
-    /// The forecast code follows the aerosol collection's clock.
+    /// The forecast code follows the clock of the 3-hour averages.
     var hasForecast: Bool { self != .vapor }
 
     /// Salt keeps the folder it had before there were other layers.
@@ -38,6 +39,7 @@ enum Species: String, CaseIterable, Sendable {
         case .carbon: "Carbon"
         case .sulfateNitrate: "Sulfate and nitrate"
         case .allAerosols: "All aerosols"
+        case .rain: "Rain and snow"
         }
     }
     var title: String {
@@ -45,21 +47,34 @@ enum Species: String, CaseIterable, Sendable {
         case .vapor: "Total water vapor in the air column (kg/m²)"
         case .sulfateNitrate: "\(name) optical depth (dimensionless)"
         case .allAerosols: "Total aerosol optical depth (dimensionless)"
+        case .rain: "Rain and snow (mm per hour)"
         default: "\(name) aerosol optical depth (dimensionless)"
         }
     }
     var scaleNote: String {
-        self == .vapor ? "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²" : "Fixed square-root scale, optical depth at 550 nm"
+        switch self {
+        case .vapor: "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²"
+        case .rain: "Fixed logarithmic scale, clear below \(String(format: "%g", bottom)) mm/h"
+        default: "Fixed square-root scale, optical depth at 550 nm"
+        }
     }
     /// The variable, wavelength or units, and cadence lines of the data panel.
     var variableNote: String {
         let parts = variable.uppercased().split(separator: ",")
         if parts.count > 1 { return parts.joined(separator: " + ") }
+        if self == .rain { return "\(parts[0]), total precipitation" }
         return "\(parts[0]), " + (self == .vapor ? "total water vapor" : self == .allAerosols ? "total optical depth" : "\(name.lowercased()) optical depth")
     }
-    var measure: (label: String, value: String) { self == .vapor ? ("Units", "kg/m² of air column") : ("Wavelength", "550 nm") }
+    var measure: (label: String, value: String) {
+        switch self {
+        case .vapor: ("Units", "kg/m² of air column")
+        case .rain: ("Units", "mm of water per hour")
+        default: ("Wavelength", "550 nm")
+        }
+    }
     var cadence: String { self == .vapor ? "3-hourly instants" : "3-hourly time averages" }
     var method: [String] {
+        if self == .rain { return ["Weather: hybrid 4D-EnVar data assimilation", "Rain and snow are made by the model", "Model grid ~12.5 km"] }
         let assimilated = switch self {
         case .allAerosols: "Assimilates observations of this total"
         case .sulfateNitrate: "Assimilates total aerosol depth, not these alone"
@@ -70,9 +85,10 @@ enum Species: String, CaseIterable, Sendable {
             : ["Aerosols: GOCART-2G module, ~12.5 km model grid", assimilated])
     }
     /// Statistics count the share of the globe above this.
-    var shareLevel: Float { self == .vapor ? 40 : 0.1 }
-    func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : "%.4f", value) }
-    func peak(_ value: Float) -> String { String(format: self == .vapor ? "%.1f" : "%.3f", value) }
+    var shareLevel: Float { self == .vapor ? 40 : self == .rain ? 1 : 0.1 }
+    var shareUnit: String { self == .vapor ? " kg/m²" : self == .rain ? " mm/h" : "" }
+    func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : self == .rain ? "%.3f" : "%.4f", value) }
+    func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? "%.1f" : "%.3f", value) }
     /// The layer's own scale color, for lines and marks.
     func color(at position: Float, alpha: CGFloat) -> CGColor {
         var c = [Float](repeating: 0, count: 4)
@@ -87,6 +103,7 @@ enum Species: String, CaseIterable, Sendable {
         case .vapor: [15, 30, 40, 50, 60, 70]
         case .sulfateNitrate: [0, 0.05, 0.1, 0.2, 0.4, 0.75]
         case .allAerosols: [0, 0.1, 0.25, 0.5, 1, 1.5]
+        case .rain: [0.1, 0.3, 1, 3, 10, 30]
         }
     }
 
@@ -98,7 +115,7 @@ enum Species: String, CaseIterable, Sendable {
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
 enum Show: String, CaseIterable {
-    case salt, dust, vapor, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", together, turns
+    case salt, dust, vapor, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", rain, together, turns
 
     var species: [Species] {
         switch self {
