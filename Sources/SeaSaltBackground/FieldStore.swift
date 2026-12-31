@@ -109,7 +109,7 @@ final class FieldStore {
         return data
     }
 
-    /// When this layer was last on screen. A layer from before this was kept counts from now.
+    /// When this layer was last on screen. One without the mark yet counts from now.
     var lastShown: Date {
         let file = folder.appending(path: Self.shownMark)
         if let date = try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate] as? Date { return date }

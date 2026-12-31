@@ -13,7 +13,7 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
     ./make-app.sh
     open "build/Goddard GEOS Backgrounds.app"
 
-The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it checks for new data each hour. No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
+The first run downloads about 450 MB from NASA's public server, which took about six minutes in testing. The globe appears right away and the data follows as fields arrive. After that it keeps itself current, as described [below](#how-it-stays-current). No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
@@ -52,6 +52,17 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 - **Water vapor:** no forecast yet. It comes from another collection on another clock.
 - **Download:** about 130 MB for each layer, 260 MB for sulfate and nitrate, or 400 MB for carbon, when a new run arrives, once a day, and then one 3 MB field for each new analysis field.
 
+## How it stays current
+
+- **When NASA has new fields:** GEOS-FP analyses come in sets of 6 hours, two fields for each layer, four times a day. From December 21 to 31, 2026 the files usually appeared at about 02:45, 10:45, 14:35 and 21:25 UTC, 7 to 12 hours after the middle of the time they describe. Holidays and faults made some of them hours later. The 00 UTC forecast was usually complete by 09:50.
+- **When the app checks:** when the next fields are due, then every 15 minutes until they arrive, and hourly once they are 3 hours late. It never waits more than 3 hours, and it checks when the Mac wakes or the network returns. A check reads one small page for each layer. After a failure it tries again after 1, 2, 4 and 8 minutes, then every 15.
+- **What it downloads:** only fields that are not here, a few at a time, so stopping partway loses nothing. One field is 3.3 MB for each variable the layer sums, so a day is about 27 MB for most layers, 53 MB for sulfate and nitrate and 80 MB for carbon.
+- **Other layers:** a layer that is already downloaded stays current behind the one on screen, until it has not been shown for 17 days. With every layer downloaded that is about 270 MB a day in all. Forecasts load only for the layer on screen.
+- **Networks and space:** nothing is downloaded over a phone hotspot or in Low Data Mode, or when less than 1 GB would stay free on the disk.
+- **When NASA has no good field:** a field that fails its check is tried three times, then after 1, 2, 4 hours and so on, and at least once a day. The layer fades there, and newer days go on.
+
+NASA's Earthdata services do not offer these fields as of December 31, 2026. NASA's [catalog entry for GEOS FP](https://cmr.earthdata.nasa.gov/search/concepts/C1634094157-NCCS.html) lists no files and points to the same center's portal, and the [File Specification](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf) says GEOS FP is not distributed from the GES DISC.
+
 ## How far to trust it
 
 - This is model output, not a measurement.
@@ -82,7 +93,7 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 ### Layers
 
-The menu's Layers list picks sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, rain and snow, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only when it is chosen: about 450 MB the first time (900 MB for sulfate and nitrate, which has two variables, and 1.4 GB for carbon, which has three), and about 225 MB of disk per layer. Taking turns loads every layer, about 4.5 GB.
+The menu's Layers list picks sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, rain and snow, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only once it is chosen: about 450 MB the first time (900 MB for sulfate and nitrate, which has two variables, and 1.4 GB for carbon, which has three), and about 225 MB of disk per layer. Taking turns loads every layer, about 4.5 GB.
 
 ![Four globes: sea salt in neon blue, water vapor from blue to yellow, carbon from purple to yellow with outlined coasts, and sea salt in teal and navy on a cream page.](docs/looks.jpg)
 
