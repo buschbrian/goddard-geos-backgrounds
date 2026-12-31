@@ -32,7 +32,7 @@ final class Engine {
     /// Movement across the pair, and across the intervals on both sides, which only bend the path.
     struct Path { let before: NSData?, across: NSData?, after: NSData? }
 
-    private let tracks: [Species: Track]
+    private var tracks: [Species: Track]
     /// On screen now: one layer, or two at the same time.
     private(set) var layers: [Species]
     var species: Species { layers[0] }
@@ -46,6 +46,8 @@ final class Engine {
 
     var secondsPerTurn = 240.0
     var paused = false
+    /// Off keeps the globe still while the data goes on.
+    var turnsGlobe = true
     /// About what is on screen.
     var status: String? { layers.lazy.compactMap { self.tracks[$0]!.status }.first }
     /// About every layer in use.
@@ -234,6 +236,32 @@ final class Engine {
         opacity = 1
     }
 
+    /// From the menu, to a place in the loop. The globe stays where it is and the layer fades in there.
+    func jump(to place: Double) {
+        turned += (phase - place) * span
+        phase = place
+        opacity = 0
+        settle()
+        prepareMotion(of: layers, at: phase)
+    }
+    /// Just past the faded edge, so that a paused loop is not blank.
+    func jumpToStart() { jump(to: 0.01 / span) }
+    /// The last 24 hours of analysis. A forecast comes after them.
+    func jumpToNewestDay() {
+        guard let window else { return }
+        jump(to: Double(FieldWindow.count - 1 - 8) / Double(window.intervals))
+    }
+
+    /// Deletes a layer's data, forecasts included. Does nothing to a layer in use.
+    func remove(_ species: Species) throws {
+        guard !show.species.contains(species), !layers.contains(species) else { return }
+        let folder = self[species].store.folder
+        let result = Result { try FileManager.default.removeItem(at: folder) }
+        // Reads the folder again, whatever is left in it.
+        tracks[species] = Track(store: try FieldStore(species: species, folder: folder), includesForecast: includesForecast)
+        try result.get()
+    }
+
     /// The layer after this one, if it has its data.
     private var next: [Species] {
         if show == .together { return show.species }
@@ -281,8 +309,11 @@ final class Engine {
             captions = 1
         } else {
             let pace = pace
+            let before = phase
             phase = max(phase + elapsed * pace / (secondsPerTurn * span), 0)
-            if pace < 1 { turned = (turned + elapsed * (1 - pace) / secondsPerTurn).truncatingRemainder(dividingBy: 1) }
+            if !turnsGlobe {
+                turned -= (phase - before) * span
+            } else if pace < 1 { turned = (turned + elapsed * (1 - pace) / secondsPerTurn).truncatingRemainder(dividingBy: 1) }
             if phase >= 1 {
                 phase -= 1
                 turned = (turned + span).truncatingRemainder(dividingBy: 1)
@@ -336,7 +367,7 @@ final class Updater {
     private var task: Task<Void, Never>?
     private var nap: Task<Void, Never>?
     private var work: Task<Bool, Never>?
-    private var loading: Species?
+    private(set) var loading: Species?
     private var choices = 0
     private var lastSuccess: ContinuousClock.Instant?
     var onChange: () -> Void = {}

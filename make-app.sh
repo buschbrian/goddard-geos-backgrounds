@@ -10,5 +10,14 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/SeaSaltBackground" "$app/Contents/MacOS/"
 cp Resources/black-marble-2016.jpg "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
+# Every size Finder and Spotlight ask for, from one picture.
+icons=$(mktemp -d)/AppIcon.iconset
+trap 'rm -rf "${icons:h}"' EXIT
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+  sips -z $size $size Resources/AppIcon.png --out "$icons/icon_${size}x$size.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$app"
 echo "Built $PWD/$app"

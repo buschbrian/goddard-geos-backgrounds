@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
-func snapshot(_ all: [String]) throws {
+func snapshot(_ all: [String], asIcon: Bool = false) throws {
     var arguments = all, show = Show.salt
     if let i = arguments.firstIndex(of: "--layer") {
         guard i + 1 < arguments.count, let named = Show(rawValue: arguments[i + 1]), named != .turns else { throw SetupError(description: "Layers: " + Show.allCases.filter { $0 != .turns }.map(\.rawValue).joined(separator: ", ")) }
@@ -21,6 +21,11 @@ func snapshot(_ all: [String]) throws {
         return named
     }
     let style = Style(theme: try option("--theme", .night), palette: try option("--colors", .byLayer), globe: try option("--globe", .lights), tilt: try option("--from", .south))
+    if asIcon {
+        guard arguments.count == 4, show.species.count == 1, let phase = Double(arguments[1]), let longitude = Double(arguments[2])
+        else { throw SetupError(description: "Usage: --icon out.png PHASE LONGITUDE FIELDS [--layer NAME] [the look options of --snapshot]") }
+        return try drawIcon(to: URL(filePath: arguments[0]), folder: URL(filePath: arguments[3]), species: show.species[0], phase: phase, longitude: longitude, style: style)
+    }
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
@@ -59,16 +64,37 @@ func snapshot(_ all: [String]) throws {
     guard CGImageDestinationFinalize(out) else { throw SetupError(description: "The snapshot was not saved") }
 }
 
+/// SeaSaltBackground --quit APP
+/// Asks the copy running from that place to quit, as its menu does, and waits up to 10 seconds. Leaves every other copy and app alone.
+/// Without a copy running there it says so. Used by install.sh.
+@MainActor
+func quitCopy(at app: URL) throws {
+    guard let copy = App.others().first(where: { $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path }) else {
+        return print("not running")
+    }
+    copy.terminate()
+    let end = Date(timeIntervalSinceNow: 10)
+    while kill(copy.processIdentifier, 0) == 0 {
+        guard Date.now < end else { throw SetupError(description: "The app is still open. Quit it from its menu, then try again") }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+    }
+    print("quit")
+}
+
 MainActor.assumeIsolated {
     let arguments = CommandLine.arguments.dropFirst()
-    if arguments.first == "--snapshot" {
-        do { try snapshot(Array(arguments.dropFirst())) } catch {
+    let jobs: [String: ([String]) throws -> Void] = [
+        "--snapshot": { try snapshot($0) }, "--icon": { try snapshot($0, asIcon: true) },
+        "--quit": { try quitCopy(at: URL(filePath: $0.first ?? "")) },
+    ]
+    if let job = arguments.first.flatMap({ jobs[$0] }) {
+        do { try job(Array(arguments.dropFirst())) } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             exit(1)
         }
         exit(0)
     }
-    if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 { exit(0) }
+    if !App.others().isEmpty { exit(0) }
     let app = NSApplication.shared
     let delegate = App()
     app.delegate = delegate
