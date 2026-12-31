@@ -59,8 +59,8 @@ final class Track {
     func offer(_ next: FieldWindow) -> Bool {
         let next = complete(next)
         guard next != window else { pending = nil; return false }
-        let holes = window.map { store.missing(in: $0).count } ?? .max
-        if holes > Self.holesAllowed, next.newest != window?.newest, store.missing(in: next).count <= holes {
+        // Downloads go only to the newest days, so a first load must follow them there or it never ends.
+        if isFilling, next.newest != window?.newest {
             window = next
             pending = nil
             return true

@@ -119,11 +119,21 @@ final class Engine {
     private var shownTracks: [Track] { layers.map { tracks[$0]! } }
     private var isFilling: Bool { shownTracks.contains(where: \.isFilling) }
 
-    /// Both fields of an interval are here, or will not come.
-    private func isHere(_ i: Int, in window: FieldWindow, orFailed: Bool) -> Bool {
+    /// Both fields of an interval are here. With orFailed, or NASA would not give them. A run is used only with a few forecast fields missing.
+    private func isHere(_ i: Int, in window: FieldWindow, orFailed: Bool = false) -> Bool {
         [i, i + 1].map(window.oldest.advanced(by:)).allSatisfy { step in
-            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && $0.failed.contains(step) }
+            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && (step > window.newest || $0.failed.contains(step)) }
         }
+    }
+
+    /// The loop passes a gap only when there is something on the other side.
+    private func isPassable(_ i: Int, in window: FieldWindow) -> Bool {
+        let n = window.intervals
+        for j in i..<i + n {
+            if isHere(j % n, in: window) { return true }
+            if !isHere(j % n, in: window, orFailed: true) { return false }
+        }
+        return false
     }
 
     /// How fast the date moves, where 1 is the chosen speed. During a first load it eases down to the pace at which fields arrive
@@ -133,7 +143,7 @@ final class Engine {
         guard let window else { return 0 }
         let n = window.intervals, position = phase * Double(n), i = min(Int(position), n - 1)
         // The ends of the loop are faded, so its start must be here before it goes into them.
-        func canPlay(_ i: Int) -> Bool { ([i % n] + (i % n >= n - 2 ? [0, 1, 2] : [])).allSatisfy { isHere($0, in: window, orFailed: true) } }
+        func canPlay(_ i: Int) -> Bool { ([i % n] + (i % n >= n - 2 ? [0, 1, 2] : [])).allSatisfy { isPassable($0, in: window) } }
         let ahead = (0...Self.ease).first { !canPlay(i + $0) } ?? Self.ease + 1
         return min(max(Double(ahead) - (position - Double(i)), 0) / Double(Self.ease), 1)
     }
@@ -143,8 +153,8 @@ final class Engine {
     private func settle() {
         guard isFilling, let window else { return }
         let n = window.intervals, i = min(Int(phase * Double(n)), n - 1), old = phase
-        if i < n - 2, (i...max(i, 2)).allSatisfy({ isHere($0, in: window, orFailed: false) }) { return }
-        let here = (0..<n).lazy.map { (i + $0) % n }.first { (2..<n - 2).contains($0) && self.isHere($0, in: window, orFailed: false) }
+        if i < n - 2, (i...max(i, 2)).allSatisfy({ isHere($0, in: window) }) { return }
+        let here = (0..<n).lazy.map { (i + $0) % n }.first { (2..<n - 2).contains($0) && self.isHere($0, in: window) }
         phase = (Double(here ?? min(max(i, 2), n - 3)) + 0.001) / Double(n)
         turned += (old - phase) * span
     }
@@ -204,7 +214,7 @@ final class Engine {
         // During a first load the same field stays on screen, if the new days have it.
         if wasFilling, let before, let window {
             let pair = before.bracket(at: phase), i = window.oldest.distance(to: pair.a), n = window.intervals
-            if (2..<n - 2).contains(i), isHere(i, in: window, orFailed: false) {
+            if (2..<n - 2).contains(i), isHere(i, in: window) {
                 phase = (Double(i) + pair.mix) / Double(n)
                 turned = (turned + position - phase * span).truncatingRemainder(dividingBy: 1)
                 return
@@ -258,6 +268,8 @@ final class Engine {
         let gap = now - (lastTime ?? now)
         let elapsed = gap > 0.25 ? 1.0 / 60 : max(gap, -0.05)
         lastTime = now
+        // Left in a gap, as after an outage, the loop goes on from what is here.
+        if isFilling, !paused, wanted == nil, opacity < 0.01 { settle() }
         captions += ((wanted == nil ? 1 : 0) - captions) * (1 - exp(-max(elapsed, 0) * 8))
         if wanted != nil || leaving, paused || opacity < 0.01 && (wanted == nil || captions < 0.01) {
             keepingDate { change(to: wanted ?? layers) }
