@@ -37,6 +37,8 @@ final class LabelsLayer: CALayer {
     private var species: [Species] = []
     private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat
+    /// The globe's dark ocean, which the color bars are drawn over.
+    static let under: [Float] = [0.04, 0.05, 0.11]
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
     private static let experimental = "Experimental forecast, for research. Motion is estimated."
@@ -126,8 +128,7 @@ final class LabelsLayer: CALayer {
                 let t = Float(i) / Float(stops)
                 var c = [Float](repeating: 0, count: 4)
                 salt_color(species.core, salt_scale_value(species.core, t), &c)
-                let under: [Float] = [0.04, 0.05, 0.11]
-                let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
+                let mixed = (0..<3).map { k in CGFloat(encoded(linear(Self.under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
                 return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
             }
         }

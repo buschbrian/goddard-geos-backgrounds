@@ -20,6 +20,8 @@ struct Layout {
     let data: CGRect?
     let statistics: CGRect?
     let method: CGRect?
+    /// Beside the middle of the globe, at the edges of the screen, where there is room.
+    let flanks: (left: CGRect, right: CGRect)?
 
     /// A second color bar makes the scale this much taller and moves what is above it up.
     static let barHeight: CGFloat = 17
@@ -94,5 +96,11 @@ struct Layout {
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
+
+        let size = CGSize(width: 190, height: 116), y = area.midY / zoom - size.height / 2
+        let left = CGRect(origin: CGPoint(x: timeline.minX, y: y), size: size)
+        let right = CGRect(origin: CGPoint(x: scale.maxX - size.width, y: y), size: size)
+        let others = [sources, data, statistics, method?.insetBy(dx: 0, dy: -Self.barHeight - 54)].compactMap { $0?.insetBy(dx: 0, dy: -16) }
+        flanks = best != nil && clears([left, right], zoom) && !others.contains { $0.intersects(left) || $0.intersects(right) } ? (left, right) : nil
     }
 }
