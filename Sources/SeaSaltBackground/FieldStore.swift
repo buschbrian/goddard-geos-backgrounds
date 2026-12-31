@@ -16,6 +16,11 @@ final class FieldStore {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
+            // What was being saved when the app was stopped. Another copy of the app may be saving one from just now.
+            if url.lastPathComponent.contains(".f16.sb-"),
+               let date = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.modificationDate] as? Date, date.timeIntervalSinceNow < -3600 {
+                try? FileManager.default.removeItem(at: url)
+            }
             guard let step = Self.step(for: url, offset: species.timeOffset),
                   try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == Self.fileSize else { continue }
             available.insert(step)
@@ -103,6 +108,16 @@ final class FieldStore {
         if open.count > 6 { open.removeFirst() }
         return data
     }
+
+    /// When this layer was last on screen. A layer from before this was kept counts from now.
+    var lastShown: Date {
+        let file = folder.appending(path: Self.shownMark)
+        if let date = try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate] as? Date { return date }
+        markShown()
+        return .now
+    }
+    func markShown() { try? Data().write(to: folder.appending(path: Self.shownMark)) }
+    private static let shownMark = "last-shown"
 
     func missing(in window: FieldWindow) -> [ModelStep] {
         window.steps.filter { !available.contains($0) }

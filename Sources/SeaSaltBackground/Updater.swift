@@ -1,5 +1,19 @@
 import Foundation
 
+/// How current one layer is, for the menu.
+struct Freshness: Equatable {
+    /// The newest analysis field on this Mac.
+    var newest: ModelStep?
+    /// Fields on this Mac, of the 136 in the newest 17 days.
+    var here: Int
+    /// When NASA last answered about this layer, since the app started.
+    var checked: Date?
+    /// Nil for a layer that is not kept current, and while a check is under way.
+    var next: Date?
+    /// One plain sentence without a period.
+    var state: String
+}
+
 /// Keeps every layer in use current. Downloads a few fields at a time, in the order they will play.
 @MainActor
 final class Updater {
@@ -7,12 +21,29 @@ final class Updater {
     private var task: Task<Void, Never>?
     private var nap: Task<Void, Never>?
     private var work: Task<Bool, Never>?
-    private var loading: Species?
+    /// The layer a check or download is about now, and with it any layer loaded side by side.
+    private(set) var loading: Species?
+    private var beside: [Species] = []
     private var choices = 0
+    /// A check was asked for while another was under way.
+    private var isAskedAgain = false
     private var lastSuccess: ContinuousClock.Instant?
+    private var next: Date?
     var onChange: () -> Void = {}
+    /// Layers already here stay current while another is on screen, until nobody has looked at them for 17 days.
+    var keepsOtherLayers = true
 
-    init(engine: Engine) { self.engine = engine }
+    private let feed: NASAFeed
+    // Tests replace these three.
+    /// Waits this many seconds.
+    var rest: @MainActor (Double) async -> Void = { _ = try? await Task.sleep(for: .seconds($0)) }
+    var now: () -> Date = { .now }
+    /// Bytes the Mac can make free for a folder.
+    var room: (URL) -> Int64 = {
+        (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? .max
+    }
+
+    init(engine: Engine, feed: NASAFeed = NASAFeed()) { (self.engine, self.feed) = (engine, feed) }
 
     func start() {
         task = Task { [weak self] in
@@ -20,28 +51,55 @@ final class Updater {
             while !Task.isCancelled {
                 guard let self else { return }
                 let choices = self.choices
+                (self.isAskedAgain, self.next) = (false, nil)
                 let work = Task { await self.update() }
                 self.work = work
                 let ok = await work.value
                 if self.choices != choices { failures = 0; continue }
+                if !ok, self.isAskedAgain { failures = 0; continue }
                 failures = ok ? 0 : failures + 1
-                let minutes = ok ? 60 : Self.minutes(afterFailures: failures)
+                let seconds = ok ? self.wait : Double(Self.minutes(afterFailures: failures) * 60)
                 if ok { self.lastSuccess = .now }
-                let nap = Task { _ = try? await Task.sleep(for: .seconds(minutes * 60)) }
+                self.next = self.now().addingTimeInterval(seconds)
+                let nap = Task { await self.rest(seconds) }
                 self.nap = nap
                 await nap.value
                 self.nap = nil
+                if nap.isCancelled { failures = 0 }
             }
         }
     }
 
+    // MARK: When to check
+
     /// 1, 2, 4, 8, then every 15. The cap comes before the shift, which overflows after 63 failures.
     nonisolated static func minutes(afterFailures failures: Int) -> Int { min(1 << min(failures - 1, 4), 15) }
+
+    /// When NASA usually has the field after this one. Analyses come in sets of 6 hours that end at 03, 09, 15 and 21 UTC,
+    /// two fields of a layer at a time.
+    nonisolated static func due(after newest: ModelStep) -> Date {
+        let set = 21_600.0, field = newest.advanced(by: 1).date.timeIntervalSince1970
+        let end = ((field - 10_800) / set).rounded(.up) * set + 10_800
+        let hour = Int(end) % 86_400 / 3600
+        return Date(timeIntervalSince1970: end + lag[hour, default: 7] * 3600)
+    }
+    /// Hours from the end of a set to its fields on the server.
+    nonisolated private static let lag: [Int: Double] = [3: 7.75, 9: 5.75, 15: 6.5, 21: 5.75]
+
+    /// Seconds to the next check: when the next field is due, then every 15 minutes, and hourly once it is 3 hours late.
+    /// Never more than 3 hours, in case NASA's times change or the Mac's clock is wrong.
+    nonisolated static func wait(after newest: ModelStep, now: Date) -> Double {
+        let left = due(after: newest).timeIntervalSince(now)
+        return left > 0 ? min(max(left, 60), 10_800) : left > -10_800 ? 900 : 3600
+    }
+    private var wait: Double {
+        engine.show.species.compactMap { engine[$0].store.available.max() }.map { Self.wait(after: $0, now: now()) }.min() ?? 3600
+    }
 
     /// Called when the Mac wakes or the network returns. Does nothing if data was checked in the last 10 minutes.
     func checkSoon() {
         if let lastSuccess, lastSuccess.duration(to: .now) < .seconds(600) { return }
-        nap?.cancel()
+        if let nap { nap.cancel() } else { isAskedAgain = true }
     }
 
     /// Called when the choice of layers changes, or the forecast is turned on or off.
@@ -52,13 +110,104 @@ final class Updater {
         if let loading, !engine.show.species.contains(loading) { work?.cancel() }
     }
 
-    private func update() async -> Bool {
+    // MARK: How current it is
+
+    func freshness(of species: Species) -> Freshness {
+        let track = engine[species], newest = track.store.available.max()
+        let inUse = engine.show.species.contains(species) || isKept(track)
+        var state: String {
+            if loading == species || beside.contains(species), track.here < FieldWindow.count { return "Loading, \(track.here) of \(FieldWindow.count) fields" }
+            guard let newest else { return inUse ? track.problem ?? "Waiting to load" : "Not downloaded" }
+            if !inUse { return track.isReady ? "Not updated since it was last shown" : "Partly downloaded, goes on when shown" }
+            if let problem = track.problem { return problem }
+            if track.isFilling { return "Partly downloaded" }
+            if track.checked == nil { return "Not checked yet" }
+            return now().timeIntervalSince(Self.due(after: newest)) > 10_800 ? "NASA's next fields are late" : "Up to date"
+        }
+        return Freshness(newest: newest, here: track.here, checked: track.checked, next: inUse ? next : nil, state: state)
+    }
+
+    /// Whole, and looked at in the last 17 days. After that none of its days would be shown again anyway.
+    private func isKept(_ track: Track) -> Bool {
+        keepsOtherLayers && track.isReady && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
+    }
+
+    // MARK: Downloads
+
+    func update() async -> Bool {
         // The layer on screen comes first.
         let layers = engine.show.species.filter(engine.layers.contains) + engine.show.species.filter { !engine.layers.contains($0) }
         var ok = true
-        for species in layers where engine.show.species.contains(species) { ok = await update(species) && ok }
+        // Two layers shown together load side by side, since a field missing from one hides both.
+        for group in engine.show == .together ? [engine.show.species] : layers.map({ [$0] }) where group.allSatisfy(engine.show.species.contains) {
+            for species in group { engine[species].store.markShown() }
+            ok = await update(group) && ok
+        }
         for species in layers where engine.includesForecast && species.hasForecast && engine.show.species.contains(species) { ok = await updateForecast(species) && ok }
+        // The others wait until all is well with these, and one that fails is tried again at the next check.
+        for track in engine.others where ok && !Task.isCancelled && isKept(track) {
+            _ = await update([track.species], isShown: false)
+            if !engine.layers.contains(track.species), !engine.show.species.contains(track.species) { track.takePending() }
+        }
         return ok
+    }
+
+    /// Fields to get for one layer, all of the analysis or all of one run.
+    private struct Job {
+        let species: Species, track: Track, catalog: Catalog, window: FieldWindow
+        var run: ForecastRun?
+    }
+
+    /// Gets these fields, a few at once, in this order. True if nothing is left to ask for now, and any problem for each layer.
+    /// Stops when the choice of layers changes, a field cannot be saved, or six fail with none arriving between them.
+    private func download(_ steps: [(job: Job, step: ModelStep)], isShown: Bool, each: () -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
+        guard let first = steps.first else { return (true, [:]) }
+        let jobs = Dictionary(steps.map { ($0.job.species, $0.job) }) { a, _ in a }, feed = feed
+        // Leave the Mac 1 GB, and never download what cannot be saved.
+        guard room(first.job.track.store.folder) > Int64(steps.count * FieldStore.fileSize) + 1_000_000_000 else {
+            return (false, jobs.mapValues { _ in CocoaError(.fileWriteOutOfSpace) })
+        }
+        var queue = steps[...], failures: [(species: Species, id: FieldID, error: Error)] = [], arrived = 0, inARow = 0, unsaved: Error?
+        await withTaskGroup(of: Download.self) { group in
+            func addNext() {
+                guard let (job, step) = queue.popFirst() else { return }
+                let species = job.species, catalog = job.catalog, address = job.run.map { NASAFeed.address(of: $0, for: species) }
+                group.addTask { await Download(step, of: species) { try await feed.field($0, of: species, in: catalog, at: address) } }
+            }
+            for _ in 0..<NASAFeed.atOnce { addNext() }
+            each()
+            for await download in group {
+                let job = jobs[download.species]!, track = job.track, id = FieldID(step: download.step, run: job.run)
+                switch download.result {
+                case .success(let field):
+                    do { try (id.run.map(track.store.forecast) ?? track.store)?.save(field, for: id.step) } catch {
+                        unsaved = error
+                        group.cancelAll()
+                        return
+                    }
+                    track.arrived(id)
+                    (arrived, inARow) = (arrived + 1, 0)
+                case .failure(let error):
+                    if Task.isCancelled { continue }
+                    failures.append((track.species, id, error))
+                    inARow += 1
+                    if id.run == nil { track.failed.insert(id.step) }
+                }
+                each()
+                if inARow < 6, !Task.isCancelled, !isShown || jobs.keys.contains(where: engine.show.species.contains) { addNext() }
+            }
+        }
+        if Task.isCancelled { return (false, [:]) }
+        if let unsaved { return (false, jobs.mapValues { _ in unsaved }) }
+        for case let (species, id, error as FeedError) in failures {
+            // An error page counts against a field only if the server was well enough to send others.
+            if case .badReply = error, arrived == 0 { continue }
+            jobs[species]!.track.refuse(id, now: now())
+        }
+        // One that is left alone for a while is not a problem.
+        let open = failures.filter { jobs[$0.species]!.track.mayAsk($0.id, now: now()) }.map { ($0.species, $0.error) }
+        // Not empty if it left early because the choice changed.
+        return (queue.isEmpty && open.isEmpty, Dictionary(open) { a, _ in a })
     }
 
     /// The 5 days after the newest analysis, all from one run. The one on screen stays until the loop restarts.
@@ -66,99 +215,98 @@ final class Updater {
         let track = engine[species], store = track.store
         guard let newest = (track.pending ?? track.window)?.newest else { return true }
         loading = species
-        defer { onChange(); loading = nil }
+        defer { loading = nil; onChange() }
+        // A reply may land just after another layer was chosen.
+        func say(_ words: String?) { if engine.show.species.contains(species) { engine.forecastStatus = words } }
         do {
-            guard let (run, catalog) = try await NASAFeed.run(of: species, after: newest), let fields = store.forecast(run) else {
-                engine.forecastStatus = "No forecast to show yet"
+            guard let (run, catalog) = try await feed.run(of: species, after: newest), let fields = store.forecast(run) else {
+                say("No forecast to show yet")
                 return true
             }
-            var queue = FieldWindow(newest: newest, run: run).forecast.map(\.step).filter { !fields.available.contains($0) }
-            var problem: Error?
-            await withTaskGroup(of: Download.self) { group in
-                func addNext() {
-                    guard !queue.isEmpty else { return }
-                    let step = queue.removeFirst()
-                    group.addTask { await Download(step) { try await NASAFeed.field($0, of: species, in: catalog, at: NASAFeed.address(of: run, for: species)) } }
-                }
-                for _ in 0..<NASAFeed.atOnce { addNext() }
-                engine.forecastStatus = "Loading the forecast"
-                var failed = 0
-                for await download in group {
-                    do { try fields.save(download.result.get(), for: download.step) } catch { problem = error; failed += 1 }
-                    if failed < 6, engine.includesForecast, engine.show.species.contains(species) { addNext() }
-                }
-            }
+            let window = FieldWindow(newest: newest, run: run), job = Job(species: species, track: track, catalog: catalog, window: window, run: run)
+            let steps = track.queue(window.forecast.filter { !fields.available.contains($0.step) }, now: now()).map { (job: job, step: $0.step) }
+            let (isWhole, problems) = await download(steps, isShown: true) { say("Loading the forecast") }
             if Task.isCancelled { return false }
             engine.offer(FieldWindow(newest: newest), for: species)
             store.pruneForecasts(keeping: [track.window?.run, track.pending?.run].compactMap { $0 })
-            if let problem { throw problem }
-            engine.forecastStatus = nil
-            // Left early because the choice changed.
-            return queue.isEmpty
+            if let problem = problems[species] { throw problem }
+            say(nil)
+            return isWhole
         } catch {
             if Task.isCancelled { return false }
             NSLog("Forecast update, %@: %@", species.name, String(describing: error))
-            engine.forecastStatus = "The forecast did not load. Trying again soon"
+            say("The forecast did not load. Trying again soon")
             return false
         }
     }
 
-    private func update(_ species: Species) async -> Bool {
-        let track = engine[species], store = track.store
-        loading = species
-        defer { onChange(); loading = nil }
-        do {
-            let catalog = try await NASAFeed.catalog(of: species)
-            (track.problem, track.failed) = (nil, [])
-            let window = FieldWindow(newest: catalog.newest)
-            // With nothing worth showing yet, switch now and fill in as fields arrive.
-            if track.window.map({ store.missing(in: $0).count > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }
-            var queue = store.missing(in: window)
-            if let playing = track.window, playing.newest == window.newest, engine.layers.contains(species) {
-                let next = playing.bracket(at: engine.phase).a
-                queue = queue.filter { $0 >= next } + queue.filter { $0 < next }
-            }
-            var problem: Error?
-            await withTaskGroup(of: Download.self) { group in
-                func addNext() {
-                    guard !queue.isEmpty else { return }
-                    let step = queue.removeFirst()
-                    group.addTask { await Download(step) { try await NASAFeed.field($0, of: species, in: catalog) } }
-                }
-                for _ in 0..<NASAFeed.atOnce { addNext() }
-                onChange()
-                var failed = 0
-                for await download in group {
-                    do { try store.save(download.result.get(), for: download.step) } catch {
-                        problem = error
-                        failed += 1
-                        if !Task.isCancelled { track.failed.insert(download.step) }
-                    }
-                    onChange()
-                    if failed < 6, engine.show.species.contains(species) { addNext() }
-                }
-            }
-            if Task.isCancelled { return false }
-            engine.offer(window, for: species)
-            if track.mayPrune, let shown = track.window { store.prune(before: window.oldest, except: shown) }
-            if let problem { throw problem }
-            // Left early because the choice changed.
-            return queue.isEmpty
-        } catch {
-            if Task.isCancelled { return false }
+    private func update(_ layers: [Species], isShown: Bool = true) async -> Bool {
+        (loading, beside) = (layers.first, layers)
+        defer { (loading, beside) = (nil, []); onChange() }
+        func fail(_ species: Species, _ error: Error) {
             NSLog("Update, %@: %@", species.name, String(describing: error))
-            track.problem = Self.reason(for: error)
-            return false
+            engine[species].problem = Self.reason(for: error)
         }
+        var jobs: [Job] = []
+        for species in layers {
+            let track = engine[species]
+            do {
+                let catalog = try await feed.catalog(of: species)
+                if Task.isCancelled { return false }
+                // NASA's catalog can step back, as its servers do not all change at once. What is here stays.
+                let window = FieldWindow(newest: [catalog.newest, track.window?.newest, track.pending?.newest].compactMap { $0 }.max()!)
+                track.load(window, from: catalog, now: now())
+                // With nothing worth showing yet, switch now and fill in as fields arrive.
+                if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }
+                jobs.append(Job(species: species, track: track, catalog: catalog, window: window))
+            } catch {
+                if Task.isCancelled { return false }
+                fail(species, error)
+            }
+        }
+        // In the order they will play, the same time of both layers together, and what was refused before at the end.
+        let next = layers.contains(where: engine.layers.contains) ? engine.window?.bracket(at: engine.phase).a : nil
+        var steps: [(job: Job, step: ModelStep)] = [], again: [(job: Job, step: ModelStep)] = []
+        for job in jobs {
+            let missing = job.track.store.missing(in: job.window).filter { (job.catalog.first...job.catalog.newest).contains($0) }
+            for id in job.track.queue(missing.map { FieldID(step: $0) }, now: now()) {
+                if job.track.failed.contains(id.step) { again.append((job, id.step)) } else { steps.append((job, id.step)) }
+            }
+        }
+        func inOrder(_ steps: [(job: Job, step: ModelStep)]) -> [(job: Job, step: ModelStep)] {
+            let all = steps.enumerated().sorted { ($0.element.step, $0.offset) < ($1.element.step, $1.offset) }.map(\.element)
+            guard let next, jobs.allSatisfy({ $0.window.newest == engine.window?.newest }) else { return all }
+            return all.filter { $0.step >= next } + all.filter { $0.step < next }
+        }
+        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), isShown: isShown) {
+            // Days that are no longer loaded give way to the new ones.
+            for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest { engine.offer(job.window, for: job.species) }
+            onChange()
+        }
+        if Task.isCancelled { return false }
+        for job in jobs {
+            engine.offer(job.window, for: job.species)
+            if job.track.mayPrune, let shown = job.track.window { job.track.store.prune(before: job.window.oldest, except: shown) }
+            if let problem = problems[job.species] { fail(job.species, problem) }
+        }
+        return isWhole && problems.isEmpty && jobs.count == layers.count
     }
 
     nonisolated static func reason(for error: Error) -> String {
         guard let error = error as? URLError else {
-            return error is FeedError ? "NASA's server sent no usable data. Trying again soon" : "The data could not be saved. Trying again soon"
+            if error is FeedError { return "NASA's server sent no usable data. Trying again soon" }
+            return (error as? CocoaError)?.code == .fileWriteOutOfSpace ? "The disk is nearly full. New data waits for room" : "The data could not be saved. Trying again soon"
         }
         switch error.networkUnavailableReason {
         case .expensive, .constrained: return "Waiting for Wi-Fi to load NASA data"
-        default: return error.code == .notConnectedToInternet ? "No internet connection. Trying again soon" : "NASA's server is not answering. Trying again soon"
+        default: break
+        }
+        switch error.code {
+        case .notConnectedToInternet: return "No internet connection. Trying again soon"
+        // A network that wants a sign-in, or a Mac with the wrong date.
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .secureConnectionFailed:
+            return "No secure connection. Check the network's sign-in page and the Mac's clock"
+        default: return "NASA's server is not answering. Trying again soon"
         }
     }
 }

@@ -122,7 +122,7 @@ final class Engine {
     /// Both fields of an interval are here, or will not come.
     private func isHere(_ i: Int, in window: FieldWindow, orFailed: Bool) -> Bool {
         [i, i + 1].map(window.oldest.advanced(by:)).allSatisfy { step in
-            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && $0.failed.contains(step) }
+            shownTracks.allSatisfy { $0.store.has(window.id(step)) || orFailed && $0.willNotCome(step) }
         }
     }
 
@@ -177,7 +177,7 @@ final class Engine {
             return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
         }
         if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
-        func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.store.missing(in: window).count - Track.holesAllowed, 0) }.reduce(0, +) }
+        func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
         return all.min { holes($0) < holes($1) }.map(forecast)
     }
 
@@ -193,6 +193,8 @@ final class Engine {
     }
 
     subscript(species: Species) -> Track { tracks[species]! }
+    /// Layers not chosen now, in the order of the menu.
+    var others: [Track] { Species.allCases.filter { !show.species.contains($0) }.compactMap { tracks[$0] } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling

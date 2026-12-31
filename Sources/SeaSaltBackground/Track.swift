@@ -13,6 +13,13 @@ final class Track {
 
     /// Fields NASA would not give on the last try. The loop passes them instead of waiting.
     var failed: Set<ModelStep> = []
+    /// When NASA's catalog last answered.
+    private(set) var checked: Date?
+    /// The days being loaded. The window on screen may still be older.
+    private(set) var target: FieldWindow?
+    private var seriesStart: ModelStep?
+    /// How often NASA refused a field, and when to ask again.
+    private var refusals: [FieldID: (count: Int, again: Date)] = [:]
     /// Why the last download stopped, in words for the desktop.
     var problem: String?
 
@@ -20,17 +27,56 @@ final class Track {
     private var missing: Int {
         guard let window else { return FieldWindow.count }
         if let counted, counted.window == window, counted.stored == store.available.count { return counted.missing }
-        let missing = store.missing(in: window).count
+        let missing = holes(in: window)
         counted = (window, store.available.count, missing)
         return missing
+    }
+    /// Fields that are not here and may still come.
+    func holes(in window: FieldWindow) -> Int { store.missing(in: window).filter { !isGone(FieldID(step: $0)) }.count }
+    /// NASA does not have it: from before its series starts, or refused three times.
+    private func isGone(_ id: FieldID) -> Bool { seriesStart.map { id.step < $0 } ?? false || refusals[id]?.count ?? 0 >= Self.tries }
+    /// Nobody is waiting for this field.
+    func willNotCome(_ step: ModelStep) -> Bool {
+        failed.contains(step) || target.map { !$0.steps.contains(step) } ?? false || isGone(FieldID(step: step))
+    }
+
+    /// A new check found these days. What was refused before is asked for last, so the loop does not wait for it.
+    func load(_ next: FieldWindow, from catalog: Catalog, now: Date) {
+        (target, seriesStart, checked, problem, counted) = (next, catalog.first, now, nil, nil)
+        refusals = refusals.filter { $0.key.step >= next.oldest }
+        failed = Set(refusals.keys.filter { $0.run == nil }.map(\.step))
+    }
+
+    /// A new field can fail its check while NASA is still writing it, so three tries come soon. Then 1, 2, 4 hours and so on, to a day.
+    private static let tries = 3
+    func refuse(_ id: FieldID, now: Date) {
+        let count = (refusals[id]?.count ?? 0) + 1
+        refusals[id] = (count, now.addingTimeInterval(count < Self.tries ? 0 : 3600 * Double(min(1 << min(count - Self.tries, 5), 24))))
+        counted = nil
+    }
+    func arrived(_ id: FieldID) {
+        refusals[id] = nil
+        if id.run == nil { failed.remove(id.step) }
+    }
+    /// A clock set back must not stretch the wait.
+    func mayAsk(_ id: FieldID, now: Date) -> Bool {
+        guard let again = refusals[id]?.again else { return true }
+        return again <= now || again > now.addingTimeInterval(86_400)
+    }
+    /// What to ask for now, with what was refused before at the end.
+    func queue(_ ids: [FieldID], now: Date) -> [FieldID] {
+        let asked = ids.filter { mayAsk($0, now: now) }
+        return asked.filter { refusals[$0] == nil } + asked.filter { refusals[$0] != nil }
     }
     /// Too few fields yet for the whole loop. A few new ones a day are routine and do not count.
     var isFilling: Bool { missing > Self.holesAllowed }
     /// Shown on the desktop only while there is something to say.
     var status: String? {
         guard isFilling else { return nil }
-        return problem ?? "Loading \(species.name.lowercased()), \(FieldWindow.count - missing) of \(FieldWindow.count) fields"
+        return problem ?? "Loading \(species.name.lowercased()), \(here) of \(FieldWindow.count) fields"
     }
+    /// Fields on disk, of the days being loaded.
+    var here: Int { (target ?? window).map { FieldWindow.count - store.missing(in: $0).count } ?? 0 }
 
     /// Attached only here, and only to a window that is not on screen yet.
     var includesForecast: Bool
@@ -53,19 +99,19 @@ final class Track {
 
     /// Enough fields on disk to take a turn.
     var isReady: Bool { (pending ?? window).map(isNearlyWhole) ?? false }
-    private func isNearlyWhole(_ window: FieldWindow) -> Bool { store.missing(in: window).count <= Self.holesAllowed }
+    private func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn. True if it is shown at once.
     func offer(_ next: FieldWindow) -> Bool {
         let next = complete(next)
         guard next != window else { pending = nil; return false }
-        let holes = window.map { store.missing(in: $0).count } ?? .max
-        if holes > Self.holesAllowed, next.newest != window?.newest, store.missing(in: next).count <= holes {
+        let holes = window.map(holes) ?? .max
+        if holes > Self.holesAllowed, next.newest != window?.newest, self.holes(in: next) <= holes {
             window = next
             pending = nil
             return true
         }
-        pending = store.missing(in: next).count <= Self.holesAllowed ? next : nil
+        pending = isNearlyWhole(next) ? next : nil
         return false
     }
 
