@@ -4,9 +4,12 @@ import SaltCore
 /// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
-    private var mean, peak, place, share, range, variable, assimilates: CATextLayer!
-    private let line = CAShapeLayer(), marker = CALayer()
-    private var drawn: (species: Species, step: ModelStep, window: FieldWindow, revision: Int)?
+    private var range, variable, assimilates: CATextLayer!
+    /// One layer's numbers and its line. The second is for a layer shown at the same time.
+    private struct Column { let name, mean, peak, place, share: CATextLayer; let line = CAShapeLayer(), marker = CALayer() }
+    private var columns: [Column] = []
+    private var layout: Layout?
+    private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
     private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
 
     init(pixelsPerPoint: CGFloat) {
@@ -54,81 +57,101 @@ final class PanelsLayer: CALayer {
         }
 
         heading("THIS FIELD", in: statistics, height: 190, y: 0)
-        func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> CATextLayer {
+        func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
             _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
-            return text("", in: statistics, height: 190, y: y, x: 100, size: size, weight: .medium, alpha: 0.94, align: .right)
+            return (0..<2).map { _ in text("", in: statistics, height: 190, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
         }
-        mean = value("Global mean", y: 17)
-        peak = value("Maximum", y: 36)
-        place = value("Maximum at", y: 55, size: 11)
-        share = value("Globe above 0.1", y: 72)
+        let names = value("", y: 0, size: 11), mean = value("Global mean", y: 17), peak = value("Maximum", y: 36)
+        let place = value("Maximum at", y: 55, size: 11), share = value("Globe above 0.1", y: 72)
+        columns = (0..<2).map { Column(name: names[$0], mean: mean[$0], peak: peak[$0], place: place[$0], share: share[$0]) }
         rule(in: statistics, height: 190, y: 98)
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
         range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
         _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
 
-        line.fillColor = nil
-        line.lineWidth = 1.2
-        line.lineJoin = .round
-        line.lineCap = .round
-        line.contentsScale = pixelsPerPoint
-        line.frame = Self.sparkline
-        marker.cornerRadius = 3
-        statistics.addSublayer(line)
-        statistics.addSublayer(marker)
+        for column in columns {
+            let line = column.line
+            line.fillColor = nil
+            line.lineWidth = 1.2
+            line.lineJoin = .round
+            line.lineCap = .round
+            line.contentsScale = pixelsPerPoint
+            line.frame = Self.sparkline
+            column.marker.cornerRadius = 3
+            statistics.addSublayer(line)
+            statistics.addSublayer(column.marker)
+        }
     }
 
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func place(_ layout: Layout) {
+        self.layout = layout
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         data.isHidden = layout.data == nil
         statistics.isHidden = layout.statistics == nil
         if let r = layout.data { data.frame = r }
-        if let r = layout.statistics { statistics.frame = r }
+        if let r = layout.statistics(bars: max(drawn?.species.count ?? 1, 1)) { statistics.frame = r }
         CATransaction.commit()
     }
 
-    private func show(_ species: Species) {
+    private func show(_ species: [Species]) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        variable.string = "\(species.variable.uppercased()), \(species.name.lowercased()) optical depth"
-        assimilates.string = "Assimilates total aerosol depth, not \(species.rawValue) alone"
-        line.strokeColor = species.color(at: 0.85, alpha: 0.9)
-        marker.backgroundColor = species.color(at: 1, alpha: 1)
+        let isShared = species.count > 1
+        variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ")
+            : "\(species[0].variable.uppercased()), \(species[0].name.lowercased()) optical depth"
+        assimilates.string = "Assimilates total aerosol depth, not \(isShared ? "each kind" : species[0].rawValue) alone"
+        for (i, column) in columns.enumerated() {
+            let right = Layout.labelWidth - (isShared && i == 0 ? 118 : 0)
+            for text in [column.name, column.mean, column.peak, column.place, column.share] {
+                text.isHidden = i >= species.count
+                text.frame.size.width = right - text.frame.minX
+            }
+            column.line.isHidden = i >= species.count
+            guard i < species.count else { column.marker.isHidden = true; continue }
+            column.name.string = isShared ? species[i].name : ""
+            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9)
+            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1)
+        }
+        if let r = layout?.statistics(bars: species.count) { statistics.frame = r }
         CATransaction.commit()
     }
 
     @MainActor
-    func update(_ moment: Engine.Moment, stats: StatsCache) {
+    func update(_ moment: Engine.Moment, stats: [StatsCache]) {
         guard !isHidden else { return }
-        if drawn?.species != moment.species { show(moment.species) }
+        let species = moment.layers
+        if drawn?.species != species { show(species) }
         guard !statistics.isHidden, let window = moment.window else { return }
-        stats.prepare(window)
+        stats.forEach { $0.prepare(window) }
+        let revisions = stats.map(\.revision)
         let pair = window.bracket(at: moment.phase)
         let step = pair.mix < 0.5 ? pair.a : pair.b
-        if let drawn, drawn == (moment.species, step, window, stats.revision) { return }
-        drawn = (moment.species, step, window, stats.revision)
+        if let drawn, drawn == (species, step, window, revisions) { return }
+        drawn = (species, step, window, revisions)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let now = stats.values[step]
-        mean.string = now.map { String(format: "%.4f", $0.mean) } ?? "—"
-        peak.string = now.map { String(format: "%.3f", $0.max) } ?? "—"
-        place.string = now.map {
-            String(format: "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
-                   abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
-        } ?? "—"
-        share.string = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
+        for (column, stats) in zip(columns, stats) {
+            let now = stats.values[step]
+            column.mean.string = now.map { String(format: "%.4f", $0.mean) } ?? "—"
+            column.peak.string = now.map { String(format: "%.3f", $0.max) } ?? "—"
+            column.place.string = now.map {
+                String(format: "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
+                       abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
+            } ?? "—"
+            column.share.string = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
+        }
 
-        let means = window.steps.map { stats.values[$0]?.mean }
-        let known = means.compactMap { $0 }
+        // Two lines share one axis, so their heights compare.
+        let all = stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
+        let known = all.joined().compactMap { $0 }
         guard let low = known.min(), let high = known.max() else {
-            line.path = nil
-            marker.isHidden = true
+            for column in columns { column.line.path = nil; column.marker.isHidden = true }
             range.string = ""
             return
         }
@@ -137,20 +160,23 @@ final class PanelsLayer: CALayer {
             let y = high > low ? CGFloat((v - low) / (high - low)) : 0.5
             return CGPoint(x: Self.sparkline.width * CGFloat(i) / CGFloat(FieldWindow.count - 1), y: 2 + y * (Self.sparkline.height - 4))
         }
-        let path = CGMutablePath()
-        var open = false
-        for (i, v) in means.enumerated() {
-            guard let v else { open = false; continue }
-            if open { path.addLine(to: point(i, v)) } else { path.move(to: point(i, v)) }
-            // A field alone between gaps still shows, as a dot.
-            if !open { path.addLine(to: point(i, v)) }
-            open = true
-        }
-        line.path = path
-        marker.isHidden = now == nil
-        if let now {
-            let p = point(window.oldest.distance(to: step), now.mean)
-            marker.frame = CGRect(x: p.x - 3, y: Self.sparkline.minY + p.y - 3, width: 6, height: 6)
+        for (column, means) in zip(columns, all) {
+            let path = CGMutablePath()
+            var open = false
+            for (i, v) in means.enumerated() {
+                guard let v else { open = false; continue }
+                if open { path.addLine(to: point(i, v)) } else { path.move(to: point(i, v)) }
+                // A field alone between gaps still shows, as a dot.
+                if !open { path.addLine(to: point(i, v)) }
+                open = true
+            }
+            column.line.path = path
+            let i = window.oldest.distance(to: step)
+            column.marker.isHidden = means[i] == nil
+            if let now = means[i] {
+                let p = point(i, now)
+                column.marker.frame = CGRect(x: p.x - 3, y: Self.sparkline.minY + p.y - 3, width: 6, height: 6)
+            }
         }
     }
 }

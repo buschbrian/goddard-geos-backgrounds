@@ -45,8 +45,18 @@ final class Track {
         store.prune(before: next.oldest)
     }
 
-    func prepareMotion(at phase: Double) {
-        guard let window = pending ?? window else { return }
+    /// The windows this layer can show now.
+    var offered: [FieldWindow] { [pending, window].compactMap { $0 } }
+
+    /// Only while nothing of this layer is on screen. Used to keep two layers on the same days.
+    func show(_ next: FieldWindow) {
+        window = next
+        if let pending, pending.newest <= next.newest { self.pending = nil }
+        store.prune(before: next.oldest)
+    }
+
+    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
+        guard let window = shared ?? pending ?? window else { return }
         let a = window.bracket(at: phase).a
         motions.prepare((-1...2).map { a.advanced(by: $0) }.filter { $0 >= window.oldest && $0 < window.newest })
     }

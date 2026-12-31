@@ -39,39 +39,49 @@ final class Painter {
 
     deinit { salt_renderer_destroy(renderer) }
 
-    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero,
+    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero,
                        _ draw: (UnsafePointer<SaltFrame>) -> Void) {
         var f = SaltFrame()
-        f.layer = moment.species.core
+        f.scaleTop = moment.top ?? 0
         f.centerX = Float((layout.center.x - origin.x) * scale)
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
         f.centerLatitude = -14
         f.saltOpacity = Float(moment.saltOpacity)
-        let a = moment.pair.flatMap { store.field($0.a) }, b = moment.pair.flatMap { store.field($0.b) }
-        if let pair = moment.pair, let a, let b {
-            f.mix = Float(pair.mix)
-            f.idA = Int64(pair.a.index)
-            f.idB = Int64(pair.b.index)
-            f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
-            f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
-            f.motion = moment.path?.across?.bytes.assumingMemoryBound(to: UInt16.self)
-            f.motionBefore = moment.path?.before?.bytes.assumingMemoryBound(to: UInt16.self)
-            f.motionAfter = moment.path?.after?.bytes.assumingMemoryBound(to: UInt16.self)
+        let fields = fill(&f, moment, store, moment.path)
+        guard let second else { return withExtendedLifetime((fields, moment)) { draw(&f) } }
+        var other = SaltFrame()
+        let others = fill(&other, moment, second, moment.secondPath)
+        withExtendedLifetime((fields, others, moment)) {
+            withUnsafePointer(to: &other) { f.second = $0; draw(&f) }
         }
-        withExtendedLifetime((a, b, moment.path)) { draw(&f) }
     }
 
-    func present(_ moment: Engine.Moment, store: FieldStore, layout: Layout, on layer: CAMetalLayer) {
+    /// Points the frame at one layer's fields and movement. They must be kept until the frame is drawn.
+    private func fill(_ f: inout SaltFrame, _ moment: Engine.Moment, _ store: FieldStore, _ path: Engine.Path?) -> [NSData] {
+        f.layer = store.species.core
+        guard let pair = moment.pair, let a = store.field(pair.a), let b = store.field(pair.b) else { return [] }
+        f.mix = Float(pair.mix)
+        f.idA = Int64(pair.a.index)
+        f.idB = Int64(pair.b.index)
+        f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
+        f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
+        f.motion = path?.across?.bytes.assumingMemoryBound(to: UInt16.self)
+        f.motionBefore = path?.before?.bytes.assumingMemoryBound(to: UInt16.self)
+        f.motionAfter = path?.after?.bytes.assumingMemoryBound(to: UInt16.self)
+        return [a, b]
+    }
+
+    func present(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, on layer: CAMetalLayer) {
         guard let drawable = layer.nextDrawable() else { return }
-        frame(moment, store, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
+        frame(moment, store, second, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
             salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
         }
     }
 
     /// Same picture as the desktop, as an image. Used to check the look without screen recording.
-    func snapshot(_ moment: Engine.Moment, store: FieldStore, layout: Layout, size: CGSize, scale: CGFloat, labels: CALayer?) -> CGImage? {
+    func snapshot(_ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, size: CGSize, scale: CGFloat, labels: CALayer?) -> CGImage? {
         let w = Int(size.width * scale), h = Int(size.height * scale)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
         d.usage = .renderTarget
@@ -81,7 +91,7 @@ final class Painter {
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
-        frame(moment, store, layout, height: size.height, scale: scale) {
+        frame(moment, store, second, layout, height: size.height, scale: scale) {
             salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), $0)
         }
         texture.getBytes(context.data!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)

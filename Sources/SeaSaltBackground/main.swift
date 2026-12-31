@@ -2,19 +2,23 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust]
+/// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String]) throws {
-    var arguments = all, species = Species.salt
+    var arguments = all, show = Show.salt
     if let i = arguments.firstIndex(of: "--layer") {
-        guard i + 1 < arguments.count, let named = Species(rawValue: arguments[i + 1]) else { throw SetupError(description: "Layers: " + Species.allCases.map(\.rawValue).joined(separator: ", ")) }
-        species = named
+        guard i + 1 < arguments.count, let named = Show(rawValue: arguments[i + 1]), named != .turns else { throw SetupError(description: "Layers: " + Show.allCases.filter { $0 != .turns }.map(\.rawValue).joined(separator: ", ")) }
+        show = named
         arguments.removeSubrange(i...(i + 1))
     }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
     else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
-    let store = try FieldStore(species: species, folder: arguments.count == 4 ? URL(filePath: arguments[3]) : FieldStore.defaultFolder(species))
-    let engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!)
+    let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
+    let stores = try show.species.map { species in
+        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species))
+    }
+    let engine = Engine(stores: stores, show: show)
     engine.seek(phase)
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
@@ -26,14 +30,15 @@ func snapshot(_ all: [String]) throws {
     let panels = PanelsLayer(pixelsPerPoint: scale)
     panels.frame = labels.frame
     panels.place(layout)
-    if let window = engine.window { engine.statistics.computeNow(window) }
-    panels.update(moment, stats: engine.statistics)
+    let statistics = moment.layers.map { engine[$0].statistics }
+    if let window = engine.window { statistics.forEach { $0.computeNow(window) } }
+    panels.update(moment, stats: statistics)
     let overlay = CALayer()
     overlay.frame = labels.frame
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let painter = try Painter(earth: App.earth, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)
-    guard let image = painter.snapshot(moment, store: engine.store, layout: layout, size: size, scale: scale, labels: overlay),
+    guard let image = painter.snapshot(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, size: size, scale: scale, labels: overlay),
           let out = CGImageDestinationCreateWithURL(URL(filePath: arguments[0]) as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { throw SetupError(description: "The snapshot was not drawn") }
     CGImageDestinationAddImage(out, image, nil)

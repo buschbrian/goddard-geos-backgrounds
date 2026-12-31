@@ -21,6 +21,7 @@ A globe icon in the menu bar has pause, speed, labels, data panels, open at logi
 
 - **Data:** `SSEXTTAU` from `tavg3_2d_aer_Nx`, 136 three-hourly fields, on a fixed square-root color scale from 0 to 0.25.
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1, and the mean across the 17 days. The app computes these from the same fields.
+- **Salt and dust together:** in the Show menu. Both use one square-root scale from 0 to 0.5, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is their average, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how the salt moved and slides both fields along that path.
 
 ## How far to trust it

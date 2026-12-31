@@ -177,6 +177,14 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             #expect(hypot(x - l.center.x, y - l.center.y) > l.radius)
             #expect(r.maxY <= size.height - 34)
         }
+        // The taller scale of two layers.
+        let two = [l.scale(bars: 2), l.statistics(bars: 2)].compactMap { $0 }
+        for r in two {
+            let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
+            #expect(hypot(x - l.center.x, y - l.center.y) > l.radius && r.maxY <= size.height - 34)
+        }
+        #expect(two.count < 2 || !two[0].intersects(two[1]))
+        #expect(l.scale(bars: 1) == l.scale && l.statistics(bars: 1) == l.statistics)
     }
 }
 
@@ -311,4 +319,247 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let shared = try Painter(earth: earth, widestGlobe: 200), alone = try Painter(earth: earth, widestGlobe: 200)
     _ = picture(shared, salt)
     #expect(picture(shared, dust) == picture(alone, dust))
+}
+
+private func storm(at column: Float, row: Float, strength: Float, base: Float16 = 0) -> [Float16] {
+    var cells = [Float16](repeating: base, count: Int(SALT_CELLS))
+    for y in 250..<480 {
+        for x in 0..<Int(SALT_COLUMNS) {
+            let dx = Float(x) - column, dy = Float(y) - row
+            cells[y * Int(SALT_COLUMNS) + x] += Float16(strength * exp(-(dx * dx + dy * dy) / 900))
+        }
+    }
+    return cells
+}
+
+/// Two fields of salt and two of dust, overlapping, and a painter to draw them with.
+@MainActor private struct Together {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let salt: FieldStore, dust: FieldStore, none: FieldStore
+    let a = step, b = step.advanced(by: 1)
+    let size = CGSize(width: 400, height: 400)
+
+    init() throws {
+        let folder = folder
+        func make(_ species: Species, _ name: String, _ fields: [[Float16]]) throws -> FieldStore {
+            let store = try FieldStore(species: species, folder: folder.appending(path: name))
+            for (i, cells) in fields.enumerated() { try store.save(cells.withUnsafeBytes { Data($0) }, for: step.advanced(by: i)) }
+            return store
+        }
+        salt = try make(.salt, "salt", [storm(at: 560, row: 360, strength: 0.4, base: 0.02), storm(at: 572, row: 360, strength: 0.4, base: 0.02)])
+        dust = try make(.dust, "dust", [storm(at: 610, row: 350, strength: 1.5), storm(at: 600, row: 356, strength: 1.5)])
+        let blank = [Float16](repeating: 0, count: Int(SALT_CELLS))
+        none = try make(.dust, "none", [blank, blank])
+    }
+
+    func painter() throws -> Painter { try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400) }
+
+    func path(_ store: FieldStore) -> Engine.Path {
+        let motion = MotionCache.compute(store.species.core, store.field(a)!, store.field(b)!)
+        return Engine.Path(before: nil, across: motion, after: nil)
+    }
+
+    func picture(_ painter: Painter, _ first: FieldStore, _ second: FieldStore?, pair: (ModelStep, ModelStep, Double), moving: Bool = true) -> [UInt8] {
+        let moment = Engine.Moment(species: first.species, phase: 0, longitude: 0, saltOpacity: 1, pair: pair, path: moving ? path(first) : nil,
+                                   second: second?.species, secondPath: moving ? second.map(path) : nil, top: Species.sharedTop)
+        let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+        return [UInt8](painter.snapshot(moment, store: first, second: second, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data)
+    }
+}
+
+private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs(Int($0) - Int($1)) }.max() ?? .max }
+
+@MainActor @Test func twoLayersDoNotDependOnOrder() throws {
+    let t = try Together(), painter = try t.painter()
+    defer { try? FileManager.default.removeItem(at: t.folder) }
+    let both = t.picture(painter, t.salt, t.dust, pair: (t.a, t.b, 0.4))
+    // One level of 255 allows for rounding.
+    #expect(difference(both, t.picture(painter, t.dust, t.salt, pair: (t.a, t.b, 0.4))) <= 1)
+    #expect(difference(both, t.picture(painter, t.salt, nil, pair: (t.a, t.b, 0.4))) > 30)
+    #expect(difference(both, t.picture(painter, t.dust, nil, pair: (t.a, t.b, 0.4))) > 30)
+}
+
+@MainActor @Test func anEmptyLayerChangesNothing() throws {
+    let t = try Together(), painter = try t.painter()
+    defer { try? FileManager.default.removeItem(at: t.folder) }
+    let alone = t.picture(painter, t.salt, nil, pair: (t.a, t.b, 0.4))
+    #expect(difference(alone, t.picture(painter, t.salt, t.none, pair: (t.a, t.b, 0.4))) <= 1)
+    #expect(difference(alone, t.picture(painter, t.none, t.salt, pair: (t.a, t.b, 0.4))) <= 1)
+}
+
+@MainActor @Test func bothLayersAreExactAtTheirOwnTime() throws {
+    let t = try Together(), painter = try t.painter()
+    defer { try? FileManager.default.removeItem(at: t.folder) }
+    #expect(t.picture(painter, t.salt, t.dust, pair: (t.a, t.b, 0)) == t.picture(painter, t.salt, t.dust, pair: (t.a, t.a, 0), moving: false))
+    #expect(t.picture(painter, t.salt, t.dust, pair: (t.a, t.b, 1)) == t.picture(painter, t.salt, t.dust, pair: (t.b, t.b, 0), moving: false))
+}
+
+/// Fields and motion for a run of steps, swapped order and single views between, must match a renderer that never saw the others.
+@MainActor @Test func twoLayersKeepTheirOwnTextures() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try FieldStore(species: .salt, folder: folder.appending(path: "a")), dust = try FieldStore(species: .dust, folder: folder.appending(path: "b"))
+    let steps = (0..<9).map { step.advanced(by: $0) }
+    for (i, s) in steps.enumerated() {
+        try salt.save(storm(at: 540 + 9 * Float(i), row: 360, strength: 0.3).withUnsafeBytes { Data($0) }, for: s)
+        try dust.save(storm(at: 620 - 7 * Float(i), row: 340, strength: 0.4).withUnsafeBytes { Data($0) }, for: s)
+    }
+    let motions = [MotionCache(store: salt), MotionCache(store: dust)]
+    func path(_ i: Int, _ cache: MotionCache) -> Engine.Path {
+        Engine.Path(before: i > 0 ? cache.now(steps[i - 1]) : nil, across: cache.now(steps[i]), after: i < 7 ? cache.now(steps[i + 1]) : nil)
+    }
+    let size = CGSize(width: 200, height: 200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let earth = URL(filePath: "Resources/black-marble-2016.jpg"), shared = try Painter(earth: earth, widestGlobe: 200)
+    func picture(_ painter: Painter, _ i: Int, swapped: Bool, single: Bool) -> Data {
+        let stores = swapped ? [dust, salt] : [salt, dust], paths = (swapped ? motions.reversed() : motions).map { path(i, $0) }
+        let moment = Engine.Moment(species: stores[0].species, phase: 0, longitude: 0, saltOpacity: 1, pair: (steps[i], steps[i + 1], 0.5), path: paths[0],
+                                   second: single ? nil : stores[1].species, secondPath: single ? nil : paths[1], top: Species.sharedTop)
+        return painter.snapshot(moment, store: stores[0], second: single ? nil : stores[1], layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+    }
+    for i in 0..<8 {
+        for (swapped, single) in [(false, false), (true, false), (i % 2 == 0, true), (false, false)] {
+            #expect(picture(shared, i, swapped: swapped, single: single) == picture(try Painter(earth: earth, widestGlobe: 200), i, swapped: swapped, single: single))
+        }
+    }
+}
+
+/// The renderer refuses two layers whose times differ, or where one has no field, and draws neither.
+@MainActor @Test func aLayerWithoutItsFieldHidesBoth() throws {
+    let t = try Together(), painter = try t.painter()
+    defer { try? FileManager.default.removeItem(at: t.folder) }
+    let lagging = try FieldStore(species: .dust, folder: t.folder.appending(path: "lagging"))
+    try lagging.save(Data(count: FieldStore.fileSize), for: t.a)
+    let bare = t.picture(painter, lagging, nil, pair: (t.a, t.b, 0.4), moving: false)
+    #expect(t.picture(painter, t.salt, lagging, pair: (t.a, t.b, 0.4), moving: false) == bare)
+    #expect(t.picture(painter, lagging, t.salt, pair: (t.a, t.b, 0.4), moving: false) == bare)
+}
+
+@MainActor @Test func twoLayersShowOnlyDaysBothHave() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+    let old = FieldWindow(newest: step), new = FieldWindow(newest: step.advanced(by: 1))
+    let field = Data(count: FieldStore.fileSize)
+    let engine = Engine(stores: [salt, dust], show: .together)
+    func finishLoop(_ time: Double) -> Engine.Moment {
+        engine.seek(0.9999)
+        _ = engine.advance(to: time)
+        return engine.advance(to: time + 0.2)
+    }
+    engine.seek(0.5)
+    let moment = engine.advance(to: 0)
+    #expect(moment.layers == [.salt, .dust] && moment.path?.across != nil && moment.secondPath?.across != nil)
+
+    // Salt is ahead. Both wait on the old days.
+    try salt.save(field, for: new.newest)
+    engine.offer(new, for: .salt)
+    #expect(finishLoop(10).window == old)
+    #expect(engine[.salt].window == old && engine[.dust].window == old)
+    #expect(salt.available.contains(old.oldest))
+    // Then both move together.
+    try dust.save(field, for: new.newest)
+    engine.offer(new, for: .dust)
+    #expect(engine.window == old)
+    #expect(finishLoop(20).window == new)
+    #expect(engine[.salt].window == new && engine[.dust].window == new)
+}
+
+@MainActor @Test func aFieldMissingFromOneLayerHidesBoth() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), whole = try filled(.dust, in: folder)
+    let gap = FieldWindow(newest: step).bracket(at: 0.5).a
+    try FileManager.default.removeItem(at: whole.folder.appending(path: gap.fileName))
+    let engine = Engine(stores: [salt, try FieldStore(species: .dust, folder: whole.folder)], show: .together)
+    engine.seek(0.5)
+    #expect(engine.advance(to: 0).pair == nil)
+    engine.seek(0.4)
+    #expect(engine.advance(to: 1).pair != nil)
+}
+
+@MainActor @Test func choosingTwoLayersFadesAndLinesUpTheirDays() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+    // Dust was last looked at one field ago.
+    let new = FieldWindow(newest: step.advanced(by: 1))
+    try salt.save(Data(count: FieldStore.fileSize), for: new.newest)
+    salt.prune(before: new.oldest)
+    let engine = Engine(stores: [salt, dust])
+    #expect(engine.window == new && engine[.dust].window == FieldWindow(newest: step))
+    engine.seek(0.5)
+    var last = engine.advance(to: 0), time = 0.0
+    for (show, layers) in [(Show.together, [Species.salt, .dust]), (.dust, [.dust]), (.together, [.salt, .dust]), (.turns, [.salt])] {
+        engine.show = show
+        for _ in 1...300 {
+            time += 1.0 / 60
+            let moment = engine.advance(to: time)
+            if moment.layers != last.layers { #expect(last.saltOpacity < 0.02 && moment.saltOpacity < 0.05) }
+            if moment.second != nil {
+                #expect(engine[.salt].window == engine[.dust].window)
+                #expect(moment.pair.map { p in [salt, dust].allSatisfy { $0.available.contains(p.a) && $0.available.contains(p.b) } } ?? true)
+            }
+            last = moment
+        }
+        #expect(last.layers == layers && last.saltOpacity > 0.95)
+    }
+}
+
+/// Prints what two layers cost beside one, on real fields. Set COST_FIELDS to a folder that holds fields and dust, and COST_SHOW to
+/// salt, dust or together. One at a time, so that memory is not counted twice.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["COST_FIELDS"] != nil)) func costOfTwoLayers() async throws {
+    let folder = URL(filePath: ProcessInfo.processInfo.environment["COST_FIELDS"]!)
+    let clock = ContinuousClock()
+    func footprint() -> Double {
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / 4)
+        _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return Double(info.phys_footprint) / 1_048_576
+    }
+    func milliseconds(_ body: () -> Void) -> Double { let d = clock.measure(body); return Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000 }
+    let size = CGSize(width: 1800, height: 1169), layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: 1800, height: 1065))
+    if let show = ProcessInfo.processInfo.environment["COST_SHOW"].flatMap(Show.init) {
+        let stores = try show.species.map { try FieldStore(species: $0, folder: folder.appending(path: $0.folderName)) }
+        let before = footprint()
+        let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 2130, format: .bgra8Unorm)
+        let engine = Engine(stores: stores, show: show)
+        var hitches: [Double] = [], draws: [Double] = [], bare: [Double] = [], cpu = 0.0
+        for i in 0..<12 {
+            engine.seek(0.1 + Double(i) * 0.07)
+            let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+            var moment: Engine.Moment!
+            // A jump, so nothing is ready: the longest wait there can be.
+            for s in stores { engine[s.species].motions.clear() }
+            hitches.append(milliseconds { moment = engine.advance(to: Double(i)) })
+            cpu += Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - start) / 1e6
+            for _ in 0..<8 {
+                var none = moment!
+                none.saltOpacity = 0
+                bare.append(milliseconds { _ = painter.snapshot(none, store: engine.store, layout: layout, size: size, scale: 2, labels: nil) })
+                draws.append(milliseconds { _ = painter.snapshot(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, size: size, scale: 2, labels: nil) })
+            }
+        }
+        draws.sort(); hitches.sort(); bare.sort()
+        print("COST \(show.rawValue): wait median \(hitches[6]) max \(hitches[11]) ms, cpu \(cpu / 12) ms, draw median \(draws[48]) ms with readback, \(bare[48]) ms with no layer, footprint +\(footprint() - before) MB")
+        // Then as it plays, at the default and the fastest speed.
+        for seconds in [240.0, 24] {
+            // Lets the jumps above finish first.
+            try await Task.sleep(for: .seconds(3))
+            engine.secondsPerTurn = seconds
+            engine.seek(0.3)
+            _ = engine.advance(to: 1000)
+            try await Task.sleep(for: .seconds(1))
+            var waits: [Double] = []
+            let begin = clock.now, used = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+            while begin.duration(to: .now) < .seconds(12) {
+                let t = begin.duration(to: .now)
+                waits.append(milliseconds { _ = engine.advance(to: 1000 + Double(t.components.seconds) + Double(t.components.attoseconds) / 1e18) })
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            let share = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - used) / 12e9
+            print("COST \(show.rawValue) at \(seconds) s a turn: longest wait \(waits.max()!) ms, over 8 ms \(waits.filter { $0 > 8 }.count) of \(waits.count), cpu \(share * 100)% of a core, footprint +\(footprint() - before) MB")
+            var heap = malloc_statistics_t()
+            malloc_zone_statistics(nil, &heap)
+            print("COST \(show.rawValue) in use: textures \(Double(painter.device.currentAllocatedSize) / 1_048_576) MB, heap \(Double(heap.size_in_use) / 1_048_576) MB")
+        }
+    }
 }

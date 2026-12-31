@@ -18,6 +18,8 @@ struct Uniforms {
     float scaleTop;
     float beyondRate;
     packed_float3 beyond;
+    float hasSecond;   // both layers then share scaleTop
+    float secondHasMotion;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -52,7 +54,7 @@ static float sampleField(texture2d<float> field, float2 cell) {
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
 static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, texture2d<float> before,
-                       texture2d<float> after, constant Uniforms &u, float2 cell, float2 across) {
+                       texture2d<float> after, constant Uniforms &u, float hasMotion, float2 cell, float2 across) {
     constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
     float s = u.mix, e = 1.0 - s;
@@ -65,8 +67,8 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
         // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
         float2 at = (float2((c.x - 0.5) * 0.5, (c.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
-        float2 full = u.hasMotion * motion.sample(ms, at, level(0)).rg;
-        float2 last = u.hasMotion * before.sample(ms, at, level(0)).rg, next = u.hasMotion * after.sample(ms, at, level(0)).rg;
+        float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
+        float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
         sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
     }
@@ -81,7 +83,13 @@ fragment float4 globe(Varying in [[stage_in]],
                       texture2d<float> ramp [[texture(3)]],
                       texture2d<float> motion [[texture(4)]],
                       texture2d<float> before [[texture(5)]],
-                      texture2d<float> after [[texture(6)]]) {
+                      texture2d<float> after [[texture(6)]],
+                      texture2d<float> secondA [[texture(7)]],
+                      texture2d<float> secondB [[texture(8)]],
+                      texture2d<float> secondRamp [[texture(9)]],
+                      texture2d<float> secondMotion [[texture(10)]],
+                      texture2d<float> secondBefore [[texture(11)]],
+                      texture2d<float> secondAfter [[texture(12)]]) {
     float2 p = (in.position.xy - u.center) / u.radius;
     p.y = -p.y;
     float r = length(p);
@@ -130,7 +138,8 @@ fragment float4 globe(Varying in [[stage_in]],
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
         cell.x -= 1152.0 * floor(cell.x / 1152.0);
         float2 cx = dx * float2(1152.0, -720.0), cy = dy * float2(1152.0, -720.0);
-        float depth = saltDepth(fieldA, fieldB, motion, before, after, u, cell, dot(cx, cx) > dot(cy, cy) ? cx : cy);
+        float2 across = dot(cx, cx) > dot(cy, cy) ? cx : cy;
+        float depth = saltDepth(fieldA, fieldB, motion, before, after, u, u.hasMotion, cell, across);
         float t = sqrt(saturate(depth / u.scaleTop));
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
@@ -138,6 +147,14 @@ fragment float4 globe(Varying in [[stage_in]],
         // Above the scale's top the hue holds and brightness eases up, so the strongest salt keeps its shape.
         float over = 1.0 - exp(-max(depth - u.scaleTop, 0.0) * u.beyondRate);
         float3 body = mix(salt.rgb, float3(u.beyond), over * 0.85);
+        if (u.hasSecond > 0.5) {
+            // Neither layer is on top: coverage combines as if they were independent, and color is their average by coverage.
+            float otherDepth = saltDepth(secondA, secondB, secondMotion, secondBefore, secondAfter, u, u.secondHasMotion, cell, across);
+            float4 other = secondRamp.sample(rs, float2((sqrt(saturate(otherDepth / u.scaleTop)) * 511.0 + 0.5) / 512.0, 0.5), level(0));
+            float total = salt.a + other.a;
+            body = total > 0.0 ? (body * salt.a + other.rgb * other.a) / total : body;
+            cover = (1.0 - (1.0 - salt.a) * (1.0 - other.a)) * u.saltOpacity;
+        }
         surface = mix(surface, body, cover);
         haze = cover;
     }

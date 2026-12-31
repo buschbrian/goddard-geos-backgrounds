@@ -13,17 +13,25 @@ final class Engine {
         var saltOpacity: Double
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
         var path: Path?
+        /// Another layer at the same time, and its own movement.
+        var second: Species?
+        var secondPath: Path?
+        /// The end of the color scale, if it is not the layer's own.
+        var top: Float?
+        var layers: [Species] { [species] + [second].compactMap { $0 } }
     }
 
     /// Movement across the pair, and across the intervals on both sides, which only bend the path.
     struct Path { let before: NSData?, across: NSData?, after: NSData? }
 
     private let tracks: [Species: Track]
-    private(set) var species: Species
+    /// On screen now: one layer, or two at the same time.
+    private(set) var layers: [Species]
+    var species: Species { layers[0] }
     private(set) var phase = 0.0
     private var lastTime: CFTimeInterval?
     private var opacity = 0.0
-    private var path: Path?
+    private var paths: [Path] = []
     private var shown: (a: ModelStep, b: ModelStep, mix: Double)?
 
     var secondsPerTurn = 240.0
@@ -32,10 +40,14 @@ final class Engine {
     var status: String?
 
     var show: Show {
-        didSet { if !show.species.contains(species) { wanted = show.species[0]; tracks[show.species[0]]!.prepareMotion(at: phase) } else { wanted = nil } }
+        didSet {
+            let chosen = show == .together ? show.species : [show.species.contains(species) ? species : show.species[0]]
+            wanted = chosen == layers ? nil : chosen
+            if wanted != nil { prepareMotion(of: chosen, at: phase) }
+        }
     }
-    /// A layer chosen from the menu. The one on screen fades out first.
-    private var wanted: Species?
+    /// Chosen from the menu. What is on screen fades out first.
+    private var wanted: [Species]?
 
     var track: Track { tracks[species]! }
     var store: FieldStore { track.store }
@@ -46,13 +58,36 @@ final class Engine {
         let tracks = Dictionary(uniqueKeysWithValues: stores.map { ($0.species, Track(store: $0)) })
         self.tracks = tracks
         self.show = show
-        species = show.species.first { tracks[$0]?.isReady ?? false } ?? show.species[0]
+        layers = show == .together ? show.species : [show.species.first { tracks[$0]?.isReady ?? false } ?? show.species[0]]
+        if layers.count > 1 { align() }
+    }
+
+    /// Two layers show only days that both have: the newest both offer, else the one with the fewest fields to wait for.
+    private func common(_ layers: [Species]) -> FieldWindow? {
+        let offers = layers.map { tracks[$0]!.offered }
+        let all = offers.joined().sorted { $0.newest > $1.newest }
+        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return shared }
+        func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.store.missing(in: window).count - Track.holesAllowed, 0) }.reduce(0, +) }
+        return all.min { holes($0) < holes($1) }
+    }
+
+    /// Only while the layers on screen are invisible.
+    private func align() {
+        guard let window = common(layers) else { return }
+        for layer in layers { tracks[layer]!.show(window) }
+    }
+
+    private func prepareMotion(of layers: [Species], at phase: Double) {
+        let shared = layers.count > 1 ? common(layers) : nil
+        for layer in layers { tracks[layer]!.prepareMotion(at: phase, in: shared) }
     }
 
     subscript(species: Species) -> Track { tracks[species]! }
 
     func offer(_ next: FieldWindow, for species: Species) {
-        if tracks[species]!.offer(next), species == self.species { phase = 0 }
+        guard tracks[species]!.offer(next), layers.contains(species) else { return }
+        if layers.count > 1 { align() }
+        phase = 0
     }
 
     func seek(_ phase: Double) {
@@ -62,21 +97,22 @@ final class Engine {
     }
 
     /// The layer after this one, if it has its data.
-    private var next: Species {
+    private var next: [Species] {
+        if show == .together { return show.species }
         let turns = show.species
-        guard let i = turns.firstIndex(of: species) else { return species }
-        return (1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]!.isReady } ?? species
+        guard let i = turns.firstIndex(of: species) else { return [species] }
+        return [(1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]!.isReady } ?? species]
     }
 
     /// Only while the layer on screen is invisible.
-    private func change(to next: Species) {
-        if next != species {
-            track.motions.clear()
-            species = next
+    private func change(to next: [Species]) {
+        if next != layers {
+            for layer in layers where !next.contains(layer) { tracks[layer]!.motions.clear() }
+            layers = next
             shown = nil
-            path = nil
+            paths = []
         }
-        track.takePending()
+        if layers.count > 1 { align() } else { track.takePending() }
     }
 
     func advance(to now: CFTimeInterval) -> Moment {
@@ -98,17 +134,23 @@ final class Engine {
         }
 
         var target = 0.0
-        let store = store, motions = track.motions
-        if let window, case let pair = window.bracket(at: phase), store.available.contains(pair.a), store.available.contains(pair.b) {
+        let shownTracks = layers.map { tracks[$0]! }
+        // With two layers, a field missing from one hides both.
+        if let window, case let pair = window.bracket(at: phase),
+           shownTracks.allSatisfy({ $0.window == window && $0.store.available.contains(pair.a) && $0.store.available.contains(pair.b) }) {
             if shown?.a != pair.a {
                 // Set once per pair. Arriving halfway through would make the salt jump.
-                path = Path(before: pair.a > window.oldest ? motions.now(pair.a.advanced(by: -1)) : nil,
-                            across: motions.now(pair.a),
-                            after: pair.b < window.newest ? motions.now(pair.b) : nil)
+                let around = [pair.a.advanced(by: -1), pair.a, pair.b].filter { $0 >= window.oldest && $0 < window.newest }
+                MotionCache.fill(shownTracks.flatMap { track in around.map { (track.motions, $0) } })
+                paths = shownTracks.map(\.motions).map { motions in
+                    Path(before: pair.a > window.oldest ? motions.now(pair.a.advanced(by: -1)) : nil,
+                         across: motions.now(pair.a),
+                         after: pair.b < window.newest ? motions.now(pair.b) : nil)
+                }
                 // Ready well before they are needed, including across the restart of the loop.
                 let ahead = (2...4).map { pair.a.advanced(by: $0) }
-                motions.prepare(ahead.filter { $0 < window.newest })
-                if ahead.contains(where: { $0 >= window.newest }) { tracks[next]!.prepareMotion(at: 0) }
+                for track in shownTracks { track.motions.prepare(ahead.filter { $0 < window.newest }) }
+                if ahead.contains(where: { $0 >= window.newest }) { prepareMotion(of: next, at: 0) }
             }
             shown = pair
             target = wanted == nil ? 1 : 0
@@ -122,7 +164,8 @@ final class Engine {
                       label: window.map { w in let p = w.bracket(at: phase); return (p.mix < 0.5 ? p.a : p.b).label },
                       longitude: -150 - 360 * phase,
                       saltOpacity: opacity * loopFade * loopFade * (3 - 2 * loopFade),
-                      pair: shown, path: path)
+                      pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
+                      secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil)
     }
 }
 
@@ -167,7 +210,7 @@ final class Updater {
 
     private func update() async -> Bool {
         // The layer on screen comes first.
-        let layers = engine.show.species.filter { $0 == engine.species } + engine.show.species.filter { $0 != engine.species }
+        let layers = engine.show.species.filter(engine.layers.contains) + engine.show.species.filter { !engine.layers.contains($0) }
         var ok = true
         for species in layers where engine.show.species.contains(species) { ok = await update(species) && ok }
         return ok
@@ -181,7 +224,7 @@ final class Updater {
             // With nothing worth showing yet, switch now and fill in as fields arrive.
             if track.window.map({ store.missing(in: $0).count > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }
             var queue = store.missing(in: window)
-            if track.window == window, engine.species == species {
+            if track.window == window, engine.layers.contains(species) {
                 let next = window.bracket(at: engine.phase).a
                 queue = queue.filter { $0 >= next } + queue.filter { $0 < next }
             }

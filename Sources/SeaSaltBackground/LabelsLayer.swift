@@ -22,11 +22,13 @@ final class LabelsLayer: CALayer {
     private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
     private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
-    private let title = CATextLayer(), scaleNote = CATextLayer(), bar = CAGradientLayer()
+    private let title = CATextLayer(), scaleNote = CATextLayer(), bars = [CAGradientLayer(), CAGradientLayer()]
+    private let barNames = [CATextLayer(), CATextLayer()]
     private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
     private var timeline = CGRect.zero
     private var layout: Layout?
-    private var species: Species?
+    private var species: [Species] = []
+    private var top: Float = 1
     private let pixelsPerPoint: CGFloat
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
@@ -53,7 +55,7 @@ final class LabelsLayer: CALayer {
         style(note, 11, .regular, 0.72, .left)
         style(title, 12, .medium, 0.9, .left)
         style(scaleNote, 11, .regular, 0.72, .left)
-        scaleNote.string = "Fixed square-root scale, optical depth at 550 nm"
+        barNames.forEach { style($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
         for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
             let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint)
@@ -65,44 +67,56 @@ final class LabelsLayer: CALayer {
         knob.cornerRadius = 3.5
         [track, fill, knob].forEach(addSublayer)
 
-        bar.startPoint = CGPoint(x: 0, y: 0.5)
-        bar.endPoint = CGPoint(x: 1, y: 0.5)
-        bar.cornerRadius = 2
-        bar.borderWidth = 1
-        bar.borderColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.35)
-        addSublayer(bar)
+        for bar in bars {
+            bar.startPoint = CGPoint(x: 0, y: 0.5)
+            bar.endPoint = CGPoint(x: 1, y: 0.5)
+            bar.cornerRadius = 2
+            bar.borderWidth = 1
+            bar.borderColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.35)
+            addSublayer(bar)
+        }
 
     }
 
-    /// The title, colors and tick marks of one layer.
-    private func show(_ species: Species) {
+    /// The title, colors and tick marks of one layer, or of two on one scale.
+    private func show(_ species: [Species], top shared: Float?) {
         self.species = species
-        title.string = "\(species.name) aerosol optical depth (dimensionless)"
-        fill.backgroundColor = species.color(at: 0.8, alpha: 0.75)
-        knob.backgroundColor = species.color(at: 1, alpha: 1)
+        let first = species[0], isShared = species.count > 1
+        top = shared ?? first.top
+        title.string = isShared ? "Aerosol optical depth (dimensionless)" : "\(first.name) aerosol optical depth (dimensionless)"
+        scaleNote.string = isShared ? "One square-root scale for both, at 550 nm" : "Fixed square-root scale, optical depth at 550 nm"
+        fill.backgroundColor = isShared ? CGColor(srgbRed: 0.72, green: 0.80, blue: 0.88, alpha: 0.75) : first.color(at: 0.8, alpha: 0.75)
+        knob.backgroundColor = isShared ? CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: 1) : first.color(at: 1, alpha: 1)
+        for i in bars.indices {
+            bars[i].isHidden = i >= species.count
+            barNames[i].isHidden = !isShared
+            if i < species.count { barNames[i].string = species[i].name }
+        }
 
         let stops = 48
         // Blended in linear light over the globe's own ocean color, as the shader does it.
         func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
-        bar.colors = (0...stops).map { i -> CGColor in
-            let t = Float(i) / Float(stops)
-            var c = [Float](repeating: 0, count: 4)
-            salt_color(species.core, species.top * t * t, &c)
-            let under: [Float] = [0.04, 0.05, 0.11]
-            let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
-            return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
+        for (bar, species) in zip(bars, species) {
+            bar.colors = (0...stops).map { i -> CGColor in
+                let t = Float(i) / Float(stops)
+                var c = [Float](repeating: 0, count: 4)
+                salt_color(species.core, species.top * t * t, &c)
+                let under: [Float] = [0.04, 0.05, 0.11]
+                let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
+                return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
+            }
         }
 
         for tick in ticks {
             tick.line.removeFromSuperlayer()
             tick.text.removeFromSuperlayer()
         }
-        ticks = species.ticks.map { value in
+        ticks = (isShared ? Species.sharedTicks : first.ticks).map { value in
             let line = CALayer()
             line.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == 0 ? .left : value == species.top ? .right : .center, scale: pixelsPerPoint)
-            text.string = String(format: "%g", value) + (value == species.top ? "+" : "")
+            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == 0 ? .left : value == top ? .right : .center, scale: pixelsPerPoint)
+            text.string = String(format: "%g", value) + (value == top ? "+" : "")
             addSublayer(line)
             addSublayer(text)
             return (value, line, text)
@@ -120,7 +134,7 @@ final class LabelsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.layout = layout
-        let l = layout.timeline, r = layout.scale
+        let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
         date.frame = CGRect(x: l.minX, y: l.minY + 44, width: l.width, height: 18)
         track.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
@@ -137,14 +151,20 @@ final class LabelsLayer: CALayer {
             note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
             credit.isHidden = false
         }
-        title.frame = CGRect(x: r.minX, y: r.minY + 47, width: r.width, height: 16)
+        title.frame = CGRect(x: r.minX, y: r.maxY - 15, width: r.width, height: 16)
         scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
-        bar.frame = CGRect(x: r.minX, y: r.minY + 34, width: r.width, height: 9)
+        // The first bar is on top. Two bars leave room for their names.
+        let left = species.count > 1 ? r.minX + 58 : r.minX, width = r.maxX - left
+        for (i, bar) in bars.enumerated() {
+            let y = r.minY + 34 + CGFloat(max(species.count - 1 - i, 0)) * Layout.barHeight
+            bar.frame = CGRect(x: left, y: y, width: width, height: 9)
+            barNames[i].frame = CGRect(x: r.minX, y: y - 3, width: 56, height: 15)
+        }
         for (value, line, text) in ticks {
-            let x = r.minX + r.width * CGFloat(salt_scale_position(species?.core ?? SALT_LAYER_SEA_SALT, value))
-            line.frame = CGRect(x: min(max(x - 0.5, r.minX), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
-            let left = value == 0 ? r.minX : value == species?.top ? r.maxX - 40 : x - 20
-            text.frame = CGRect(x: left, y: r.minY + 15, width: 40, height: 15)
+            let x = left + width * CGFloat((value / top).squareRoot())
+            line.frame = CGRect(x: min(max(x - 0.5, left), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
+            let start = value == 0 ? left : value == top ? r.maxX - 40 : x - 20
+            text.frame = CGRect(x: start, y: r.minY + 15, width: 40, height: 15)
         }
         CATransaction.commit()
     }
@@ -152,7 +172,7 @@ final class LabelsLayer: CALayer {
     func update(_ moment: Engine.Moment, status: String?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if moment.species != species { show(moment.species) }
+        if moment.layers != species { show(moment.layers, top: moment.top) }
         func set(_ layer: CATextLayer, _ text: String) {
             if layer.string as? String != text { layer.string = text }
         }

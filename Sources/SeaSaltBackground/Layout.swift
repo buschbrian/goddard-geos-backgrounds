@@ -15,6 +15,14 @@ struct Layout {
     let data: CGRect?
     let statistics: CGRect?
 
+    /// A second color bar makes the scale this much taller and moves the statistics up.
+    static let barHeight: CGFloat = 14
+
+    func scale(bars: Int) -> CGRect {
+        CGRect(x: scale.minX, y: scale.minY, width: scale.width, height: scale.height + CGFloat(bars - 1) * Self.barHeight)
+    }
+    func statistics(bars: Int) -> CGRect? { statistics?.offsetBy(dx: 0, dy: CGFloat(bars - 1) * Self.barHeight) }
+
     /// The globe and its glow. Only this part of the screen is redrawn.
     func drawn(in size: CGSize) -> CGRect {
         let r = radius * 1.25

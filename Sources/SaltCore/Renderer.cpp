@@ -19,7 +19,7 @@ namespace {
 struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
-    float scaleTop, beyondRate, beyond[3];
+    float scaleTop, beyondRate, beyond[3], hasSecond, secondHasMotion;
 };
 
 struct Slot {
@@ -39,8 +39,12 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Texture> earth;
     std::array<NS::SharedPtr<MTL::Texture>, SALT_LAYER_COUNT> ramps;
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
-    std::array<Slot, 4> slots;
-    std::array<Slot, 5> motionSlots;
+    struct Pool {
+        std::array<Slot, 4> slots;
+        std::array<Slot, 5> motionSlots;
+    };
+    // The second layer has its own, made when first needed, so neither layer can push out the other's.
+    std::array<Pool, 2> pools;
     uint64_t tick = 0;
 
     NS::SharedPtr<MTL::Texture> makeTexture(MTL::PixelFormat format, uint32_t w, uint32_t h, bool mips,
@@ -65,10 +69,21 @@ struct SaltRenderer {
         return oldest->texture.get();
     }
 
-    void encode(MTL::CommandBuffer *buffer, MTL::Texture *target, const SaltFrame &f) {
-        ++tick;
-        const bool hasSalt = f.fieldA && f.fieldB && f.saltOpacity > 0;
-        const Layer &layer = layerInfo(f.layer);
+    bool fill(Pool &pool) {
+        for (auto &slot : pool.slots) {
+            if (!slot.texture) slot.texture = makeTexture(MTL::PixelFormatR16Float, SALT_COLUMNS, SALT_ROWS, false);
+            if (!slot.texture) return false;
+        }
+        for (auto &slot : pool.motionSlots) {
+            if (!slot.texture) slot.texture = makeTexture(MTL::PixelFormatRG16Float, SALT_MOTION_COLUMNS, SALT_MOTION_ROWS, false);
+            if (!slot.texture) return false;
+        }
+        return true;
+    }
+
+    // Uploads what one layer needs and binds it from the given index on. True if it has motion.
+    bool bind(MTL::RenderCommandEncoder *encoder, Pool &pool, const SaltFrame &f, bool hasSalt, NS::UInteger first) {
+        auto &[slots, motionSlots] = pool;
         // The same time in two layers must not share a texture.
         auto key = [&](int64_t step) { return step * SALT_LAYER_COUNT + f.layer; };
         MTL::Texture *a = hasSalt ? upload(slots, key(f.idA), f.fieldA, 2) : slots[0].texture.get();
@@ -77,11 +92,23 @@ struct SaltRenderer {
         MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idA), f.motion, 4) : motionSlots[0].texture.get();
         MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idA - 1), f.motionBefore, 4) : motion;
         MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idB), f.motionAfter, 4) : motion;
+        for (MTL::Texture *t : {a, b, ramps[f.layer].get(), motion, before, after}) encoder->setFragmentTexture(t, first++);
+        return hasMotion;
+    }
+
+    void encode(MTL::CommandBuffer *buffer, MTL::Texture *target, const SaltFrame &f) {
+        ++tick;
+        // Two layers are drawn together or not at all, and never at different times.
+        const SaltFrame *second = f.second;
+        const bool agrees = !second || (second->fieldA && second->fieldB && second->idA == f.idA && second->idB == f.idB && fill(pools[1]));
+        const bool hasSalt = f.fieldA && f.fieldB && f.saltOpacity > 0 && agrees;
+        const Layer &layer = layerInfo(f.layer);
         const float rad = float(M_PI) / 180.0f;
-        const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
-                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,
+        Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
+                         f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
-                         layer.scaleTop, layer.beyondRate, {layer.beyond[0], layer.beyond[1], layer.beyond[2]}};
+                         f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, 0.0f, 0.0f};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
@@ -90,14 +117,15 @@ struct SaltRenderer {
         color->setStoreAction(MTL::StoreActionStore);
         auto *encoder = buffer->renderCommandEncoder(pass);
         encoder->setRenderPipelineState(pipeline.get());
-        encoder->setFragmentBytes(&u, sizeof u, 0);
         encoder->setFragmentTexture(earth.get(), 0);
-        encoder->setFragmentTexture(a, 1);
-        encoder->setFragmentTexture(b, 2);
-        encoder->setFragmentTexture(ramps[f.layer].get(), 3);
-        encoder->setFragmentTexture(motion, 4);
-        encoder->setFragmentTexture(before, 5);
-        encoder->setFragmentTexture(after, 6);
+        u.hasMotion = bind(encoder, pools[0], f, hasSalt, 1);
+        if (second && hasSalt) {
+            u.hasSecond = 1;
+            u.secondHasMotion = bind(encoder, pools[1], *second, true, 7);
+        } else {
+            bind(encoder, pools[0], f, false, 7);   // unread, but every texture must be set
+        }
+        encoder->setFragmentBytes(&u, sizeof u, 0);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
         encoder->endEncoding();
     }
@@ -128,15 +156,7 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
     r->pipeline = NS::TransferPtr(r->device->newRenderPipelineState(d.get(), &problem));
     if (!r->pipeline) return fail("Render pipeline was not created");
 
-    for (auto &slot : r->slots) {
-        slot.texture = r->makeTexture(MTL::PixelFormatR16Float, SALT_COLUMNS, SALT_ROWS, false);
-        if (!slot.texture) return fail("Field texture was not created");
-    }
-
-    for (auto &slot : r->motionSlots) {
-        slot.texture = r->makeTexture(MTL::PixelFormatRG16Float, SALT_MOTION_COLUMNS, SALT_MOTION_ROWS, false);
-        if (!slot.texture) return fail("Motion texture was not created");
-    }
+    if (!r->fill(r->pools[0])) return fail("Field textures were not created");
 
     for (int layer = 0; layer < SALT_LAYER_COUNT; ++layer) {
         // 32-bit float textures cannot be filtered on every GPU, so store halves.

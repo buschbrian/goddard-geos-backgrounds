@@ -47,7 +47,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
 
 typedef struct SaltRenderer SaltRenderer;
 
-typedef struct {
+typedef struct SaltFrame {
     SaltLayer layer;
     float centerX, centerY;   // globe center in pixels from the top left
     float radius;             // globe radius in pixels
@@ -60,6 +60,8 @@ typedef struct {
     const uint16_t *fieldB;
     const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
     const uint16_t *motionBefore, *motionAfter;   // neighboring movements that curve the path; may be NULL
+    float scaleTop;           // 0 keeps the layer's own scale. Otherwise the scale ends here, and color stops here too
+    const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;
 
 // device is an id<MTLDevice>. On failure returns NULL and writes a message.

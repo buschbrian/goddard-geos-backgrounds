@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SaltCore
 
 /// Never changed after creation, so it can cross threads.
@@ -38,6 +39,16 @@ final class MotionCache {
         return motion
     }
 
+    /// Works out whatever is not ready, all at once, so that two layers do not wait twice as long as one.
+    static func fill(_ needs: [(cache: MotionCache, step: ModelStep)]) {
+        let jobs = needs.compactMap { need -> (cache: MotionCache, step: ModelStep, work: Work)? in
+            guard need.cache[need.step] == nil, let a = need.cache.store.field(need.step),
+                  let b = need.cache.store.field(need.step.advanced(by: 1)) else { return nil }
+            return (need.cache, need.step, Work(layer: need.cache.store.species.core, from: Frozen(data: a), to: Frozen(data: b)))
+        }
+        for (job, motion) in zip(jobs, compute(jobs.map(\.work))) { job.cache.keep(job.step, motion.data) }
+    }
+
     /// A layer that is not on screen needs none.
     func clear() { ready = [] }
 
@@ -45,6 +56,17 @@ final class MotionCache {
         guard self[step] == nil else { return }
         ready.append((step, motion))
         if ready.count > 8 { ready.removeFirst() }
+    }
+
+    struct Work: Sendable { let layer: SaltLayer, from: Frozen, to: Frozen }
+
+    nonisolated private static func compute(_ work: [Work]) -> [Frozen] {
+        let done = OSAllocatedUnfairLock(initialState: [Int: Frozen]())
+        DispatchQueue.concurrentPerform(iterations: work.count) { i in
+            let motion = Frozen(data: compute(work[i].layer, work[i].from.data, work[i].to.data))
+            done.withLock { $0[i] = motion }
+        }
+        return done.withLock { done in work.indices.map { done[$0]! } }
     }
 
     nonisolated static func compute(_ layer: SaltLayer, _ a: NSData, _ b: NSData) -> NSData {

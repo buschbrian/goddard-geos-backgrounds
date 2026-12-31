@@ -111,9 +111,9 @@ final class Wallpaper: NSObject {
 
     private func draw(at time: CFTimeInterval = CACurrentMediaTime()) {
         let moment = engine.advance(to: time)
-        painter.present(moment, store: engine.store, layout: layout, on: metal)
+        painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal)
         labels.update(moment, status: engine.status)
-        panels.update(moment, stats: engine.statistics)
+        panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }
 
     func close() {

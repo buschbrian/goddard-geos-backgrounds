@@ -90,7 +90,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.tag = tag
             (target ?? menu).addItem(item)
         }
-        if let w = engine.window { add("\(engine.species.name): \(w.oldest.label) to \(w.newest.label)", nil) }
+        if let w = engine.window { add("\(engine.layers.map(\.name).joined(separator: " and ")): \(w.oldest.label) to \(w.newest.label)", nil) }
         if let status = engine.status { add(status, nil) }
         menu.addItem(.separator())
         add(engine.paused ? "Resume" : "Pause", #selector(togglePause))
@@ -158,7 +158,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt or dust moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
 
-        Colors use a fixed square-root scale. Each layer has its own, so equal brightness does not mean equal amounts. Above \(String(format: "%g", Species.salt.top)) for salt and \(String(format: "%g", Species.dust.top)) for dust, the color only gets slightly lighter.
+        Colors use a fixed square-root scale. Each layer has its own, so equal brightness does not mean equal amounts. Salt and dust together share one scale, so there equal position on the two color bars does. Where they overlap, the color is an average of the two. Above \(String(format: "%g", Species.salt.top)) for salt and \(String(format: "%g", Species.dust.top)) for dust, the color only gets slightly lighter. On the shared scale it stops changing at \(String(format: "%g", Species.sharedTop)).
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 

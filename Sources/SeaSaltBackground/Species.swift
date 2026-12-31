@@ -21,14 +21,21 @@ enum Species: String, CaseIterable, Sendable {
     }
 
     var ticks: [Float] { self == .salt ? [0, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25] : [0, 0.05, 0.1, 0.2, 0.4, 0.6, 1] }
+
+    /// One scale for salt and dust side by side, so equal position means equal optical depth.
+    /// In the 17 days to 31 Dec 2026, 0.004% of the globe's salt and 0.23% of its dust was stronger than this.
+    static let sharedTop: Float = 0.5
+    static let sharedTicks: [Float] = [0, 0.01, 0.05, 0.1, 0.2, 0.3, 0.5]
 }
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
 enum Show: String, CaseIterable {
-    case salt, dust, turns
+    case salt, dust, together, turns
 
     var species: [Species] {
-        switch self { case .salt: [.salt]; case .dust: [.dust]; case .turns: Species.allCases }
+        switch self { case .salt: [.salt]; case .dust: [.dust]; case .together: [.salt, .dust]; case .turns: Species.allCases }
     }
-    var name: String { self == .turns ? "Take turns" : species[0].name }
+    var name: String {
+        switch self { case .turns: "Take turns"; case .together: "Salt and dust"; default: species[0].name }
+    }
 }
