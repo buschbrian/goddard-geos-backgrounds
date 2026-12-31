@@ -145,9 +145,9 @@ final class Updater {
         }
         for species in layers where engine.includesForecast && species.hasForecast && engine.show.species.contains(species) { ok = await updateForecast(species) && ok }
         // The others wait until all is well with these, and one that fails is tried again at the next check.
-        for track in engine.others where ok && !Task.isCancelled && isKept(track) {
-            _ = await update([track.species], isShown: false)
-            if !engine.layers.contains(track.species), !engine.show.species.contains(track.species) { track.takePending() }
+        for species in engine.others where ok && !Task.isCancelled && isKept(engine[species]) {
+            _ = await update([species], isShown: false)
+            if !engine.layers.contains(species), !engine.show.species.contains(species) { engine[species].takePending() }
         }
         return ok
     }

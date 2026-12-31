@@ -206,7 +206,7 @@ final class Engine {
 
     subscript(species: Species) -> Track { tracks[species]! }
     /// Layers not chosen now, in the order of the menu.
-    var others: [Track] { Species.allCases.filter { !show.species.contains($0) }.compactMap { tracks[$0] } }
+    var others: [Species] { Species.allCases.filter { !show.species.contains($0) && tracks[$0] != nil } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling

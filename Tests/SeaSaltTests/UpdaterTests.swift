@@ -451,3 +451,31 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
     }
 }
+
+/// Turned off partway, the forecast stops loading.
+@MainActor @Test func turningTheForecastOffStopsItsDownload() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), engine = Engine(stores: [try stored(.salt, in: folder, Array(-135...0))], includesForecast: true)
+        nasa.runs = [ForecastRun(dayOf: base)]
+        nasa.fault = { _, _ in if nasa.asked.count == 8 { engine.includesForecast = false }; return nil }
+        _ = await Updater(engine: engine, feed: nasa.feed).update()
+        #expect(nasa.asked.count <= 8 + NASAFeed.atOnce, "asked for \(nasa.asked.count)")
+    }
+}
+
+/// A layer the user removed while others were being updated must not come back.
+@MainActor @Test func aRemovedLayerIsNotDownloadedAgain() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), whole = Array(-135...0)
+        let engine = Engine(stores: [try stored(.salt, in: folder, whole), try stored(.dust, in: folder, whole), try stored(.rain, in: folder, whole)])
+        nasa.newest = 1
+        var rain = 0
+        nasa.fault = { _, address in
+            if address.contains("duexttau") { try engine.remove(.rain) }
+            if address.contains("prectot") { rain += 1 }
+            return nil
+        }
+        _ = await Updater(engine: engine, feed: nasa.feed).update()
+        #expect(rain == 0 && engine[.rain].store.available.isEmpty)
+    }
+}
