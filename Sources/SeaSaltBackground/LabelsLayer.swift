@@ -24,6 +24,7 @@ final class LabelsLayer: CALayer {
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
     /// Only with a forecast: its dashed part of the timeline, the mark where the analysis ends, and the run.
     private let ahead = CAShapeLayer(), aheadFill = CAShapeLayer(), mark = CALayer(), markDate = CATextLayer(), run = CATextLayer(), banner = CATextLayer()
+    private var needsBanner = false
     private var window: FieldWindow?
     private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String? }
     private var written: Words?
@@ -62,7 +63,7 @@ final class LabelsLayer: CALayer {
         add(last, 11, .regular, 0.86, .right)
         add(markDate, 11, .regular, 0.86, .center)
         add(run, 11, .medium, 0.85, .left)
-        add(banner, 30, .medium, 0.92, .left)
+        add(banner, 30, .medium, 0.92, .right)
         banner.string = "Forecast"
         banner.isHidden = true
         add(credit, 10, .regular, 0.84, .left)
@@ -180,8 +181,8 @@ final class LabelsLayer: CALayer {
         // Above how it is made, or above the color scale where there are none.
         let above = (layout.method(bars: max(species.count, 1)) ?? r).maxY + 14
         banner.frame = CGRect(x: r.minX, y: above, width: r.width, height: 38)
-        // With no panels the globe may be close, so keep to the edge of the screen.
-        banner.alignmentMode = layout.method == nil ? .right : .left
+        // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
+        needsBanner = layout.method == nil
         title.frame = CGRect(x: r.minX, y: r.maxY - 16, width: r.width, height: 18)
         scaleNote.frame = CGRect(x: r.minX, y: r.minY - 1, width: r.width, height: 14)
         // The first bar is on top. Two bars leave room for their names.
@@ -233,7 +234,7 @@ final class LabelsLayer: CALayer {
             drawnTo = nil
         }
         let forecast = moment.run != nil
-        banner.isHidden = !forecast
+        banner.isHidden = !(forecast && needsBanner)
         // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
             written = words

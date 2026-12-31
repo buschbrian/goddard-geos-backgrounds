@@ -508,7 +508,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             let data = painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
             return Int(data[(Int(size.height - layout.center.y) * 400 + Int(layout.center.x)) * 4 + 1])
         }
-        for theme in [Theme.night, .day] {
+        for theme in Theme.allCases {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {

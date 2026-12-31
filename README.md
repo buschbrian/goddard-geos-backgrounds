@@ -39,7 +39,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 - **One run:** all forecast fields in a loop come from one run that starts at 00 UTC. That is the run that reaches 10 days. The 12 UTC run ends 5 days after its start, so it cannot give 5 days past an analysis that is newer than that start. A newer run waits for the loop to restart.
 - **Kept apart:** each run has its own folder, `forecast/20261231_00` inside the layer's folder. Once an analysis exists for an hour, the next loop uses it and the forecast field is deleted.
 - **No gap:** if the run does not carry on from the newest analysis, no forecast is shown.
-- **Numbers:** the 17-day line and range use analysis only. A forecast field's own numbers are headed This Forecast Field.
+- **Numbers:** the 17-day line and range use analysis only. A forecast field's own numbers are headed Forecast.
 - **Speed:** the salt and the globe move as before, so the loop is longer: about 5 minutes 11 seconds at the 4-minute setting.
 - **Where they join:** there is no fade. On December 31, 2026, the step from the last analysis to the first forecast field was 0.0155 (area-weighted root mean square), and ordinary 3-hour steps that day were about 0.0153. With a run a day older it was at most 0.0168. The motion across the join is an estimate between two model fields, as everywhere else.
 - **Salt and dust together:** the forecast is shown only when both layers have the same run. Otherwise this view shows the 17 days.
@@ -53,7 +53,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest analy
 - Brown carbon is a large part of the carbon layer. At five times between March and December 2026, its global mean in the `seamless` dataset was 0.3 to 1.6 times that of organic plus black carbon. NASA's server added `BREXTTAU` to this collection on December 31, 2026. Without it the app refuses the carbon reply rather than showing part of the sum.
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
 - Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, 0.75 for sulfate and nitrate, 1.5 for all aerosols, 70 kg/m² for water vapor, and 30 mm/h for rain and snow, get slightly paler, or darker in the Day theme.
-- The lights are one fixed picture from 2016, and every place is shown at night. The Day theme has no lights. Land is cooled and Antarctica is darkened, so that the data stands out.
+- The lights are one fixed picture from 2016, and every place is shown at night. On the dark themes land is cooled and Antarctica is darkened, so that the data stands out. The Day theme has no lights and plain land.
 - A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in.
 
 ## How it is built

@@ -45,7 +45,7 @@ enum Species: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .vapor: "Total water vapor in the air column (kg/m²)"
-        case .sulfateNitrate: "\(name) optical depth (dimensionless)"
+        case .sulfateNitrate: "Sulfate + nitrate optical depth (dimensionless)"
         case .allAerosols: "Total aerosol optical depth (dimensionless)"
         case .rain: "Rain and snow (mm per hour)"
         default: "\(name) aerosol optical depth (dimensionless)"
