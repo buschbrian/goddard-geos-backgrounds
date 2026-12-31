@@ -143,7 +143,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved from the two neighboring fields and slides both along that path. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
 
         Colors use a fixed square-root scale. Above 0.25 the salt only gets slightly lighter.
 
