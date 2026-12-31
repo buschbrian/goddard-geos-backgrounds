@@ -45,14 +45,15 @@ static float sampleField(texture2d<float> field, float2 cell) {
     float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
-    float2 w12 = w1 + w2;
-    float2 p0 = (base - 1.0) / kGrid;
-    float2 p12 = (base + w2 / w12) / kGrid;
-    float2 p3 = (base + 2.0) / kGrid;
-    float sum =
-        (field.sample(s, float2(p0.x, p0.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p0.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p0.y), level(0)).r * w3.x) * w0.y +
-        (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
-        (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
+    // Four gathers read the 16 texels themselves, so the weights are exact and there are 4 fetches, not 9.
+    // Gather returns (left, below), (right, below), (right, above), (left, above), "below" being the later row.
+    float2 lo = (base - 0.5) / kGrid, hi = (base + 1.5) / kGrid;
+    float4 nw = field.gather(s, lo), ne = field.gather(s, float2(hi.x, lo.y));
+    float4 sw = field.gather(s, float2(lo.x, hi.y)), se = field.gather(s, hi);
+    float4 wx = float4(w0.x, w1.x, w2.x, w3.x);
+    float4 rows = float4(dot(float4(nw.wz, ne.wz), wx), dot(float4(nw.xy, ne.xy), wx),
+                         dot(float4(sw.wz, se.wz), wx), dot(float4(sw.xy, se.xy), wx));
+    float sum = dot(rows, float4(w0.y, w1.y, w2.y, w3.y));
     return max(sum, 0.0);
 }
 
