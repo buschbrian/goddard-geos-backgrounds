@@ -125,7 +125,7 @@ final class Updater {
                 guard let self else { return }
                 let ok = await self.update()
                 failures = ok ? 0 : failures + 1
-                let minutes = ok ? 60 : min(1 << (failures - 1), 15)
+                let minutes = ok ? 60 : min(1 << min(failures - 1, 4), 15)   // capped first: the shift overflows after 63 failures
                 if ok { self.lastSuccess = .now }
                 let nap = Task { _ = try? await Task.sleep(for: .seconds(minutes * 60)) }
                 self.nap = nap
