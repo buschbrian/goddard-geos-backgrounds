@@ -41,7 +41,8 @@ final class Engine {
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn.
     func offer(_ next: FieldWindow) {
         guard next != window else { pending = nil; return }
-        if window == nil || store.missing(in: window!).count > Self.holesAllowed {
+        let holes = window.map { store.missing(in: $0).count } ?? .max
+        if holes > Self.holesAllowed, store.missing(in: next).count <= holes {
             window = next
             pending = nil
             phase = 0
@@ -171,7 +172,7 @@ final class Updater {
             case .expensive, .constrained: reason = "Waiting for Wi-Fi to load NASA data"
             default: reason = "NASA's server is not answering. Trying again soon"
             }
-            set(have == FieldWindow.count ? nil : reason)
+            set(FieldWindow.count - have <= Engine.holesAllowed ? nil : reason)
             return false
         }
     }
@@ -179,7 +180,7 @@ final class Updater {
     private func report(_ window: FieldWindow) {
         let have = FieldWindow.count - engine.store.missing(in: window).count
         // A few new fields at a time is routine. Only a first load is worth a line on the desktop.
-        set(engine.window == window && have < FieldWindow.count ? "Loading NASA data, \(have) of \(FieldWindow.count)" : nil)
+        set(engine.window == window && FieldWindow.count - have > Engine.holesAllowed ? "Loading NASA data, \(have) of \(FieldWindow.count)" : nil)
     }
 
     private func set(_ status: String?) {

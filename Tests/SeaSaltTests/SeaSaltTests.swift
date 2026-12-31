@@ -134,3 +134,17 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     #expect(abs(Float(values[center + 1])) < 0.5)
     #expect((0..<Int(SALT_MOTION_VALUES)).allSatisfy { values[$0].isFinite })
 }
+
+@MainActor @Test func keepsWhatItHasUntilTheNextWindowIsBetter() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    let partial = FieldWindow(newest: step), later = FieldWindow(newest: step.advanced(by: 60))
+    for s in partial.steps.dropFirst(20) { try store.save(Data(count: FieldStore.fileSize), for: s) }
+    let engine = Engine(store: store)
+    engine.offer(later)
+    #expect(engine.window == partial)
+    for s in store.missing(in: later) { try store.save(Data(count: FieldStore.fileSize), for: s) }
+    engine.offer(later)
+    #expect(engine.window == later)
+}
