@@ -21,7 +21,24 @@ static float sample(const Field &f, int w, int h, int channels, int c, float x, 
     return (at(x0, y0) * (1 - tx) + at(x1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x1, y0 + 1) * tx) * ty;
 }
 
-static float salt(const Field &f, float x, float y) { return sample(f, SALT_COLUMNS, SALT_ROWS, 1, 0, x, y); }
+// The shader's sampleField.
+static float salt(const Field &f, float x, float y, float contrast = 0) {
+    const int x1 = int(std::floor(x)), y1 = int(std::floor(y));
+    auto weights = [contrast](float f, float w[4]) {
+        const float g = 1 - f;
+        const float sharp[4] = {f * (-0.5f + f * (1 - 0.5f * f)), 1 + f * f * (-2.5f + 1.5f * f), f * (0.5f + f * (2 - 1.5f * f)), f * f * (-0.5f + 0.5f * f)};
+        const float soft[4] = {g * g * g / 6, (4 + f * f * (3 * f - 6)) / 6, (4 + g * g * (3 * g - 6)) / 6, f * f * f / 6};
+        for (int i = 0; i < 4; ++i) w[i] = sharp[i] + contrast * (sharp[i] - soft[i]);
+    };
+    float wx[4], wy[4], sum = 0;
+    weights(x - x1, wx);
+    weights(y - y1, wy);
+    for (int j = 0; j < 4; ++j) {
+        const uint16_t *row = &f[size_t(std::clamp(y1 - 1 + j, 0, SALT_ROWS - 1)) * SALT_COLUMNS];
+        for (int i = 0; i < 4; ++i) sum += wy[j] * wx[i] * half(row[(x1 - 1 + i + SALT_COLUMNS) % SALT_COLUMNS]);
+    }
+    return std::max(sum, 0.0f);
+}
 static float move(const Field &m, int c, float x, float y) {
     return sample(m, SALT_MOTION_COLUMNS, SALT_MOTION_ROWS, 2, c, x * 0.5f, y * 0.5f);
 }
@@ -55,7 +72,7 @@ int main(int count, char **paths) {
         for (int y = 80; y <= 640; y += 2) {   // 70S to 70N
             const double area = std::cos((y * 0.25 - 90) * M_PI / 180);
             for (int x = 0; x < SALT_COLUMNS; x += 2) {
-                // The shader's curved path, halfway along.
+                // The shader's curved path and contrast, halfway along.
                 float path[2], whole[2];
                 for (int c = 0; c < 2; ++c) {
                     whole[c] = move(m, c, x, y);
@@ -64,8 +81,8 @@ int main(int count, char **paths) {
                 auto scale = [layer](float v) { return salt_scale_position(layer, v); };
                 const float real = scale(salt(truth, x, y));
                 const float blend = scale(0.5f * (salt(a, x, y) + salt(b, x, y)));
-                const float moved = scale(0.5f * (salt(a, x - path[0], y - path[1]) +
-                                                  salt(b, x + whole[0] - path[0], y + whole[1] - path[1])));
+                const float moved = scale(0.5f * (salt(a, x - path[0], y - path[1], 0.2f) +
+                                                  salt(b, x + whole[0] - path[0], y + whole[1] - path[1], 0.2f)));
                 blendError += area * (blend - real) * (blend - real);
                 motionError += area * (moved - real) * (moved - real);
                 weight += area;

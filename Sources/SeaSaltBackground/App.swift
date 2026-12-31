@@ -203,7 +203,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Blending softens fine detail, so the app restores that contrast on average, which is also an estimate, not detail from NASA. Each layer fades out where a field is missing and at the end of each loop.
 
         Include Forecast adds 5 days of any layer but water vapor after the newest analysis, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only. The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The 17-day numbers leave them out.
 

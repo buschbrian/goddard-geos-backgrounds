@@ -37,7 +37,8 @@ constant float2 kGrid = float2(1152.0, 721.0);
 constant float kDistance = 6.0;   // camera distance in Earth radii
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
-static float sampleField(texture2d<float> field, float2 cell) {
+// Contrast above 0 also removes that share of a cubic B-spline blur of the same 4 by 4 values, for blended fields.
+static float sampleField(texture2d<float> field, float2 cell, float contrast) {
     constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float2 base = floor(cell - 0.5) + 0.5;
     float2 f = cell - base;
@@ -45,14 +46,20 @@ static float sampleField(texture2d<float> field, float2 cell) {
     float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     float2 w3 = f * f * (-0.5 + 0.5 * f);
-    float2 w12 = w1 + w2;
-    float2 p0 = (base - 1.0) / kGrid;
-    float2 p12 = (base + w2 / w12) / kGrid;
-    float2 p3 = (base + 2.0) / kGrid;
-    float sum =
-        (field.sample(s, float2(p0.x, p0.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p0.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p0.y), level(0)).r * w3.x) * w0.y +
-        (field.sample(s, float2(p0.x, p12.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p12.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p12.y), level(0)).r * w3.x) * w12.y +
-        (field.sample(s, float2(p0.x, p3.y), level(0)).r * w0.x + field.sample(s, float2(p12.x, p3.y), level(0)).r * w12.x + field.sample(s, float2(p3.x, p3.y), level(0)).r * w3.x) * w3.y;
+    float2 g = 1.0 - f;
+    w0 += contrast * (w0 - g * g * g / 6.0);
+    w1 += contrast * (w1 - (4.0 + f * f * (3.0 * f - 6.0)) / 6.0);
+    w2 += contrast * (w2 - (4.0 + g * g * (3.0 * g - 6.0)) / 6.0);
+    w3 += contrast * (w3 - f * f * f / 6.0);
+    // Four gathers read the 16 texels themselves, so the weights are exact and there are 4 fetches, not 9.
+    // Gather returns (left, below), (right, below), (right, above), (left, above), "below" being the later row.
+    float2 lo = (base - 0.5) / kGrid, hi = (base + 1.5) / kGrid;
+    float4 nw = field.gather(s, lo), ne = field.gather(s, float2(hi.x, lo.y));
+    float4 sw = field.gather(s, float2(lo.x, hi.y)), se = field.gather(s, hi);
+    float4 wx = float4(w0.x, w1.x, w2.x, w3.x);
+    float4 rows = float4(dot(float4(nw.wz, ne.wz), wx), dot(float4(nw.xy, ne.xy), wx),
+                         dot(float4(sw.wz, se.wz), wx), dot(float4(sw.xy, se.xy), wx));
+    float sum = dot(rows, float4(w0.y, w1.y, w2.y, w3.y));
     return max(sum, 0.0);
 }
 
@@ -63,8 +70,11 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
     // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
     float s = u.mix, e = 1.0 - s;
     float whole = s * s * (3.0 - 2.0 * s), leave = 0.5 * s * e * e, reach = -0.5 * s * s * e;
-    // Halfway to an eased blend, so growth and decay do not switch rate abruptly at a field.
-    float blend = 0.5 * (s + whole);
+    // Mostly eased, so growth and decay barely switch rate at a field. Fully eased, they would pulse within each interval.
+    float blend = mix(s, whole, 0.75);
+    // Two fields never line up exactly, so their blend loses fine contrast and the picture would soften and snap back at
+    // every field. This gives back over half of what is lost: nothing at mix 0 and 1, most halfway.
+    float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
     for (int i = 0; i < taps; ++i) {
@@ -74,7 +84,9 @@ static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> 
         float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
         float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
         float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        sum += mix(sampleField(a, c - moved), sampleField(b, c + full - moved), blend);
+        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+        float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
+        sum += mix(sampleField(a, c - moved, contrast), sampleField(b, c + remain, contrast), blend);
     }
     return sum / float(taps);
 }
@@ -137,17 +149,18 @@ fragment float4 globe(Varying in [[stage_in]],
     dy.x -= round(dy.x);
     constexpr sampler es(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
     // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
-    float3 surface = 0.0;
+    // Half precision is plenty for color. Positions stay float.
+    half3 lights = 0.0h;
     for (int i = 0; i < 4; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
-        float3 texel = earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb;
+        half3 texel = half3(earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
-        float bright = dot(texel, float3(0.2126, 0.7152, 0.0722));
-        float lit = smoothstep(0.035, 0.16, bright);
-        texel = mix(bright * float3(0.55, 0.95, 1.90), texel, max(lit, 0.08));
-        surface += 0.25 * (texel * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056));
+        half bright = dot(texel, half3(0.2126h, 0.7152h, 0.0722h));
+        half lit = smoothstep(0.035h, 0.16h, bright);
+        texel = mix(bright * half3(0.55h, 0.95h, 1.90h), texel, max(lit, 0.08h));
+        lights += 0.25h * (texel * mix(1.25h, 1.7h, lit) + half3(0.0008h, 0.0020h, 0.0056h));
     }
-    surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
+    float3 surface = float3(lights) * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
     surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);

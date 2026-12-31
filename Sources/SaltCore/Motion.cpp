@@ -93,7 +93,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
     for (auto *pyramid : {&a, &b})
         for (Grid &g : *pyramid) {
             Grid mean = g;
-            smooth(mean, 4);
+            smooth(mean, 2);
             for (size_t i = 0; i < g.v.size(); ++i) g.v[i] -= mean.v[i];
         }
 
@@ -134,7 +134,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
             for (Grid *g : {&xx, &xy, &yy, &xt, &yt}) smooth(*g, window);
             for (size_t i = 0; i < u.v.size(); ++i) {
                 // The added constant holds motion near zero where there is no texture to follow.
-                const float p = xx.v[i] + 2e-5f, q = yy.v[i] + 2e-5f, det = p * q - xy.v[i] * xy.v[i];
+                const float p = xx.v[i] + 5e-6f, q = yy.v[i] + 5e-6f, det = p * q - xy.v[i] * xy.v[i];
                 u.v[i] -= std::clamp((q * xt.v[i] - xy.v[i] * yt.v[i]) / det, -2.0f, 2.0f);
                 v.v[i] -= std::clamp((p * yt.v[i] - xy.v[i] * xt.v[i]) / det, -2.0f, 2.0f);
             }
