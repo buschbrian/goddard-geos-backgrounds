@@ -37,9 +37,11 @@ private let window = FieldWindow(newest: newest)
         #expect(next.pair?.a == a && next.path?.before != nil && next.path?.across != nil && next.path?.after != nil)
         #expect(next.saltOpacity > 0)
 
-        // A busy Mac does not keep the globe empty for long.
+        // A busy Mac does not keep the globe empty for long, and each jump has a wait of its own.
+        engine.jump(to: 0.35)
+        for i in 1...12 { #expect(engine.advance(to: 0.02 + Double(i) / 60).path == nil) }
         engine.jump(to: 0.2)
-        let frames = (1...100).first { engine.advance(to: 0.02 + Double($0) / 60).path != nil }
+        let frames = (1...100).first { engine.advance(to: 0.22 + Double($0) / 60).path != nil }
         #expect(frames.map { (10...20).contains($0) } == true, "\(String(describing: frames)) frames")
 
         // While paused there is one picture, so it has to be whole.
@@ -73,8 +75,8 @@ private let window = FieldWindow(newest: newest)
         engine.seek(0.3)
         _ = engine.advance(to: 0)
         engine.show = .dust
-        let end = ContinuousClock.now + .seconds(20)
-        while engine[.dust].statistics.values.count < FieldWindow.count, .now < end { try await Task.sleep(for: .milliseconds(5)) }
+        // Counted in turns on the main thread, not in seconds, because other tests may hold it for long.
+        for _ in 0..<2000 where engine[.dust].statistics.values.count < FieldWindow.count { try await Task.sleep(for: .milliseconds(5)) }
         #expect(engine.species == .salt && engine[.dust].statistics.values.count == FieldWindow.count)
     }
 }

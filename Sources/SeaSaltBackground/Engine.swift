@@ -248,7 +248,7 @@ final class Engine {
     func jump(to place: Double) {
         turned += (phase - place) * span
         phase = place
-        opacity = 0
+        (opacity, waited) = (0, 0)
         settle()
         prepareMotion(of: layers, at: phase)
     }
@@ -280,6 +280,7 @@ final class Engine {
 
     /// Only while the layer on screen is invisible.
     private func change(to next: [Species]) {
+        waited = 0
         if next != layers {
             for layer in layers where !next.contains(layer) { tracks[layer]!.leaveOther() }
             // One chosen and given up before it was shown has some too.
@@ -363,7 +364,7 @@ final class Engine {
         if let window, case let pair = window.bracket(at: phase),
            shownTracks.allSatisfy({ $0.window == window && $0.store.has(window.id(pair.a)) && $0.store.has(window.id(pair.b)) }) {
             isWaiting = false
-            if shown?.a == pair.a && waited == 0 || takeMotion(from: pair.a, in: window, elapsed: elapsed, isFirst: isFirst) { target = wanted == nil && !leaving ? 1 : 0 }
+            if shown?.a == pair.a && !paths.isEmpty || takeMotion(from: pair.a, in: window, elapsed: elapsed, isFirst: isFirst) { target = wanted == nil && !leaving ? 1 : 0 }
             shown = pair
         }
         // While paused there is one picture and no later frame to finish a fade.
