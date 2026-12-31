@@ -42,6 +42,7 @@ final class Painter {
     private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero,
                        _ draw: (UnsafePointer<SaltFrame>) -> Void) {
         var f = SaltFrame()
+        f.layer = moment.species.core
         f.centerX = Float((layout.center.x - origin.x) * scale)
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)

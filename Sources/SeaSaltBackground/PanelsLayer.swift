@@ -4,9 +4,9 @@ import SaltCore
 /// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
-    private var mean, peak, place, share, range: CATextLayer!
+    private var mean, peak, place, share, range, variable, assimilates: CATextLayer!
     private let line = CAShapeLayer(), marker = CALayer()
-    private var drawn: (step: ModelStep, window: FieldWindow, revision: Int)?
+    private var drawn: (species: Species, step: ModelStep, window: FieldWindow, revision: Int)?
     private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
 
     init(pixelsPerPoint: CGFloat) {
@@ -37,19 +37,20 @@ final class PanelsLayer: CALayer {
         _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 240, y: 17, size: 13, weight: .medium, alpha: 0.92)
         _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 240, y: 35, size: 11, alpha: 0.78)
         rule(in: data, height: 240, y: 55)
-        let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", "SSEXTTAU, sea salt optical depth"),
+        let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", ""),
                     ("Wavelength", "550 nm"), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
                     ("Cadence", "3-hourly time averages"), ("Window", "136 fields, 17 days")]
         for (i, row) in rows.enumerated() {
             let y = 62 + CGFloat(i) * 17
             _ = text(row.0, in: data, height: 240, y: y, alpha: 0.72)
-            _ = text(row.1, in: data, height: 240, y: y, x: 80)
+            let value = text(row.1, in: data, height: 240, y: y, x: 80)
+            if row.0 == "Variable" { variable = value }
         }
         rule(in: data, height: 240, y: 169)
         heading("HOW IT IS MADE", in: data, height: 240, y: 177)
         for (i, s) in ["Weather: hybrid 4D-EnVar data assimilation", "Aerosols: GOCART-2G module, ~12.5 km model grid",
-                       "Assimilates total aerosol depth, not salt alone"].enumerated() {
-            _ = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
+                       ""].enumerated() {
+            assimilates = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
         }
 
         heading("THIS FIELD", in: statistics, height: 190, y: 0)
@@ -67,13 +68,11 @@ final class PanelsLayer: CALayer {
         _ = text("Computed by this app, area-weighted", in: statistics, height: 190, y: 175, size: 11, alpha: 0.72)
 
         line.fillColor = nil
-        line.strokeColor = CGColor(srgbRed: 0.55, green: 0.85, blue: 0.9, alpha: 0.85)
         line.lineWidth = 1.2
         line.lineJoin = .round
         line.lineCap = .round
         line.contentsScale = pixelsPerPoint
         line.frame = Self.sparkline
-        marker.backgroundColor = CGColor(srgbRed: 0.88, green: 0.99, blue: 0.95, alpha: 1)
         marker.cornerRadius = 3
         statistics.addSublayer(line)
         statistics.addSublayer(marker)
@@ -92,14 +91,26 @@ final class PanelsLayer: CALayer {
         CATransaction.commit()
     }
 
+    private func show(_ species: Species) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        variable.string = "\(species.variable.uppercased()), \(species.name.lowercased()) optical depth"
+        assimilates.string = "Assimilates total aerosol depth, not \(species.rawValue) alone"
+        line.strokeColor = species.color(at: 0.85, alpha: 0.9)
+        marker.backgroundColor = species.color(at: 1, alpha: 1)
+        CATransaction.commit()
+    }
+
     @MainActor
     func update(_ moment: Engine.Moment, stats: StatsCache) {
-        guard !isHidden, !statistics.isHidden, let window = moment.window else { return }
+        guard !isHidden else { return }
+        if drawn?.species != moment.species { show(moment.species) }
+        guard !statistics.isHidden, let window = moment.window else { return }
         stats.prepare(window)
         let pair = window.bracket(at: moment.phase)
         let step = pair.mix < 0.5 ? pair.a : pair.b
-        if let drawn, drawn == (step, window, stats.revision) { return }
-        drawn = (step, window, stats.revision)
+        if let drawn, drawn == (moment.species, step, window, stats.revision) { return }
+        drawn = (moment.species, step, window, stats.revision)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

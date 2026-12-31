@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 using Field = std::vector<uint16_t>;
@@ -26,8 +27,13 @@ static float move(const Field &m, int c, float x, float y) {
 }
 
 int main(int count, char **paths) {
+    if (count < 3) { fprintf(stderr, "Usage: holdout VARIABLE FIELDS\n"); return 1; }
+    int layerNumber = 0;
+    while (layerNumber < SALT_LAYER_COUNT && std::strcmp(paths[1], salt_layer_variable(SaltLayer(layerNumber)))) ++layerNumber;
+    if (layerNumber == SALT_LAYER_COUNT) { fprintf(stderr, "No layer uses %s\n", paths[1]); return 1; }
+    const SaltLayer layer = SaltLayer(layerNumber);
     std::vector<Field> fields;
-    for (int i = 1; i < count; ++i) {
+    for (int i = 2; i < count; ++i) {
         Field f(SALT_CELLS);
         FILE *file = fopen(paths[i], "rb");
         if (!file || fread(f.data(), 2, SALT_CELLS, file) != SALT_CELLS) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
@@ -38,7 +44,7 @@ int main(int count, char **paths) {
 
     const size_t cases = fields.size() - 2;
     std::vector<Field> motion(cases, Field(SALT_MOTION_VALUES));
-    for (size_t k = 0; k < cases; ++k) salt_motion(fields[k].data(), fields[k + 2].data(), motion[k].data());
+    for (size_t k = 0; k < cases; ++k) salt_motion(layer, fields[k].data(), fields[k + 2].data(), motion[k].data());
 
     double blendTotal = 0, motionTotal = 0;
     size_t better = 0;
@@ -55,7 +61,7 @@ int main(int count, char **paths) {
                     whole[c] = move(m, c, x, y);
                     path[c] = 0.5f * whole[c] + 0.0625f * (move(before, c, x, y) - move(after, c, x, y));
                 }
-                auto scale = [](float v) { return salt_scale_position(v); };
+                auto scale = [layer](float v) { return salt_scale_position(layer, v); };
                 const float real = scale(salt(truth, x, y));
                 const float blend = scale(0.5f * (salt(a, x, y) + salt(b, x, y)));
                 const float moved = scale(0.5f * (salt(a, x - path[0], y - path[1]) +

@@ -5,7 +5,7 @@
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 
-#include "SaltCore.h"
+#include "Layers.hpp"
 #include "Shaders.hpp"
 
 #include <array>
@@ -16,9 +16,10 @@
 
 namespace {
 
-struct Uniforms {
+struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
+    float scaleTop, beyondRate, beyond[3];
 };
 
 struct Slot {
@@ -35,7 +36,8 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Device> device;
     NS::SharedPtr<MTL::CommandQueue> queue;
     NS::SharedPtr<MTL::RenderPipelineState> pipeline;
-    NS::SharedPtr<MTL::Texture> earth, ramp;
+    NS::SharedPtr<MTL::Texture> earth;
+    std::array<NS::SharedPtr<MTL::Texture>, SALT_LAYER_COUNT> ramps;
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
     std::array<Slot, 4> slots;
     std::array<Slot, 5> motionSlots;
@@ -66,16 +68,20 @@ struct SaltRenderer {
     void encode(MTL::CommandBuffer *buffer, MTL::Texture *target, const SaltFrame &f) {
         ++tick;
         const bool hasSalt = f.fieldA && f.fieldB && f.saltOpacity > 0;
-        MTL::Texture *a = hasSalt ? upload(slots, f.idA, f.fieldA, 2) : slots[0].texture.get();
-        MTL::Texture *b = hasSalt ? upload(slots, f.idB, f.fieldB, 2) : slots[0].texture.get();
+        const Layer &layer = layerInfo(f.layer);
+        // The same time in two layers must not share a texture.
+        auto key = [&](int64_t step) { return step * SALT_LAYER_COUNT + f.layer; };
+        MTL::Texture *a = hasSalt ? upload(slots, key(f.idA), f.fieldA, 2) : slots[0].texture.get();
+        MTL::Texture *b = hasSalt ? upload(slots, key(f.idB), f.fieldB, 2) : slots[0].texture.get();
         const bool hasMotion = hasSalt && f.motion;
-        MTL::Texture *motion = hasMotion ? upload(motionSlots, f.idA, f.motion, 4) : motionSlots[0].texture.get();
-        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, f.idA - 1, f.motionBefore, 4) : motion;
-        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, f.idB, f.motionAfter, 4) : motion;
+        MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idA), f.motion, 4) : motionSlots[0].texture.get();
+        MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idA - 1), f.motionBefore, 4) : motion;
+        MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idB), f.motionAfter, 4) : motion;
         const float rad = float(M_PI) / 180.0f;
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,
-                         target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255};
+                         target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
+                         layer.scaleTop, layer.beyondRate, {layer.beyond[0], layer.beyond[1], layer.beyond[2]}};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
@@ -88,7 +94,7 @@ struct SaltRenderer {
         encoder->setFragmentTexture(earth.get(), 0);
         encoder->setFragmentTexture(a, 1);
         encoder->setFragmentTexture(b, 2);
-        encoder->setFragmentTexture(ramp.get(), 3);
+        encoder->setFragmentTexture(ramps[f.layer].get(), 3);
         encoder->setFragmentTexture(motion, 4);
         encoder->setFragmentTexture(before, 5);
         encoder->setFragmentTexture(after, 6);
@@ -132,18 +138,20 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
         if (!slot.texture) return fail("Motion texture was not created");
     }
 
-    std::array<float, 512 * 4> colors;
-    for (int i = 0; i < 512; ++i) {
-        const float t = i / 511.0f;
-        float *c = &colors[i * 4];
-        salt_color(0.25f * t * t, c);
-        for (int k = 0; k < 3; ++k) c[k] = toLinear(c[k]);
+    for (int layer = 0; layer < SALT_LAYER_COUNT; ++layer) {
+        // 32-bit float textures cannot be filtered on every GPU, so store halves.
+        std::array<__fp16, 512 * 4> halves;
+        for (int i = 0; i < 512; ++i) {
+            const float t = i / 511.0f;
+            float c[4];
+            salt_color(SaltLayer(layer), salt_layer_top(SaltLayer(layer)) * t * t, c);
+            for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<__fp16>(k < 3 ? toLinear(c[k]) : c[k]);
+        }
+        auto &ramp = r->ramps[size_t(layer)];
+        ramp = r->makeTexture(MTL::PixelFormatRGBA16Float, 512, 1, false);
+        if (!ramp) return fail("Color scale was not created");
+        ramp->replaceRegion(MTL::Region(0, 0, 512, 1), 0, halves.data(), 512 * 8);
     }
-    // 32-bit float textures cannot be filtered on every GPU, so store halves.
-    std::array<__fp16, 512 * 4> halves;
-    for (size_t i = 0; i < colors.size(); ++i) halves[i] = static_cast<__fp16>(colors[i]);
-    r->ramp = r->makeTexture(MTL::PixelFormatRGBA16Float, 512, 1, false);
-    r->ramp->replaceRegion(MTL::Region(0, 0, 512, 1), 0, halves.data(), 512 * 8);
     return r.release();
 }
 

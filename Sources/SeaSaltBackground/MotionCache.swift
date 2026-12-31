@@ -20,9 +20,9 @@ final class MotionCache {
         for step in steps where self[step] == nil && !working.contains(step) {
             guard let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { continue }
             working.insert(step)
-            let from = Frozen(data: a), to = Frozen(data: b)
+            let layer = store.species.core, from = Frozen(data: a), to = Frozen(data: b)
             Task {
-                let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(from.data, to.data)) }.value
+                let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(layer, from.data, to.data)) }.value
                 working.remove(step)
                 keep(step, motion.data)
             }
@@ -33,10 +33,13 @@ final class MotionCache {
     func now(_ step: ModelStep) -> NSData? {
         if let known = self[step] { return known }
         guard let a = store.field(step), let b = store.field(step.advanced(by: 1)) else { return nil }
-        let motion = Self.compute(a, b)
+        let motion = Self.compute(store.species.core, a, b)
         keep(step, motion)
         return motion
     }
+
+    /// A layer that is not on screen needs none.
+    func clear() { ready = [] }
 
     private func keep(_ step: ModelStep, _ motion: NSData) {
         guard self[step] == nil else { return }
@@ -44,9 +47,9 @@ final class MotionCache {
         if ready.count > 8 { ready.removeFirst() }
     }
 
-    nonisolated static func compute(_ a: NSData, _ b: NSData) -> NSData {
+    nonisolated static func compute(_ layer: SaltLayer, _ a: NSData, _ b: NSData) -> NSData {
         let out = NSMutableData(length: Int(SALT_MOTION_VALUES) * 2)!
-        salt_motion(a.bytes.assumingMemoryBound(to: UInt16.self), b.bytes.assumingMemoryBound(to: UInt16.self),
+        salt_motion(layer, a.bytes.assumingMemoryBound(to: UInt16.self), b.bytes.assumingMemoryBound(to: UInt16.self),
                     out.mutableBytes.assumingMemoryBound(to: UInt16.self))
         return out
     }

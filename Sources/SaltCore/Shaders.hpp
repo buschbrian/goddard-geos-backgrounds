@@ -15,6 +15,9 @@ struct Uniforms {
     float hasSalt;
     float hasMotion;
     float colorStep;   // 1/255 or 1/1023, for the dither
+    float scaleTop;
+    float beyondRate;
+    packed_float3 beyond;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -128,13 +131,13 @@ fragment float4 globe(Varying in [[stage_in]],
         cell.x -= 1152.0 * floor(cell.x / 1152.0);
         float2 cx = dx * float2(1152.0, -720.0), cy = dy * float2(1152.0, -720.0);
         float depth = saltDepth(fieldA, fieldB, motion, before, after, u, cell, dot(cx, cx) > dot(cy, cy) ? cx : cy);
-        float t = sqrt(saturate(depth / 0.25));
+        float t = sqrt(saturate(depth / u.scaleTop));
         constexpr sampler rs(filter::linear, address::clamp_to_edge);
         float4 salt = ramp.sample(rs, float2((t * 511.0 + 0.5) / 512.0, 0.5), level(0));
         float cover = salt.a * u.saltOpacity;
         // Above the scale's top the hue holds and brightness eases up, so the strongest salt keeps its shape.
-        float over = 1.0 - exp(-max(depth - 0.25, 0.0) * 3.5);
-        float3 body = mix(salt.rgb, float3(0.80, 0.97, 0.90), over * 0.85);
+        float over = 1.0 - exp(-max(depth - u.scaleTop, 0.0) * u.beyondRate);
+        float3 body = mix(salt.rgb, float3(u.beyond), over * 0.85);
         surface = mix(surface, body, cover);
         haze = cover;
     }

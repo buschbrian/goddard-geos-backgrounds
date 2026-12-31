@@ -5,10 +5,10 @@ import Testing
 
 private let step = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-15T13:30:00Z")!)!
 
-private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Void = { _ in }) -> Data {
+private func reply(_ species: Species = .salt, days: Double = step.serverDays, change: (inout [Float]) -> Void = { _ in }) -> Data {
     var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 }
     change(&values)
-    var d = Data("Dataset {\n Float32 ssexttau[time = 1][lat = 721][lon = 1152];\n} x;\nData:\n".utf8)
+    var d = Data("Dataset {\n Float32 \(species.variable)[time = 1][lat = 721][lon = 1152];\n} x;\nData:\n".utf8)
     func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
     put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
     var raw = values.map { $0.bitPattern.bigEndian }
@@ -18,7 +18,7 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
 }
 
 @Test func decodesValuesInPlace() throws {
-    let field = try NASAFeed.decode(reply(), expecting: step)
+    let field = try NASAFeed.decode(reply(), of: .salt, expecting: step)
     let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
     #expect(halves.count == Int(SALT_CELLS))
     #expect(halves[0] == 0)
@@ -26,11 +26,11 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
 }
 
 @Test func rejectsBadFields() {
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), of: .salt, expecting: step) }
 }
 
 @Test func matchesServerCalendar() {
@@ -58,11 +58,11 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
 }
 
 @Test func scaleIsFixedSquareRoot() {
-    #expect(salt_scale_position(0) == 0)
-    #expect(abs(salt_scale_position(0.01) - 0.2) < 1e-6)
-    #expect(salt_scale_position(0.25) == 1 && salt_scale_position(3) == 1)
+    #expect(salt_scale_position(SALT_LAYER_SEA_SALT, 0) == 0)
+    #expect(abs(salt_scale_position(SALT_LAYER_SEA_SALT, 0.01) - 0.2) < 1e-6)
+    #expect(salt_scale_position(SALT_LAYER_SEA_SALT, 0.25) == 1 && salt_scale_position(SALT_LAYER_SEA_SALT, 3) == 1)
     var zero = [Float](repeating: 9, count: 4)
-    salt_color(0, &zero)
+    salt_color(SALT_LAYER_SEA_SALT, 0, &zero)
     #expect(zero[3] == 0)
 }
 
@@ -73,10 +73,10 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     let blank = Data(count: FieldStore.fileSize)
     let old = FieldWindow(newest: step), new = FieldWindow(newest: step.advanced(by: 1))
     for s in old.steps { try store.save(blank, for: s) }
-    let engine = Engine(store: store)
+    let engine = Engine(stores: [store])
     #expect(engine.window == old)
     // One field NASA never repairs must not hold back the rest.
-    engine.offer(new)
+    engine.offer(new, for: .salt)
     _ = engine.advance(to: 0)
     #expect(engine.window == old)
     engine.seek(0.9999)
@@ -85,7 +85,7 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     #expect(engine.window == new)
     #expect(!store.available.contains(old.oldest), "fields older than 17 days are cleared")
     // Too many holes: keep showing the complete days.
-    engine.offer(FieldWindow(newest: new.newest.advanced(by: 20)))
+    engine.offer(FieldWindow(newest: new.newest.advanced(by: 20)), for: .salt)
     engine.seek(0.9999)
     _ = engine.advance(to: 20)
     _ = engine.advance(to: 20.2)
@@ -127,7 +127,7 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
         return cells.withUnsafeBytes { NSData(bytes: $0.baseAddress!, length: $0.count) }
     }
     // Crosses the date line, where the grid wraps.
-    let motion = MotionCache.compute(storm(at: 1148), storm(at: 4))
+    let motion = MotionCache.compute(SALT_LAYER_SEA_SALT, storm(at: 1148), storm(at: 4))
     let values = motion.bytes.assumingMemoryBound(to: Float16.self)
     let center = 2 * (150 * Int(SALT_MOTION_COLUMNS))
     #expect(abs(Float(values[center]) - 8) < 1)
@@ -141,11 +141,11 @@ private func reply(days: Double = step.serverDays, change: (inout [Float]) -> Vo
     let store = try FieldStore(folder: folder)
     let partial = FieldWindow(newest: step), later = FieldWindow(newest: step.advanced(by: 60))
     for s in partial.steps.dropFirst(20) { try store.save(Data(count: FieldStore.fileSize), for: s) }
-    let engine = Engine(store: store)
-    engine.offer(later)
+    let engine = Engine(stores: [store])
+    engine.offer(later, for: .salt)
     #expect(engine.window == partial)
     for s in store.missing(in: later) { try store.save(Data(count: FieldStore.fileSize), for: s) }
-    engine.offer(later)
+    engine.offer(later, for: .salt)
     #expect(engine.window == later)
 }
 
@@ -186,7 +186,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let store = try FieldStore(folder: folder)
     let window = FieldWindow(newest: step)
     for s in window.steps { try store.save(Data(count: FieldStore.fileSize), for: s) }
-    let engine = Engine(store: store)
+    let engine = Engine(stores: [store])
     // The first interval already has its path.
     let first = engine.advance(to: 0)
     #expect(first.path?.across != nil && first.path?.before == nil && first.path?.after != nil)
@@ -200,7 +200,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 @MainActor @Test func twoScreensKeepTheSameClock() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let engine = Engine(store: try FieldStore(folder: folder))
+    let engine = Engine(stores: [try FieldStore(folder: folder)])
     _ = engine.advance(to: 100)
     for i in 1...600 {
         let time = 100 + Double(i) / 60
@@ -227,7 +227,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let a = step, b = step.advanced(by: 1)
     try store.save(storm(at: 570), for: a)
     try store.save(storm(at: 582), for: b)
-    let motion = MotionCache.compute(store.field(a)!, store.field(b)!)
+    let motion = MotionCache.compute(SALT_LAYER_SEA_SALT, store.field(a)!, store.field(b)!)
     let bent = NSMutableData(data: motion as Data)
     memset(bent.mutableBytes, 0x44, bent.length)   // a large, wrong neighbor movement
     let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400)
@@ -241,4 +241,74 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(picture((a, b, 0), path) == picture((a, a, 0), nil))
     #expect(picture((a, b, 1), path) == picture((b, b, 0), nil))
     #expect(picture((a, b, 0.5), path) != picture((a, b, 0.5), nil))
+}
+
+@Test func eachLayerHasItsOwnScale() throws {
+    for species in Species.allCases {
+        #expect(species.ticks.first == 0 && species.ticks.last == species.top && species.ticks == species.ticks.sorted())
+        #expect(salt_scale_position(species.core, species.top) == 1)
+        _ = try NASAFeed.decode(reply(species), of: species, expecting: step)
+    }
+    // A reply with another variable is refused.
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.salt), of: .dust, expecting: step) }
+}
+
+@MainActor private func filled(_ species: Species, in folder: URL, value: Float16 = 0.1) throws -> FieldStore {
+    let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
+    let field = [Float16](repeating: value, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+    for s in FieldWindow(newest: step).steps { try store.save(field, for: s) }
+    return store
+}
+
+@MainActor @Test func layersTakeTurnsAtTheEndOfTheLoop() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder)
+    let empty = try FieldStore(species: .dust, folder: folder.appending(path: "none"))
+    // A layer still loading does not get a turn.
+    let waiting = Engine(stores: [salt, empty], show: .turns)
+    waiting.seek(0.9999)
+    _ = waiting.advance(to: 0)
+    #expect(waiting.advance(to: 0.2).species == .salt)
+
+    let engine = Engine(stores: [salt, try filled(.dust, in: folder)], show: .turns)
+    engine.seek(0.5)
+    #expect(engine.advance(to: 0).species == .salt)
+    for (i, expected) in [Species.dust, .salt, .dust].enumerated() {
+        engine.seek(0.9999)
+        _ = engine.advance(to: Double(i) * 10)
+        let moment = engine.advance(to: Double(i) * 10 + 0.2)
+        #expect(moment.species == expected && moment.saltOpacity < 0.05)
+    }
+}
+
+@MainActor @Test func aChosenLayerWaitsForTheOldOneToFade() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let engine = Engine(stores: [try filled(.salt, in: folder), try filled(.dust, in: folder)])
+    engine.seek(0.5)
+    var last = engine.advance(to: 0)
+    engine.show = .dust
+    for i in 1...300 {
+        let moment = engine.advance(to: Double(i) / 60)
+        if moment.species != last.species { #expect(last.saltOpacity < 0.02 && moment.saltOpacity < 0.05) }
+        last = moment
+    }
+    #expect(last.species == .dust && last.saltOpacity > 0.95)
+}
+
+/// The renderer keeps recent fields. The same hour in another layer must not reuse them.
+@MainActor @Test func layersNeverShareAPicture() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder, value: 0.4)
+    let earth = URL(filePath: "Resources/black-marble-2016.jpg")
+    let size = CGSize(width: 200, height: 200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    func picture(_ painter: Painter, _ store: FieldStore) -> Data {
+        let moment = Engine.Moment(species: store.species, phase: 0, longitude: 0, saltOpacity: 1, pair: (step, step, 0))
+        return painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data
+    }
+    let shared = try Painter(earth: earth, widestGlobe: 200), alone = try Painter(earth: earth, widestGlobe: 200)
+    _ = picture(shared, salt)
+    #expect(picture(shared, dust) == picture(alone, dust))
 }

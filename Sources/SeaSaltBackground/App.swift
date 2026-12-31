@@ -18,9 +18,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let network = NWPathMonitor()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true])
+        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue])
         do {
-            engine = Engine(store: try FieldStore(folder: FieldStore.defaultFolder))
+            engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
+                            show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt)
             let widest = NSScreen.screens.map { min($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 2000
             painter = try Painter(earth: Self.earth, widestGlobe: widest)
         } catch {
@@ -89,10 +90,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.tag = tag
             (target ?? menu).addItem(item)
         }
-        if let w = engine.window { add("Data: \(w.oldest.label) to \(w.newest.label)", nil) }
+        if let w = engine.window { add("\(engine.species.name): \(w.oldest.label) to \(w.newest.label)", nil) }
         if let status = engine.status { add(status, nil) }
         menu.addItem(.separator())
         add(engine.paused ? "Resume" : "Pause", #selector(togglePause))
+        let showMenu = NSMenu()
+        for (i, show) in Show.allCases.enumerated() { add(show.name, #selector(setShow), on: engine.show == show, to: showMenu, tag: i) }
+        let showItem = NSMenuItem(title: "Show", action: nil, keyEquivalent: "")
+        showItem.submenu = showMenu
+        menu.addItem(showItem)
         let speedMenu = NSMenu()
         for (i, speed) in Self.speeds.enumerated() {
             add(speed.name, #selector(setSpeed), on: engine.secondsPerTurn == speed.seconds, to: speedMenu, tag: i)
@@ -111,6 +117,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func togglePause() {
         engine.paused.toggle()
         wallpapers.forEach { $0.visibilityChanged() }
+    }
+
+    @objc private func setShow(_ item: NSMenuItem) {
+        engine.show = Show.allCases[item.tag]
+        settings.set(engine.show.rawValue, forKey: "show")
+        updater.checkNow()
+        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
     }
 
     @objc private func setSpeed(_ item: NSMenuItem) {
@@ -139,17 +152,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "About the data"
         alert.informativeText = """
-        Salt: NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx, SSEXTTAU, sea salt optical depth at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt.
+        NASA GEOS Forward Processing (GEOS-FP), tavg3_2d_aer_Nx: SSEXTTAU, sea salt optical depth, and DUEXTTAU, dust optical depth, at 550 nm. These are three-hour averages from a model that takes in observations. They are not measurements of salt or dust.
 
         The numbers above the color scale are computed by this app from those fields, weighted by the cosine of latitude. Where the corners beside the globe are too small, the data panels are left out.
 
-        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Salt fades out where a field is missing and at the end of each loop.
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how the salt or dust moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind. Each layer fades out where a field is missing and at the end of each loop.
 
-        Colors use a fixed square-root scale. Above 0.25 the salt only gets slightly lighter.
+        Colors use a fixed square-root scale. Each layer has its own, so equal brightness does not mean equal amounts. Above \(String(format: "%g", Species.salt.top)) for salt and \(String(format: "%g", Species.dust.top)) for dust, the color only gets slightly lighter.
 
         The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation. Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. This app is not made or endorsed by NASA.
 
-        The land is cooled and Antarctica is darkened, so that the salt and city lights stand out. The lights are a fixed picture, so every place is shown at night all the time.
+        The land is cooled and Antarctica is darkened, so that the data and city lights stand out. The lights are a fixed picture, so every place is shown at night all the time.
         """
         NSApp.activate()
         alert.runModal()

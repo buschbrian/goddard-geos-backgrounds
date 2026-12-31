@@ -1,4 +1,4 @@
-#include "SaltCore.h"
+#include "Layers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,21 +71,22 @@ void boxBlur(Grid &g, int radius) {
 
 void smooth(Grid &g, int radius) { boxBlur(g, radius); boxBlur(g, radius); }
 
-Grid load(const uint16_t *half) {
+Grid load(const uint16_t *half, float top) {
     Grid g(SALT_COLUMNS, SALT_ROWS);
     for (size_t i = 0; i < SALT_CELLS; ++i) {
         __fp16 value;
         std::memcpy(&value, half + i, 2);
-        g.v[i] = std::sqrt(std::min(float(value), 0.5f) * 4.0f);
+        g.v[i] = std::sqrt(std::min(float(value), top) * 2.0f / top);
     }
     return halve(g);
 }
 
 }  // namespace
 
-void salt_motion(const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut) {
+void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut) {
     constexpr int levels = 4;
-    std::vector<Grid> a{load(fieldA)}, b{load(fieldB)};
+    const float top = layerInfo(layer).motionTop;
+    std::vector<Grid> a{load(fieldA, top)}, b{load(fieldB, top)};
     for (int i = 1; i < levels; ++i) { a.push_back(halve(a.back())); b.push_back(halve(b.back())); }
 
     // Follow the texture, not salt that thickens or thins in place.

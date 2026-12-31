@@ -35,7 +35,7 @@ struct NASAFeed {
         c.timeoutIntervalForRequest = 90
         c.timeoutIntervalForResource = 240
         c.httpMaximumConnectionsPerHost = 3
-        // The first run is about 450 MB, so stay off phone hotspots and Low Data Mode networks.
+        // The first run is about 450 MB for each layer, so stay off phone hotspots and Low Data Mode networks.
         c.allowsExpensiveNetworkAccess = false
         c.allowsConstrainedNetworkAccess = false
         return URLSession(configuration: c)
@@ -53,21 +53,21 @@ struct NASAFeed {
         try Catalog(das: String(decoding: await get(base + ".das", timeout: 25), as: UTF8.self))
     }
 
-    static func field(_ step: ModelStep, in catalog: Catalog) async throws -> Data {
+    static func field(_ step: ModelStep, of species: Species, in catalog: Catalog) async throws -> Data {
         let t = catalog.first.distance(to: step)
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
-        let query = "?ssexttau[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
+        let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
-        return try decode(await get(base + ".dods" + query), expecting: step)
+        return try decode(await get(base + ".dods" + query), of: species, expecting: step)
     }
 
     /// Rejects a field unless its grid, values and own timestamp are all as expected.
-    static func decode(_ reply: Data, expecting step: ModelStep) throws -> Data {
+    static func decode(_ reply: Data, of species: Species, expecting step: ModelStep) throws -> Data {
         var field = Data(count: FieldStore.fileSize)
         var days = 0.0
         let result = field.withUnsafeMutableBytes { out in
             reply.withUnsafeBytes { bytes in
-                salt_decode(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
+                salt_decode(species.core, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
                             out.bindMemory(to: UInt16.self).baseAddress, &days)
             }
         }

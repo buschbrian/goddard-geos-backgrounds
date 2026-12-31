@@ -5,11 +5,13 @@ import SaltCore
 @MainActor
 final class FieldStore {
     nonisolated static let fileSize = Int(SALT_CELLS) * 2
+    let species: Species
     let folder: URL
     private(set) var available: Set<ModelStep> = []
     private var open: [(step: ModelStep, data: NSData)] = []
 
-    init(folder: URL) throws {
+    init(species: Species = .salt, folder: URL) throws {
+        self.species = species
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
@@ -19,8 +21,8 @@ final class FieldStore {
         }
     }
 
-    static var defaultFolder: URL {
-        URL.applicationSupportDirectory.appending(path: "SeaSaltBackground/fields", directoryHint: .isDirectory)
+    static func defaultFolder(_ species: Species) -> URL {
+        URL.applicationSupportDirectory.appending(path: "SeaSaltBackground/\(species.folderName)", directoryHint: .isDirectory)
     }
 
     static func step(for url: URL) -> ModelStep? {

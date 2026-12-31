@@ -10,6 +10,12 @@ extern "C" {
 // GEOS-FP 2D grid. Row 0 is 90S, column 0 is 180W.
 enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_ROWS };
 
+// Each kind of field has its own variable, scale and colors, set in Layers.cpp.
+typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_COUNT } SaltLayer;
+const char *salt_layer_variable(SaltLayer layer);
+// The end of the layer's color scale.
+float salt_layer_top(SaltLayer layer);
+
 typedef enum {
     SALT_DECODE_OK = 0,
     SALT_DECODE_MALFORMED,
@@ -17,14 +23,14 @@ typedef enum {
     SALT_DECODE_BAD_VALUE,
 } SaltDecodeResult;
 
-// Reads one SSEXTTAU field from an OPeNDAP .dods reply into half floats.
+// Reads one field of the layer's variable from an OPeNDAP .dods reply into half floats.
 // timeValue receives the server's own time coordinate for the field.
-SaltDecodeResult salt_decode(const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
+SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
 
 // Color for an optical depth, as straight-alpha sRGB. Used by the globe and the on-screen scale.
-void salt_color(float opticalDepth, float rgbaOut[4]);
+void salt_color(SaltLayer layer, float opticalDepth, float rgbaOut[4]);
 // Position on the fixed square-root scale, 0 to 1.
-float salt_scale_position(float opticalDepth);
+float salt_scale_position(SaltLayer layer, float opticalDepth);
 
 typedef struct {
     float mean;                       // area-weighted global mean
@@ -37,18 +43,19 @@ void salt_stats(const uint16_t *field, SaltStats *out);
 enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };
 
 // Estimated movement from field A to the next field B, as (east, north) half floats in grid cells.
-void salt_motion(const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut);
+void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut);
 
 typedef struct SaltRenderer SaltRenderer;
 
 typedef struct {
+    SaltLayer layer;
     float centerX, centerY;   // globe center in pixels from the top left
     float radius;             // globe radius in pixels
     float centerLongitude;    // degrees east
     float centerLatitude;     // degrees north
     float saltOpacity;        // 0 to 1
     float mix;                // 0 shows field A, 1 shows field B
-    int64_t idA, idB;         // stable identity of each field, so uploads happen once
+    int64_t idA, idB;         // stable identity of each field within its layer, so uploads happen once
     const uint16_t *fieldA;   // may be NULL: draws no salt
     const uint16_t *fieldB;
     const uint16_t *motion;   // from salt_motion for A to B, or NULL for a plain blend
