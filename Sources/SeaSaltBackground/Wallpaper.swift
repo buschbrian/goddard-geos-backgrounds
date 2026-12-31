@@ -13,6 +13,8 @@ final class Wallpaper: NSObject {
     private let engine: Engine
     private let painter: Painter
     private var link: CADisplayLink?
+    /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
+    private var isReady = false
 
     init(screen: NSScreen, engine: Engine, painter: Painter, fadeIn: Bool) {
         self.engine = engine
@@ -61,8 +63,24 @@ final class Wallpaper: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         link.isPaused = engine.paused
-        draw()
+        start()
         if fadeIn { fade() }
+    }
+
+    /// The first frame waits for its movement, worked out in the background. Later screens find it ready.
+    private func start() {
+        for layer in engine.layers { engine[layer].prepareMotion(at: engine.phase) }
+        let motions = engine.layers.map { engine[$0].motions }
+        guard motions.contains(where: \.isPreparing) else {
+            isReady = true
+            return draw()
+        }
+        Task { [weak self] in
+            for cache in motions { await cache.prepared() }
+            guard let self, link != nil else { return }
+            isReady = true
+            draw()
+        }
     }
 
     /// Fades over the old desktop picture. The layer itself stays opaque, so a skipped animation still ends visible.
@@ -110,6 +128,7 @@ final class Wallpaper: NSObject {
     @objc private func tick(_ link: CADisplayLink) { draw(at: link.targetTimestamp) }
 
     private func draw(at time: CFTimeInterval = CACurrentMediaTime()) {
+        guard isReady else { return }
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, at: time)
         labels.update(moment, status: engine.status)
@@ -118,6 +137,7 @@ final class Wallpaper: NSObject {
 
     func close() {
         link?.invalidate()
+        link = nil
         NotificationCenter.default.removeObserver(self)
         window.close()
     }

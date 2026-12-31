@@ -10,7 +10,7 @@ struct Frozen: @unchecked Sendable { let data: NSData }
 final class MotionCache {
     private let store: FieldStore
     private var ready: [(pair: FieldPair, motion: NSData)] = []
-    private var working: Set<FieldPair> = []
+    private var working: [FieldPair: Task<Void, Never>] = [:]
 
     init(store: FieldStore) { self.store = store }
 
@@ -18,16 +18,22 @@ final class MotionCache {
     subscript(pair: FieldPair) -> NSData? { ready.first { $0.pair == pair }?.motion }
 
     func prepare(_ pairs: [FieldPair]) {
-        for pair in pairs where self[pair] == nil && !working.contains(pair) {
+        for pair in pairs where self[pair] == nil && working[pair] == nil {
             guard let a = store.field(pair.a), let b = store.field(pair.b) else { continue }
-            working.insert(pair)
             let layer = store.species.core, from = Frozen(data: a), to = Frozen(data: b)
-            Task {
+            working[pair] = Task {
                 let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(layer, from.data, to.data)) }.value
-                working.remove(pair)
+                working[pair] = nil
                 keep(pair, motion.data)
             }
         }
+    }
+
+    var isPreparing: Bool { !working.isEmpty }
+
+    /// Returns once everything asked for has been worked out.
+    func prepared() async {
+        for task in Array(working.values) { await task.value }
     }
 
     /// Works it out on the spot if it is not ready. Nil only where a field is missing.

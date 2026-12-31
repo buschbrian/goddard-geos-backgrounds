@@ -1386,3 +1386,15 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(darkened(noisy, from: clean) == 0)
     #expect(darkened(land, from: clean) > 100)
 }
+
+@MainActor @Test func movementAskedForIsReadyOnceAwaited() async throws {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    for i in 0...1 { try store.save(Data(count: FieldStore.fileSize), for: step.advanced(by: i)) }
+    let motions = MotionCache(store: store), pair = FieldWindow(newest: step.advanced(by: 1)).pair(step)
+    motions.prepare([pair])
+    #expect(motions.isPreparing && motions[pair] == nil)
+    await motions.prepared()
+    #expect(!motions.isPreparing && motions[pair] != nil)
+}
