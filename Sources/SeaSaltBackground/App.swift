@@ -1,0 +1,131 @@
+import AppKit
+import IOKit.ps
+import ServiceManagement
+
+@MainActor
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static let speeds: [(name: String, seconds: Double)] = [
+        ("24 seconds a turn", 24), ("4 minutes a turn", 240), ("20 minutes a turn", 1200),
+    ]
+    private let settings = UserDefaults.standard
+    private var engine: Engine!
+    private var painter: Painter!
+    private var updater: Updater!
+    private var wallpapers: [Wallpaper] = []
+    private var statusItem: NSStatusItem!
+    private var powerTimer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        settings.register(defaults: ["secondsPerTurn": 240.0, "showLabels": true])
+        do {
+            engine = Engine(store: try FieldStore(folder: FieldStore.defaultFolder))
+            let widest = NSScreen.screens.map { min($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 2000
+            painter = try Painter(earth: Self.earth, widestGlobe: widest)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Sea Salt Background could not start"
+            alert.informativeText = String(describing: error)
+            alert.runModal()
+            return NSApp.terminate(nil)
+        }
+        engine.secondsPerTurn = settings.double(forKey: "secondsPerTurn")
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "Sea Salt Background")
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        rebuild()
+        NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        powerTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.matchPower() }
+        }
+        updater = Updater(engine: engine)
+        updater.start()
+    }
+
+    static var earth: URL {
+        Bundle.main.url(forResource: "black-marble-2016", withExtension: "jpg") ?? URL(filePath: "Resources/black-marble-2016.jpg")
+    }
+
+    @objc private func rebuild() {
+        wallpapers.forEach { $0.close() }
+        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter) }
+        wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
+        matchPower()
+    }
+
+    private func matchPower() {
+        let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
+        let saving = source == kIOPMBatteryPowerKey || ProcessInfo.processInfo.isLowPowerModeEnabled
+        wallpapers.forEach { $0.setFrameRate(saving ? 30 : 60) }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ title: String, _ action: Selector?, on: Bool = false, to target: NSMenu? = nil, tag: Int = 0) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            item.tag = tag
+            (target ?? menu).addItem(item)
+        }
+        if let w = engine.window { add("Data: \(w.oldest.label) to \(w.newest.label)", nil) }
+        if let status = engine.status { add(status, nil) }
+        menu.addItem(.separator())
+        add(engine.paused ? "Resume" : "Pause", #selector(togglePause))
+        let speedMenu = NSMenu()
+        for (i, speed) in Self.speeds.enumerated() {
+            add(speed.name, #selector(setSpeed), on: engine.secondsPerTurn == speed.seconds, to: speedMenu, tag: i)
+        }
+        let speedItem = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+        speedItem.submenu = speedMenu
+        menu.addItem(speedItem)
+        add("Show Labels", #selector(toggleLabels), on: settings.bool(forKey: "showLabels"))
+        add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
+        menu.addItem(.separator())
+        add("About the Data", #selector(about))
+        add("Quit Sea Salt Background", #selector(quit))
+    }
+
+    @objc private func togglePause() {
+        engine.paused.toggle()
+        wallpapers.forEach { $0.visibilityChanged() }
+    }
+
+    @objc private func setSpeed(_ item: NSMenuItem) {
+        engine.secondsPerTurn = Self.speeds[item.tag].seconds
+        settings.set(engine.secondsPerTurn, forKey: "secondsPerTurn")
+    }
+
+    @objc private func toggleLabels() {
+        settings.set(!settings.bool(forKey: "showLabels"), forKey: "showLabels")
+        wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func about() {
+        let alert = NSAlert()
+        alert.messageText = "About the data"
+        alert.informativeText = """
+        Salt: NASA GEOS-FP assimilation, tavg3_2d_aer_Nx, SSEXTTAU. These are three-hour averages from a weather model that takes in observations. They are not direct measurements of salt.
+
+        The grid is 0.3125° by 0.25°, about 17 miles north to south. Motion between two times is a straight blend of the two neighboring fields. Salt fades out where a field is missing and at the end of each loop.
+
+        Colors use a fixed square-root scale. Everything above 0.25 looks the same.
+
+        Lights: NASA Earth Observatory, Black Marble 2016. They are a fixed picture, so every place is shown at night all the time.
+        """
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+}

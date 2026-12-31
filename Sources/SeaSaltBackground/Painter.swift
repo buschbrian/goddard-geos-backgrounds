@@ -1,0 +1,88 @@
+import AppKit
+import ImageIO
+import Metal
+import SaltCore
+
+struct SetupError: Error, CustomStringConvertible { let description: String }
+
+/// Swift's handle on the C++ renderer.
+@MainActor
+final class Painter {
+    let device: MTLDevice
+    private let renderer: OpaquePointer
+
+    init(earth: URL, widestGlobe: CGFloat) throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
+        self.device = device
+        var message = [CChar](repeating: 0, count: 512)
+        guard let renderer = salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(),
+                                                  UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, message.count)
+        else { throw SetupError(description: String(cString: message)) }
+        self.renderer = renderer
+
+        // One texel per pixel at the middle of the globe is enough, and saves memory on small screens.
+        let width = min(max(Int(widestGlobe * .pi), 4096), 8192)
+        guard let source = CGImageSourceCreateWithURL(earth as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: width,
+              ] as CFDictionary),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw SetupError(description: "The Black Marble image could not be read") }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard salt_renderer_set_earth(renderer, context.data!.assumingMemoryBound(to: UInt8.self),
+                                      UInt32(image.width), UInt32(image.height))
+        else { throw SetupError(description: "The Black Marble image did not load on the GPU") }
+    }
+
+    deinit { salt_renderer_destroy(renderer) }
+
+    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ layout: Layout, height: CGFloat, scale: CGFloat,
+                       _ draw: (UnsafePointer<SaltFrame>) -> Void) {
+        var f = SaltFrame()
+        f.centerX = Float(layout.center.x * scale)
+        f.centerY = Float((height - layout.center.y) * scale)
+        f.radius = Float(layout.radius * scale)
+        f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
+        f.centerLatitude = -14
+        f.saltOpacity = Float(moment.saltOpacity)
+        let a = moment.pair.flatMap { store.field($0.a) }, b = moment.pair.flatMap { store.field($0.b) }
+        if let pair = moment.pair, let a, let b {
+            f.mix = Float(pair.mix)
+            f.idA = Int64(pair.a.index)
+            f.idB = Int64(pair.b.index)
+            f.fieldA = a.bytes.assumingMemoryBound(to: UInt16.self)
+            f.fieldB = b.bytes.assumingMemoryBound(to: UInt16.self)
+        }
+        withExtendedLifetime((a, b)) { draw(&f) }
+    }
+
+    func present(_ moment: Engine.Moment, store: FieldStore, layout: Layout, on layer: CAMetalLayer) {
+        guard let drawable = layer.nextDrawable() else { return }
+        frame(moment, store, layout, height: layer.bounds.height, scale: layer.contentsScale) {
+            salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
+        }
+    }
+
+    /// Same picture as the desktop, as an image. Used to check the look without screen recording.
+    func snapshot(_ moment: Engine.Moment, store: FieldStore, layout: Layout, size: CGSize, scale: CGFloat, labels: CALayer?) -> CGImage? {
+        let w = Int(size.width * scale), h = Int(size.height * scale)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: d),
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        frame(moment, store, layout, height: size.height, scale: scale) {
+            salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), $0)
+        }
+        texture.getBytes(context.data!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        context.scaleBy(x: scale, y: scale)
+        labels?.render(in: context)
+        return context.makeImage()
+    }
+}

@@ -1,0 +1,53 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// GEOS-FP 2D grid. Row 0 is 90S, column 0 is 180W.
+enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_ROWS };
+
+typedef enum {
+    SALT_DECODE_OK = 0,
+    SALT_DECODE_MALFORMED,
+    SALT_DECODE_WRONG_GRID,
+    SALT_DECODE_BAD_VALUE,
+} SaltDecodeResult;
+
+// Reads one SSEXTTAU field from an OPeNDAP .dods reply into half floats.
+// timeValue receives the server's own time coordinate for the field.
+SaltDecodeResult salt_decode(const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
+
+// Color for an optical depth, as straight-alpha sRGB. Used by the globe and the on-screen scale.
+void salt_color(float opticalDepth, float rgbaOut[4]);
+// Position on the fixed square-root scale, 0 to 1.
+float salt_scale_position(float opticalDepth);
+
+typedef struct SaltRenderer SaltRenderer;
+
+typedef struct {
+    float centerX, centerY;   // globe center in pixels from the top left
+    float radius;             // globe radius in pixels
+    float centerLongitude;    // degrees east
+    float centerLatitude;     // degrees north
+    float saltOpacity;        // 0 to 1
+    float mix;                // 0 shows field A, 1 shows field B
+    int64_t idA, idB;         // stable identity of each field, so uploads happen once
+    const uint16_t *fieldA;   // may be NULL: draws no salt
+    const uint16_t *fieldB;
+} SaltFrame;
+
+// device is an id<MTLDevice>. On failure returns NULL and writes a message.
+SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *error, size_t errorLength);
+void salt_renderer_destroy(SaltRenderer *renderer);
+bool salt_renderer_set_earth(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
+// Draws to a drawable and presents it, or to a texture and waits.
+void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
+void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);
+
+#ifdef __cplusplus
+}
+#endif
