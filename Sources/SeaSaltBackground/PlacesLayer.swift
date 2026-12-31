@@ -1,0 +1,162 @@
+import AppKit
+import simd
+
+/// A city on the globe, to find your way by.
+struct Place {
+    let name: String, point: SIMD3<Double>, isSouth: Bool
+    init(_ name: String, _ latitude: Double, _ longitude: Double) {
+        (self.name, point, isSouth) = (name, NaturalEvent.point(latitude: latitude, longitude: longitude), latitude < 0)
+    }
+
+    /// Mostly capitals, spread so that every side of the globe has some. Where two come close, the first one stays.
+    /// Places are from Natural Earth's populated places, 1:10 million.
+    static let all = [
+        Place("Washington, D.C.", 38.90, -77.01), Place("London", 51.50, -0.12), Place("Tokyo", 35.69, 139.75), Place("Cairo", 30.05, 31.25),
+        Place("New Delhi", 28.60, 77.20), Place("Brasília", -15.78, -47.92), Place("Canberra", -35.28, 149.13), Place("Cape Town", -33.92, 18.43),
+        Place("Nairobi", -1.28, 36.81), Place("Mexico City", 19.44, -99.13), Place("Beijing", 39.90, 116.39), Place("Honolulu", 21.30, -157.86),
+        Place("Salt Lake City", 40.78, -111.93), Place("Buenos Aires", -34.61, -58.43), Place("Moscow", 55.75, 37.61), Place("Jakarta", -6.17, 106.83),
+        Place("Dakar", 14.72, -17.48), Place("Reykjavík", 64.14, -21.94), Place("Wellington", -41.29, 174.78), Place("Lima", -12.05, -77.05),
+        Place("Anchorage", 61.21, -149.89), Place("Manila", 14.61, 120.98), Place("Riyadh", 24.63, 46.72), Place("Perth", -31.95, 115.84),
+        Place("Astana", 51.18, 71.43), Place("Antananarivo", -18.91, 47.51), Place("Papeete", -17.53, -149.57), Place("Abuja", 9.05, 7.49),
+        Place("Bangkok", 13.75, 100.51), Place("Bogotá", 4.60, -74.09), Place("Suva", -18.13, 178.44), Place("Rome", 41.90, 12.48),
+        Place("Nuuk", 64.20, -51.73), Place("Port Moresby", -9.46, 147.19), Place("Yakutsk", 62.03, 129.74), Place("Lisbon", 38.72, -9.15),
+        Place("Punta Arenas", -53.16, -70.94), Place("McMurdo Station", -77.73, 166.87),
+    ]
+}
+
+/// Names of cities at their places on the globe. They belong to the globe, so they stay while the data changes.
+final class PlacesLayer: CALayer {
+    static let textSize: CGFloat = 13
+    private static let dot: CGFloat = 2.5
+    private let art: NameArt, look: Style
+    private var center = CGPoint.zero, radius = 0.0
+    private let marks: [(place: Place, dot: CALayer, text: CALayer)]
+    private(set) var shown: [EventsLayer.Shown] = []
+
+    init(pixelsPerPoint: CGFloat, look: Style = Style()) {
+        self.look = look
+        let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
+        self.art = art
+        let spot = art.dot(radius: Self.dot), side = 2 * (Self.dot + NameArt.halo)
+        marks = Place.all.map { ($0, CALayer(), CALayer()) }
+        super.init()
+        for (place, dot, text) in marks {
+            dot.contents = spot
+            dot.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            if let picture = art.name(place.name) {
+                text.contents = picture
+                text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
+            }
+            for part in [dot, text] {
+                part.isHidden = true
+                addSublayer(part)
+            }
+        }
+    }
+    override init(layer: Any) {
+        let other = layer as! PlacesLayer
+        (art, look, marks) = (other.art, other.look, [])
+        super.init(layer: layer)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func place(_ layout: Layout) {
+        center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
+        radius = layout.radius / layout.zoom
+    }
+
+    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
+    func update(longitude: Double, events: [EventsLayer.Shown] = []) {
+        guard !isHidden else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(look.tilt.latitude))
+        var held = events.map { (box: $0.box.union(CGRect(x: $0.anchor.x - 8, y: $0.anchor.y - 8, width: 16, height: 16)), strength: $0.opacity) }
+        shown.removeAll(keepingCapacity: true)
+        for (place, dot, text) in marks {
+            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden) = (true, true); continue }
+            let width = art.width(place.name), reach = Self.dot + 3
+            // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
+            let along = (anchor.x - center.x) / radius
+            let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - art.height : anchor.y + reach, width: width, height: art.height)
+            let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
+            let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
+            var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
+            for other in held where strength > 0 {
+                let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
+                strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 4))
+            }
+            let hidden = strength <= 0
+            if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }
+            guard !hidden else { continue }
+            held.append((whole, strength))
+            shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: strength))
+            (dot.opacity, text.opacity) = (Float(strength), Float(strength))
+            dot.position = anchor
+            text.position = CGPoint(x: box.midX, y: box.midY)
+        }
+    }
+}
+
+/// Pictures of words for the globe. Each is drawn once, and then only moved.
+final class NameArt {
+    static let halo: CGFloat = 2
+    let theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, height: CGFloat
+    private var widths: [String: CGFloat] = [:]
+
+    init(theme: Theme, pixelsPerPoint: CGFloat, font: NSFont) {
+        (self.theme, self.pixelsPerPoint, self.font) = (theme, pixelsPerPoint, font)
+        height = ceil(font.ascender - font.descender)
+    }
+
+    private func line(_ name: String) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+    }
+
+    func width(_ name: String) -> CGFloat {
+        if let known = widths[name] { return known }
+        let width = ceil(CTLineGetTypographicBounds(line(name), nil, nil, nil))
+        widths[name] = width
+        return width
+    }
+
+    func picture(_ size: CGSize, _ body: (CGContext) -> Void) -> CGImage? {
+        let context = CGContext(data: nil, width: Int(ceil(size.width * pixelsPerPoint)), height: Int(ceil(size.height * pixelsPerPoint)), bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.scaleBy(x: pixelsPerPoint, y: pixelsPerPoint)
+        context.map(body)
+        return context?.makeImage()
+    }
+
+    /// A rim in the color of the page keeps the ink readable over any field, without a box that hides it.
+    func name(_ name: String) -> CGImage? {
+        let line = line(name), halo = Self.halo
+        return picture(CGSize(width: width(name) + 2 * halo, height: height + 2 * halo)) { c in
+            let start = CGPoint(x: halo, y: halo - font.descender)
+            c.setLineJoin(.round)
+            c.setLineWidth(2 * halo)
+            c.setStrokeColor(theme.pageColor.copy(alpha: 0.8)!)
+            c.setTextDrawingMode(.stroke)
+            c.textPosition = start
+            CTLineDraw(line, c)
+            c.setFillColor(theme.ink(1))
+            c.setTextDrawingMode(.fill)
+            c.textPosition = start
+            CTLineDraw(line, c)
+        }
+    }
+
+    func dot(radius: CGFloat) -> CGImage? {
+        let side = 2 * (radius + Self.halo)
+        return picture(CGSize(width: side, height: side)) { c in
+            let box = CGRect(x: 0, y: 0, width: side, height: side)
+            c.setFillColor(theme.pageColor.copy(alpha: 0.8)!)
+            c.fillEllipse(in: box.insetBy(dx: 0.5, dy: 0.5))
+            c.setFillColor(theme.ink(1))
+            c.fillEllipse(in: box.insetBy(dx: Self.halo, dy: Self.halo))
+        }
+    }
+}

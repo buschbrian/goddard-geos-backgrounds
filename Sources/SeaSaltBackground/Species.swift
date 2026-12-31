@@ -117,7 +117,8 @@ enum Species: String, CaseIterable, Sendable {
 
 /// What the desktop shows. Taking turns changes at the end of each loop.
 enum Show: String, CaseIterable {
-    case salt, dust, vapor, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", rain, together, turns
+    // In the order of the menu: particles in the air, then water, then all of them.
+    case salt, dust, together, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", vapor, rain, turns
 
     var species: [Species] {
         switch self {
@@ -127,6 +128,6 @@ enum Show: String, CaseIterable {
         }
     }
     var name: String {
-        switch self { case .turns: "Take turns (loads every layer)"; case .together: "Salt and dust"; default: species[0].name }
+        switch self { case .turns: "Take Turns"; case .together: "Salt and dust"; default: species[0].name }
     }
 }

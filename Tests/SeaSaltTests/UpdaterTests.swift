@@ -299,7 +299,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["20261215_1330.f16.sb-ad16a09f-LgofrY", "notes.txt"])
 }
 
-/// Layers already here stay current behind the one on screen. One never finished, or not looked at for 30 days, does not.
+/// Layers already here stay current behind the one on screen, and one begun is finished last. One not looked at for 30 days is left alone.
 @MainActor @Test func otherLayersStayCurrentAfterTheOneOnScreen() async throws {
     try await inFolder { folder in
         let nasa = FakeNASA(), whole = Array(-239...0)
@@ -315,7 +315,9 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         updater.keepsOtherLayers = false
         #expect(await updater.update() && names == ["salt", "salt"])
         updater.keepsOtherLayers = true
-        #expect(await updater.update() && names == ["salt", "salt", "dust", "dust"])
+        #expect(await updater.update() && names.prefix(4) == ["salt", "salt", "dust", "dust"])
+        #expect(names.dropFirst(4).allSatisfy { $0 == "other" } && rain.available.count == 240, "chosen once, it goes on loading")
+        #expect(vapor.available.count == 240 && engine[.vapor].window?.newest.index == base.index)
         #expect(engine[.dust].window?.newest == base.advanced(by: 2) && dust.available.count == 240, "older days go at once")
         #expect(engine[.salt].window?.newest == base && engine[.salt].pending != nil, "the one on screen waits for the loop")
 
@@ -380,7 +382,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         var clock = base.date.addingTimeInterval(8 * 3600)
         updater.now = { clock }
         #expect(updater.freshness(of: .salt).state == "Not checked yet")
-        #expect(updater.freshness(of: .dust).state == "Partly downloaded, goes on when shown" && updater.freshness(of: .rain).state == "Not downloaded")
+        #expect(updater.freshness(of: .dust).state == "Partly downloaded" && updater.freshness(of: .rain).state == "Not downloaded")
         var during: [String] = []
         updater.onChange = { during.append(updater.freshness(of: .salt).state) }
         nasa.newest = 1

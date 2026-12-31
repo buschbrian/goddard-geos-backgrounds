@@ -140,9 +140,10 @@ final class Updater {
         return Freshness(newest: newest, here: track.here, checked: track.checked, next: inUse ? next : nil, state: state)
     }
 
-    /// Whole, and looked at in the last 30 days. After that none of its days would be shown again anyway.
+    /// Begun or whole, and looked at in the last 30 days. After that none of its days would be shown again anyway.
+    /// A layer once chosen goes on loading behind the one on screen.
     private func isKept(_ track: Track) -> Bool {
-        keepsOtherLayers && track.isReady && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
+        keepsOtherLayers && !track.store.available.isEmpty && now().timeIntervalSince(track.store.lastShown) < Double(FieldWindow.count * ModelStep.seconds)
     }
 
     // MARK: Downloads
@@ -158,7 +159,8 @@ final class Updater {
         }
         for species in layers where engine.includesForecast && species.hasForecast && engine.show.species.contains(species) { ok = await updateForecast(species) && ok }
         // The others wait until all is well with these, and one that fails is tried again at the next check.
-        for species in engine.others where ok && !Task.isCancelled && isKept(engine[species]) {
+        // Whole ones take a moment. Then the one with the least to go.
+        for species in engine.others.sorted(by: { engine[$0].here > engine[$1].here }) where ok && !Task.isCancelled && isKept(engine[species]) {
             _ = await update([species], isShown: false)
             if !engine.layers.contains(species), !engine.show.species.contains(species) { engine[species].takePending() }
         }

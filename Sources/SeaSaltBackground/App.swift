@@ -52,7 +52,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showLabels": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
@@ -158,7 +158,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, fadeIn: first) }
-        wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
+        wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         showEvents()
         // A window made while covered is never told so, and would draw unseen.
@@ -188,7 +188,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsLabels: settings.bool(forKey: "showLabels"),
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"),
                      showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
@@ -248,9 +248,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         matchPower()
     }
 
-    @objc func toggleLabels() {
-        settings.set(!settings.bool(forKey: "showLabels"), forKey: "showLabels")
-        wallpapers.forEach { $0.setLabels(visible: settings.bool(forKey: "showLabels")) }
+    @objc func togglePlaces() {
+        settings.set(!settings.bool(forKey: "showPlaces"), forKey: "showPlaces")
+        wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
     }
 
     @objc func togglePanels() {

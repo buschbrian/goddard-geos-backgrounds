@@ -17,7 +17,7 @@ The first run downloads about 800 MB from NASA's public server, which takes abou
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
-A globe icon in the menu bar holds every control. The menu starts with what is on screen, then lists each layer with how much of it is downloaded. Keys such as Command-3 for a layer or Command-N for the next one work while the menu is open. Remove Downloaded Data clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
+A globe icon in the menu bar holds every control. The menu starts with what is on screen, then lists the layers, what to show, and submenus for Appearance, Playback and Data. Keys such as Command-3 for a layer or Command-N for the next one work while the menu is open. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
 
@@ -35,10 +35,11 @@ To remove the app, quit it, then delete it and `~/Library/Application Support/Se
 - **Statistics:** the cosine-weighted global mean, the maximum and where it is, the share of the globe above 0.1 (40 kg/m² for water vapor, 1 mm/h for rain and snow), and the mean across the 30 days. They describe the nearest field, not the picture between two. The app computes these from the same fields.
 - **Salt and dust together:** in Layers in the menu. Both use one cube-root scale from 0 to 1, so equal position on the two color bars means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is an average that leans toward the one with more, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path. Blending two fields softens fine detail, so the app restores that contrast on average. That is an estimate, not detail from NASA.
-- **Forecast:** off unless you choose Include Forecast in the menu. See below.
-- **Events:** off unless you choose Show Events in the menu. Then the globe names storms (salt, water vapor, rain and snow) and wildfires of 5,000 hectares or more (carbon) from NASA's [Earth Observatory Natural Event Tracker](https://eonet.gsfc.nasa.gov/docs/v3) (EONET), and both for all aerosols. At most six show at once. These are reports, not model output. EONET says its places and times are often approximations, for visualization and general information only. A storm moves in a straight line between reports at most 24 hours apart and is never shown past its last one. A fire shows only on the UTC day of its report, and not at the Fast speed, where a day is too short to read. Volcanoes are left out: GEOS-FP uses average volcanic gas from past years and has no way to include a single eruption ([GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf), section 4.1). A name near something in a field does not prove that the event caused it. Dust has none, because EONET has listed no dust storm since 2018. The list is asked for every six hours, and only while events are on.
+- **Forecast:** off unless you choose 5-Day Forecast in the menu. See below.
+- **City names:** 38 capitals and other cities, to find your way by, from [Natural Earth](https://www.naturalearthdata.com/)'s populated places (public domain). City Names in the menu turns them off. Data Panels turns off everything beside the globe.
+- **Events:** off unless you choose Storms and Wildfires in the menu. Then the globe names storms (salt, water vapor, rain and snow) and wildfires of 5,000 hectares or more (carbon) from NASA's [Earth Observatory Natural Event Tracker](https://eonet.gsfc.nasa.gov/docs/v3) (EONET), and both for all aerosols. At most six show at once. These are reports, not model output. EONET says its places and times are often approximations, for visualization and general information only. A storm moves in a straight line between reports at most 24 hours apart and is never shown past its last one. A fire shows only on the UTC day of its report, and not at the Fast speed, where a day is too short to read. Volcanoes are left out: GEOS-FP uses average volcanic gas from past years and has no way to include a single eruption ([GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf), section 4.1). A name near something in a field does not prove that the event caused it. Dust has none, because EONET has listed no dust storm since 2018. The list is asked for every six hours, and only while events are on.
 
-## Include Forecast
+## 5-Day Forecast
 
 This adds 5 days (40 fields) of any layer but water vapor after the newest assimilated field, from NASA's GEOS-FP forecast. NASA says: "Forecasts using the GEOS system are experimental and are produced for research purposes only. Use of these forecasts for purposes other than research is not recommended."
 
@@ -65,7 +66,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest assim
 - **When NASA has new fields:** GEOS-FP assimilation output comes in sets of 6 hours, two fields for each layer, four times a day. From December 21 to 31, 2026 the files usually appeared at about 02:45, 10:45, 14:35 and 21:25 UTC, 7 to 12 hours after the middle of the time they describe. The server this app reads listed them 25 minutes to about an hour later on December 31, 2026. Holidays and faults made some of them hours later. The 00 UTC forecast was usually complete by 09:50.
 - **When the app checks:** when the next fields are due, then every 15 minutes until they arrive, and hourly once they are 3 hours late. It never waits more than 3 hours, and it checks when the Mac wakes or the network returns. A check reads one small page for each layer. After a failure it tries again after 1, 2, 4 and 8 minutes, then every 15.
 - **What it downloads:** only fields that are not here, a few at a time, so stopping partway loses nothing. One field is 3.3 MB for each variable the layer sums, so a day is about 27 MB for most layers, 53 MB for sulfate and nitrate and 80 MB for carbon.
-- **Other layers:** a layer that is already downloaded stays current behind the one on screen, until it has not been shown for 30 days. With every layer downloaded that is about 270 MB a day in all. Forecasts load only for the layer on screen.
+- **Other layers:** a layer that is already downloaded stays current behind the one on screen, until it has not been shown for 30 days. One still partly downloaded is finished the same way. With every layer downloaded that is about 270 MB a day in all. Forecasts load only for the layer on screen.
 - **Networks and space:** nothing is downloaded over a phone hotspot or in Low Data Mode, or when less than 1 GB would stay free on the disk.
 - **When NASA has no good field:** a field that fails its check is tried three times, then after 1, 2, 4 hours and so on, and at least once a day. The layer fades there, and newer days go on.
 
@@ -93,7 +94,7 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 | NASA catalog and requests | `Sources/SeaSaltBackground/NASAFeed.swift` |
 | Loop timing | `Sources/SeaSaltBackground/Engine.swift` |
 | Checks for new data and downloads | `Sources/SeaSaltBackground/Updater.swift` |
-| Desktop window and labels | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift` |
+| Desktop window and labels | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift`, `PlacesLayer.swift` |
 | Menu, About window and icon | `App.swift`, `Menu.swift`, `About.swift`, `Icon.swift`, `tools/icon.sh` |
 
 The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second, or up to 120 on power where the screen allows it, and fewer at the slowest speed or in Low Power Mode. It stops while windows cover the desktop.
@@ -102,7 +103,7 @@ The core is C++ through Apple's metal-cpp, and the app around it is Swift. The s
 
 ### Layers
 
-The menu's Layers list picks sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, rain and snow, salt and dust together, or take turns. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only once it is chosen: about 800 MB the first time (1.6 GB for sulfate and nitrate, which has two variables, and 2.4 GB for carbon, which has three), and about 400 MB of disk per layer. Taking turns loads every layer, about 8 GB.
+The menu picks sea salt, dust, salt and dust together, carbon, sulfate and nitrate, all aerosols, water vapor, rain and snow, or take turns. What a layer still has to download stands at the end of its line. Once chosen, it goes on loading behind any other layer you choose. Taking turns changes layer at the end of each loop, once the next one has its data. A layer's data is downloaded only once it is chosen: about 800 MB the first time (1.6 GB for sulfate and nitrate, which has two variables, and 2.4 GB for carbon, which has three), and about 400 MB of disk per layer. Taking turns loads every layer, about 8 GB.
 
 ![Four globes: sea salt in neon blue, water vapor in violet, carbon in red with outlined coasts, and sea salt in blue on a cream page.](docs/looks.jpg)
 
@@ -114,7 +115,7 @@ Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the
 
     "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
-The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply.
+The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, or `--no-places` to leave out the city names.
 
 ## Facts shown on screen
 

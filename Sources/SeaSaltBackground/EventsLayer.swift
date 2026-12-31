@@ -30,7 +30,7 @@ struct Sight {
 final class EventsLayer: CALayer {
     static let most = 6
     static let textSize: CGFloat = 14
-    private static let halo: CGFloat = 2, ring: CGFloat = 6
+    private static let halo = NameArt.halo, ring: CGFloat = 6
 
     /// One label. Its picture is drawn once, and then only moved.
     private final class Label {
@@ -41,7 +41,7 @@ final class EventsLayer: CALayer {
     }
     struct Shown { let name: String, anchor: CGPoint, box: CGRect, opacity: Double }
 
-    private let look: Style, pixelsPerPoint: CGFloat
+    private let look: Style, pixelsPerPoint: CGFloat, art: NameArt
     private var center = CGPoint.zero, radius = 0.0
     private let labels = (0..<EventsLayer.most).map { _ in Label() }
     /// In use, the longest shown first.
@@ -52,14 +52,14 @@ final class EventsLayer: CALayer {
     private var layers: [Species] = [], isStale = false
     /// Every event, those to choose first at the front.
     var events: [NaturalEvent] = [] { didSet { if events != oldValue { isStale = true } } }
-    private var widths: [String: CGFloat] = [:]
     private var last: CFTimeInterval?
     private let globe = CALayer(), heading: TextLine, credit: TextLine
     private let height: CGFloat
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
         (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
-        height = ceil(Self.font.ascender - Self.font.descender)
+        art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .semibold))
+        height = art.height
         heading = TextLine(size: 12, weight: .semibold, scale: pixelsPerPoint, theme: look.theme)
         credit = TextLine(size: Layout.text, scale: pixelsPerPoint, theme: look.theme)
         super.init()
@@ -81,7 +81,7 @@ final class EventsLayer: CALayer {
 
     override init(layer: Any) {
         let other = layer as! EventsLayer
-        (look, pixelsPerPoint, height, heading, credit) = (other.look, other.pixelsPerPoint, other.height, TextLine(layer: other.heading), TextLine(layer: other.credit))
+        (look, pixelsPerPoint, art, height, heading, credit) = (other.look, other.pixelsPerPoint, other.art, other.height, TextLine(layer: other.heading), TextLine(layer: other.credit))
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -186,7 +186,7 @@ final class EventsLayer: CALayer {
     }
 
     private func hold(_ event: NaturalEvent, _ at: Spot, alpha: Double) {
-        guard let label = labels.first(where: { $0.event == nil }), let picture = draw(event.name) else { return }
+        guard let label = labels.first(where: { $0.event == nil }), let picture = art.name(event.name) else { return }
         (label.event, label.alpha, label.leaving, label.anchor, label.box) = (event, alpha, false, at.anchor, at.box)
         label.text.contents = picture
         label.text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
@@ -205,50 +205,11 @@ final class EventsLayer: CALayer {
 
     // MARK: Pictures
 
-    private static let font = NSFont.systemFont(ofSize: textSize, weight: .semibold)
-
-    private static func line(_ name: String) -> CTLine {
-        CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: [
-            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-        ]))
-    }
-
-    private func width(_ name: String) -> CGFloat {
-        if let known = widths[name] { return known }
-        let width = ceil(CTLineGetTypographicBounds(Self.line(name), nil, nil, nil))
-        widths[name] = width
-        return width
-    }
-
-    private func picture(_ size: CGSize, _ body: (CGContext) -> Void) -> CGImage? {
-        let context = CGContext(data: nil, width: Int(ceil(size.width * pixelsPerPoint)), height: Int(ceil(size.height * pixelsPerPoint)), bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        context?.scaleBy(x: pixelsPerPoint, y: pixelsPerPoint)
-        context.map(body)
-        return context?.makeImage()
-    }
-
-    /// A rim in the color of the page keeps the ink readable over any field, without a box that hides it.
-    private func draw(_ name: String) -> CGImage? {
-        let line = Self.line(name), halo = Self.halo
-        return picture(CGSize(width: width(name) + 2 * halo, height: height + 2 * halo)) { c in
-            let start = CGPoint(x: halo, y: halo - Self.font.descender)
-            c.setLineJoin(.round)
-            c.setLineWidth(2 * halo)
-            c.setStrokeColor(look.theme.pageColor.copy(alpha: 0.8)!)
-            c.setTextDrawingMode(.stroke)
-            c.textPosition = start
-            CTLineDraw(line, c)
-            c.setFillColor(look.theme.ink(1))
-            c.setTextDrawingMode(.fill)
-            c.textPosition = start
-            CTLineDraw(line, c)
-        }
-    }
+    private func width(_ name: String) -> CGFloat { art.width(name) }
 
     private func drawRing() -> CGImage? {
         let side = 2 * (Self.ring + Self.halo)
-        return picture(CGSize(width: side, height: side)) { c in
+        return art.picture(CGSize(width: side, height: side)) { c in
             let circle = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: Self.halo + 1, dy: Self.halo + 1)
             c.setStrokeColor(look.theme.pageColor.copy(alpha: 0.8)!)
             c.setLineWidth(2 + 2 * Self.halo - 1)

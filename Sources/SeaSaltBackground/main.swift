@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -32,10 +32,12 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         events = try EventFeed.decode(Data(contentsOf: URL(filePath: arguments[i + 1])))
         arguments.removeSubrange(i...(i + 1))
     }
+    let showsPlaces = !arguments.contains("--no-places")
+    arguments.removeAll { $0 == "--no-places" }
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -59,6 +61,11 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     panels.update(moment, stats: statistics)
     let overlay = CALayer()
     overlay.frame = CGRect(origin: .zero, size: size)
+    let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style)
+    layout.cover(cities, size: size)
+    cities.place(layout)
+    overlay.addSublayer(cities)
+    var reported: [EventsLayer.Shown] = []
     if let events {
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
@@ -66,7 +73,10 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         names.place(layout)
         names.update(moment, at: nil)
         overlay.addSublayer(names)
+        reported = names.shown
     }
+    cities.isHidden = !showsPlaces
+    cities.update(longitude: moment.longitude, events: reported)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let painter = try Painter(earth: App.earth, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)

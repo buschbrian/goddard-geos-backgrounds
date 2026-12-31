@@ -25,9 +25,11 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor private func every(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + every($0.submenu?.items ?? []) } }
+@MainActor private func row(_ show: Show, in contents: MenuContents) -> NSMenuItem? {
+    contents.items().first { $0.action == #selector(App.setShow) && $0.tag == Show.allCases.firstIndex(of: show) }
+}
 @MainActor private func words(_ show: Show, in contents: MenuContents) -> String? {
-    guard #available(macOS 14.4, *) else { return nil }
-    return contents.items().first { $0.action == #selector(App.setShow) && $0.tag == Show.allCases.firstIndex(of: show) }?.subtitle
+    row(show, in: contents)?.toolTip
 }
 
 /// The sizes come from what NASA sends: 4 bytes a cell for each variable, 240 times.
@@ -49,6 +51,8 @@ private func blank(at file: URL) throws {
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
         #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
         #expect(contents.items().contains { $0.title == "Loading rain and snow, 45 of 240 fields" })
+        // At the end of each line, in a few characters.
+        #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
         // Chosen but stopped, it gives the reason. Another layer being loaded says so.
         engine[.rain].problem = "No internet connection. Trying again soon"
         contents.loading = .dust
@@ -68,10 +72,10 @@ private func blank(at file: URL) throws {
 @MainActor @Test func theMenuStartsWithWhatIsOnScreen() throws {
     try withLayers([.salt: 240, .dust: 240]) { stores in
         let engine = Engine(stores: stores, show: .together), contents = MenuContents(engine: engine)
-        #expect(contents.items().first?.title == "On screen: Sea salt and dust" && contents.items().first?.action == nil)
+        #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
         #expect(contents.items().first?.title == "Paused: Sea salt and dust")
-        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Layers", "Look", "Motion", "Settings"])
+        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Particles in the Air", "Water", "Show"])
     }
 }
 
@@ -94,14 +98,14 @@ private func blank(at file: URL) throws {
         let engine = Engine(stores: stores), contents = MenuContents(engine: engine)
         var seen: [Show] = []
         for _ in 0..<4 {
-            let item = try #require(contents.items().first { $0.keyEquivalent == "n" })
+            let item = try #require(every(contents.items()).first { $0.keyEquivalent == "n" })
             seen.append(Show.allCases[item.tag])
             engine.show = seen.last!
         }
         #expect(seen == [.vapor, .rain, .salt, .vapor])
     }
     try withLayers([.salt: 240]) { stores in
-        let item = MenuContents(engine: Engine(stores: stores)).items().first { $0.keyEquivalent == "n" }
+        let item = every(MenuContents(engine: Engine(stores: stores)).items()).first { $0.keyEquivalent == "n" }
         #expect(item?.title == "Next Layer" && item?.action == nil)
     }
 }
@@ -113,8 +117,8 @@ private func blank(at file: URL) throws {
         let engine = Engine(stores: stores)
         var contents = MenuContents(engine: engine)
         #expect(contents.removable.map(\.species) == [.dust, .rain] && contents.removable[0].bytes == 241 * FieldStore.fileSize)
-        let offered = contents.items().first { $0.title == "Remove Downloaded Data" }?.submenu?.items
-        #expect(offered?.map(\.title) == ["Dust, 400 MB…", "Rain and snow, 35 MB…"] && offered?.map(\.tag) == [1, 6])
+        let offered = every(contents.items()).filter { $0.action == #selector(App.removeData) }
+        #expect(offered.map(\.title) == ["Dust, 400 MB…", "Rain and snow, 35 MB…"] && offered.map(\.tag) == [1, 6])
         let question = MenuContents.removalQuestion(.dust, bytes: contents.removable[0].bytes)
         #expect(question.title.contains("dust") && question.text.contains("frees 400 MB") && question.text.contains("about 800 MB"))
         contents.loading = .rain
@@ -137,7 +141,7 @@ private func blank(at file: URL) throws {
         #expect(engine[.rain].store.available.count == 20, "chosen, though not on screen yet")
     }
     try withLayers([.salt: 240]) { stores in
-        let item = MenuContents(engine: Engine(stores: stores)).items().first { $0.title == "Remove Downloaded Data" }
+        let item = every(MenuContents(engine: Engine(stores: stores)).items()).first { $0.title == "Nothing to remove" }
         #expect(item != nil && item?.submenu == nil && item?.action == nil)
     }
 }
@@ -149,7 +153,9 @@ private func blank(at file: URL) throws {
         menu.items = contents.items()
         let before = menu.items
         for step in engine.window!.steps.prefix(5) { try engine.store.save(Data(count: FieldStore.fileSize), for: step) }
+        let inner = every(before)
         MenuContents.refresh(menu, with: contents.items())
+        #expect(every(menu.items) == inner, "submenus keep their items too")
         #expect(menu.items == before && menu.items.contains { $0.title == "Loading rain and snow, 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
@@ -216,7 +222,7 @@ private func blank(at file: URL) throws {
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
-    #expect(links.count == 4 && links.allSatisfy { $0.scheme == "https" && $0.host()!.hasSuffix("nasa.gov") })
+    #expect(links.count == 5 && links.allSatisfy { $0.scheme == "https" && ($0.host()!.hasSuffix("nasa.gov") || $0.host() == "www.naturalearthdata.com") })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
@@ -253,6 +259,18 @@ private func blank(at file: URL) throws {
     try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
         #expect(items.contains { $0.title == "Data: Up to date" })
-        #expect(items.contains { $0.action == #selector(App.checkForData) })
+        #expect(every(items).contains { $0.action == #selector(App.checkForData) })
+    }
+}
+
+/// Short enough to take in at once: one switch for everything beside the globe, one for the names on it, and no line twice.
+@MainActor @Test func theMenuIsShort() throws {
+    try withLayers([.salt: 240]) { stores in
+        let items = MenuContents(engine: Engine(stores: stores)).items(), all = every(items)
+        #expect(items.count <= 32)
+        #expect(all.filter { $0.title.contains("Panels") }.count == 1 && all.contains { $0.title == "City Names" && $0.state == .on })
+        #expect(!all.contains { $0.title.contains("Labels") })
+        let actions = all.filter { $0.action != nil && !$0.hasSubmenu }
+        #expect(Set(actions.map { "\($0.action!) \($0.tag)" }).count == actions.count)
     }
 }

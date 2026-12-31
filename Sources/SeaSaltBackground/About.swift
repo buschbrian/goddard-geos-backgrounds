@@ -41,11 +41,11 @@ enum About {
                 "Each layer fades out where a field is missing and at the end of each loop.",
             ]),
             ("Forecast", [
-                "Include Forecast adds 5 days of any layer but water vapor after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
+                "5-Day Forecast in the menu adds 5 days of any layer but water vapor after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
-                "Show Events adds names of storms and large wildfires from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
+                "Storms and Wildfires in the menu adds names of storms and large wildfires from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
                 "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
@@ -53,8 +53,11 @@ enum About {
                 "City Lights is a fixed picture from 2016, so with it every place is shown at night all the time. There the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
                 "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",
             ]),
+            ("City names", [
+                "A few capitals and other cities, to find your way by. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
+            ]),
             ("On this Mac", [
-                "A layer is downloaded when you first choose it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate and \(LayerState.size(Species.carbon.downloadBytes)) for carbon. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
+                "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate and \(LayerState.size(Species.carbon.downloadBytes)) for carbon. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
                 "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",
             ]),
             ("Credit and sources", [

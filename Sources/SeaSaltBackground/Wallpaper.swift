@@ -10,6 +10,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let labels: LabelsLayer
     private let panels: PanelsLayer
     private let events: EventsLayer
+    private let places: PlacesLayer
+    private var showsPanels = true
     private let layout: Layout
     private let engine: Engine
     private let painter: Painter
@@ -28,6 +30,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -53,9 +56,12 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         layout.cover(labels, size: size)
         layout.cover(panels, size: size)
         layout.cover(events, size: size)
+        layout.cover(places, size: size)
+        places.place(layout)
         events.isHidden = true
         events.place(layout)
         view.layer?.addSublayer(metal)
+        view.layer?.addSublayer(places)
         view.layer?.addSublayer(events)
         view.layer?.addSublayer(labels)
         labels.place(layout)
@@ -118,11 +124,17 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         link?.preferredFrameRateRange = frameRate
     }
 
-    func setLabels(visible: Bool) { labels.isHidden = !visible }
+    /// Names of cities on the globe.
+    func setPlaces(visible: Bool) {
+        places.isHidden = !visible
+        if visible { draw() }
+    }
 
     func setPanels(visible: Bool) {
+        showsPanels = visible
         panels.isHidden = !visible
-        if visible { draw() }
+        labels.isHidden = !visible
+        draw()
     }
 
     /// Nil hides them.
@@ -169,6 +181,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
+        places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown)
+        // An empty globe says why, whatever else is hidden.
+        let hidden = !showsPanels && !moment.isWaiting
+        if labels.isHidden != hidden { labels.isHidden = hidden }
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

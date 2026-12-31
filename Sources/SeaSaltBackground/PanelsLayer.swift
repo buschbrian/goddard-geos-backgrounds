@@ -5,7 +5,7 @@ import SaltCore
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer(), how = CALayer(), left = CALayer(), right = CALayer(), key = CALayer()
     private let pixelsPerPoint: CGFloat
-    private var subject, range, collection, measure, measured, cadence, field, note: TextLine!
+    private var subject, range, collection, measure, measured, cadence, field, numbers, note: TextLine!
     /// The names and values under the rule on the left. A long variable takes a second line.
     private var facts: [(name: TextLine, value: TextLine)] = []
     private var more: TextLine!
@@ -59,16 +59,17 @@ final class PanelsLayer: CALayer {
             .map { (text($0.0, in: data), text($0.1, in: data)) }
         more = text(in: data)
         (collection, measure, measured, cadence) = (facts[0].value, facts[2].name, facts[2].value, facts[4].value)
-        heading("HOW IT IS MADE", in: how).put(x: 0, baseline: Layout.lowerLine(0))
+        // The words on the right end at the edge of the screen, as those on the left start there.
+        heading("HOW IT IS MADE", in: how).put(x: Layout.labelWidth, baseline: Layout.lowerLine(0), edge: .right)
         method = (0..<4).map { i in
             let t = text(in: how)
-            t.put(x: 0, baseline: Layout.lowerLine(i + 1))
+            t.put(x: Layout.labelWidth, baseline: Layout.lowerLine(i + 1), edge: .right)
             return t
         }
 
         field = text("At the time shown", in: statistics, size: 28, weight: .semibold, alpha: 1)
-        field.put(x: 0, baseline: upper(0))
-        heading("THE NUMBERS", in: statistics).put(x: 0, baseline: upper(1))
+        field.put(x: Layout.labelWidth, baseline: upper(0), edge: .right)
+        numbers = heading("THE NUMBERS", in: statistics)
         rows = ["Global mean", "Maximum", "Where", "Area above"].map { name in
             (text(name, in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
         }
@@ -158,6 +159,8 @@ final class PanelsLayer: CALayer {
         place(leftRule, after: 3)
 
         let middle = width - 128
+        // The names of two layers head their columns, and the heading moves over for them.
+        numbers.put(x: species > 1 ? 0 : width, baseline: upper(1), edge: species > 1 ? .left : .right)
         for (i, column) in columns.enumerated() { column.name.put(x: species > 1 && i == 0 ? middle : width, baseline: upper(1), edge: .right) }
         var line = 1
         for (i, row) in rows.enumerated() {
@@ -173,7 +176,7 @@ final class PanelsLayer: CALayer {
         let top = upper(line + 1, line), bottom = upper(isLong || !isLarge ? 10 : 9)
         spans.put(x: 0, baseline: top)
         range.put(x: width, baseline: top, edge: .right)
-        note.put(x: 0, baseline: bottom)
+        note.put(x: width, baseline: bottom, edge: .right)
         sparkline = CGRect(x: 0, y: bottom + 16, width: width, height: top - bottom - 26)
         for column in columns { column.line.frame = sparkline }
 

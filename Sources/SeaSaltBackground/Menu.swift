@@ -34,6 +34,16 @@ enum LayerState: Equatable {
         }
     }
 
+    /// A few characters for the end of the line. Nil when all is here.
+    var badge: String? {
+        switch self {
+        case .absent(let toGo): Self.size(toGo)
+        case .loading(let have, let all, _), .partial(let have, let all, _): "\(have * 100 / all)%"
+        case .stopped: "Waiting"
+        case .ready: nil
+        }
+    }
+
     /// Rounded, because the size of a reply varies a little.
     static func size(_ bytes: Int) -> String {
         let megabytes = Double(bytes) / 1e6
@@ -71,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsLabels = true, showsPanels = true, showsEvents = false, hasEvents = true, opensAtLogin = false
+    var showsPlaces = true, showsPanels = true, showsEvents = false, hasEvents = true, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -113,16 +123,12 @@ struct MenuContents {
             parent.submenu!.items = items
             return parent
         }
-        func choices<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> NSMenuItem {
-            submenu(title, T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) })
-        }
-        let headings = NSMenuItem.sectionHeader(title:)
+        let heading = NSMenuItem.sectionHeader(title:), line = NSMenuItem.separator
 
         // What is on screen, and how its download is going.
         let names = engine.layers.map(\.name).enumerated().map { $0 == 0 ? $1 : $1.lowercased() }.joined(separator: " and ")
         func plain(_ label: String) -> String { label.replacingOccurrences(of: "  ", with: " ") }
-        var all = [item((engine.paused ? "Paused: " : "On screen: ") + names,
-                        under: engine.window.map { plain("\($0.oldest.dayLabel) to \($0.newest.label)") } ?? "No data yet")]
+        var all = [item((engine.paused ? "Paused: " : "") + names, under: engine.window.map { plain("\($0.oldest.dayLabel) to \($0.newest.label)") } ?? "No data yet")]
         all += engine.statuses.map { item($0) }
         if let words = Freshness.summary(freshness) { all.append(item(engine.statuses.isEmpty ? words.title : "Data", under: words.times)) }
         if engine.includesForecast, let window = engine.window {
@@ -132,51 +138,65 @@ struct MenuContents {
                 else { (engine.forecastStatus ?? "No forecast to show yet") }
             all.append(item("Forecast: " + words))
         }
+        all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
-        all += [headings("Layers")]
+        // The state stands at the end of the line, and only where there is something to say.
         for (i, show) in Show.allCases.enumerated() {
-            all.append(item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: i, under: state(of: show).words))
+            if show == .salt { all.append(heading("Particles in the Air")) } else if show == .vapor { all.append(heading("Water")) } else if show == .turns { all.append(line()) }
+            let state = state(of: show), row = item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: i)
+            row.badge = state.badge.map { NSMenuItemBadge(string: $0) }
+            row.toolTip = state.words
+            row.setAccessibilityLabel("\(show.name). \(state.words)")
+            all.append(row)
         }
+
+        all += [heading("Show"),
+                item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
+                item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
+                item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
+                item("Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels)]
+
+        func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
+            [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
+        }
+        let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)
+        for (item, palette) in zip(colors.dropFirst(), Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
         let next = next
-        all += [item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n",
-                     tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
-                item("Include Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
-                item("Check for New Data Now", #selector(App.checkForData), key: "u")]
-
-        let colors = choices("Colors", style.palette, #selector(App.setColors), name: \.name)
-        for (item, palette) in zip(colors.submenu!.items, Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
-        all += [headings("Look"),
-                choices("Theme", theme, #selector(App.setTheme), name: \.name),
-                colors,
-                choices("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) },
-                choices("View", style.tilt, #selector(App.setTilt), name: \.name),
-                item("Show Labels", #selector(App.toggleLabels), key: "l", on: showsLabels),
-                item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels),
-                item("Show Events" + (showsEvents && !hasEvents ? " (none to show for \(names.lowercased()))" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
-
-        all += [headings("Motion"),
-                item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"),
-                item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
-                item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
-                submenu("Speed", Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
-                item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe)]
-
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
-        all += [headings("Settings"),
-                removals.isEmpty ? item("Remove Downloaded Data") : submenu("Remove Downloaded Data", removals),
+        all += [line(),
+                submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
+                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
+                submenu("Playback", [
+                    item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
+                    item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
+                    item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n", tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
+                    item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe),
+                    heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
+                submenu("Data", [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
+                                 item("About the Data", #selector(App.about), key: "i"),
+                                 heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),
+                line(),
                 item("Open at Login", #selector(App.toggleLogin), on: opensAtLogin),
-                item("About the Data", #selector(App.about), key: "i"),
                 item("Quit Goddard GEOS Backgrounds", #selector(App.quit), key: "q")]
         return all
     }
 
     /// Brings an open menu up to date. The items stay, so the one under the pointer keeps its highlight.
     static func refresh(_ menu: NSMenu, with items: [NSMenuItem]) {
-        guard menu.items.map(\.action) == items.map(\.action) else { return menu.items = items }
+        guard menu.items.map(\.action) == items.map(\.action), menu.items.map(\.hasSubmenu) == items.map(\.hasSubmenu) else {
+            // An item belongs to one menu at a time.
+            items.forEach { $0.menu?.removeItem($0) }
+            return menu.items = items
+        }
         for (old, new) in zip(menu.items, items) {
+            // The menu of a submenu is an action of its own, set by AppKit.
+            if let inner = old.submenu, let next = new.submenu { refresh(inner, with: next.items); continue }
             old.title = new.title
             old.state = new.state
             old.tag = new.tag
+            old.badge = new.badge
+            old.toolTip = new.toolTip
+            old.image = new.image
             if #available(macOS 14.4, *) { old.subtitle = new.subtitle }
             old.setAccessibilityLabel(new.accessibilityLabel())
         }

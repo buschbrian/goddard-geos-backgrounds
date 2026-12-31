@@ -266,9 +266,9 @@ final class LabelsLayer: CALayer {
         needsBanner = layout.method == nil
         banner.put(x: r.maxX, baseline: r.maxY + 22, edge: .right)
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
-        title.put(x: r.minX, baseline: titleLine)
-        unit.put(x: r.maxX, baseline: titleLine, edge: .right)
-        scaleNote.put(x: r.minX, baseline: r.minY + Layout.noteLine)
+        title.put(x: r.maxX, baseline: titleLine, edge: .right)
+        unit.put(x: r.minX, baseline: titleLine)
+        scaleNote.put(x: r.maxX, baseline: r.minY + Layout.noteLine, edge: .right)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
         for (i, bar) in bars.enumerated() {

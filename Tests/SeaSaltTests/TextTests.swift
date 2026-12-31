@@ -95,8 +95,8 @@ private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String]
     for t in all {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
         // Words that only happen to end near the end of a column are ragged, not out of line.
-        let isDay = t.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) != nil, startsRight = abs(t.ink.minX - column) < 6
-        for (edge, x, reach, counts) in [("left", left, t.ink.minX, true), ("right column", column, t.ink.minX, true),
+        let isDay = t.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) != nil, startsRight = abs(t.ink.minX - column) < 6 && abs(t.ink.maxX - right) > near
+        for (edge, x, reach, counts) in [("left", left, t.ink.minX, true), ("right column", column, t.ink.minX, startsRight),
                                          ("timeline end", layout.timeline.maxX, t.ink.maxX, isDay), ("right", right, t.ink.maxX, !startsRight)]
         where counts && abs(reach - x) > near && abs(reach - x) < 6 { out.append("\(edge) edge off by \(reach - x): \(t)") }
         if t.ink.minX < left - near || t.ink.maxX > right + near { out.append("outside the columns: \(t)") }
@@ -147,6 +147,9 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(abs(date.baseline - baseline(all, String(show.species[0].title.prefix(12)))!) < 0.6, "\(show) \(name)")
                     }
                     #expect(!all.contains { $0.text.contains("This field") })
+                    // The right side is the left side mirrored: its headings and sentences end at the edge of the screen.
+                    let mirrored = show.species[0].method + ["HOW IT IS MADE", "Over these 3 hours", "At the time shown", "Computed by"] + (show == .together ? [] : ["THE NUMBERS"])
+                    for t in all where mirrored.contains(where: t.text.hasPrefix) { #expect(abs(t.ink.maxX - layout.scale.maxX) < 0.6, "\(show) \(name): \(t)") }
                 }
             }
         }
