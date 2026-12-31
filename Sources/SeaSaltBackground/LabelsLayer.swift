@@ -1,31 +1,64 @@
 import AppKit
 import SaltCore
 
+extension CATextLayer {
+    static func label(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat) -> CATextLayer {
+        let t = CATextLayer()
+        t.style(size: size, weight: weight, alpha: alpha, align: align, scale: scale)
+        return t
+    }
+
+    func style(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat) {
+        font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        fontSize = size
+        foregroundColor = CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: alpha)
+        alignmentMode = align
+        contentsScale = scale
+    }
+}
+
 /// The date timeline, color scale and credit.
 final class LabelsLayer: CALayer {
-    private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer(), credit = CATextLayer()
+    private let date = CATextLayer(), first = CATextLayer(), last = CATextLayer()
+    private let credit = CATextLayer(), note = CATextLayer(), sources = CALayer()
     private let track = CALayer(), fill = CALayer(), knob = CALayer()
     private let title = CATextLayer(), bar = CAGradientLayer()
     private var ticks: [(value: Float, line: CALayer, text: CATextLayer)] = []
     private var timeline = CGRect.zero
-    private static let source = "NASA GEOS-FP · 3-hourly sea salt aerosol optical depth (SSEXTTAU)"
+    private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
+    private static let estimate = "Model output. Motion between fields is estimated by this app."
+    /// GMAO's requested acknowledgement, then the Earth Observatory's own image credit.
+    static let fullCredit = [
+        "The GEOS data used in this project have been provided by",
+        "the Global Modeling and Assimilation Office (GMAO) at",
+        "NASA Goddard Space Flight Center through the online data",
+        "portal in the NASA Center for Climate Simulation.",
+        "Lights (Black Marble 2016): NASA Earth Observatory images",
+        "by Joshua Stevens, using Suomi NPP VIIRS data from",
+        "Miguel Román, NASA GSFC.",
+        "This app is not made or endorsed by NASA.",
+    ]
+    private var isFull = false
 
     init(pixelsPerPoint: CGFloat) {
         super.init()
         func style(_ t: CATextLayer, _ size: CGFloat, _ weight: NSFont.Weight, _ alpha: CGFloat, _ align: CATextLayerAlignmentMode) {
-            t.font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-            t.fontSize = size
-            t.foregroundColor = CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: alpha)
-            t.alignmentMode = align
-            t.contentsScale = pixelsPerPoint
+            t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint)
             addSublayer(t)
         }
         style(date, 13, .medium, 0.92, .left)
         style(first, 10, .regular, 0.62, .left)
         style(last, 10, .regular, 0.62, .right)
-        style(credit, 9, .regular, 0.62, .left)
+        style(credit, 10, .regular, 0.55, .left)
+        style(note, 10, .regular, 0.55, .left)
         style(title, 11, .medium, 0.85, .left)
-        credit.string = Self.source
+        addSublayer(sources)
+        for (i, line) in (["SOURCES"] + Self.fullCredit).enumerated() {
+            let t = CATextLayer.label(size: 10, weight: i == 0 ? .semibold : .regular, alpha: 0.55, align: .left, scale: pixelsPerPoint)
+            t.string = line
+            t.frame = CGRect(x: 0, y: CGFloat(Self.fullCredit.count - i) * 13 + (i == 0 ? 2 : 0), width: Layout.labelWidth, height: 14)
+            sources.addSublayer(t)
+        }
         title.string = "Sea salt aerosol optical depth (dimensionless)"
 
         track.backgroundColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.22)
@@ -75,7 +108,17 @@ final class LabelsLayer: CALayer {
         track.frame = CGRect(x: l.minX, y: l.minY + 34, width: l.width, height: 2)
         first.frame = CGRect(x: l.minX, y: l.minY + 16, width: 100, height: 13)
         last.frame = CGRect(x: l.maxX - 100, y: l.minY + 16, width: 100, height: 13)
-        credit.frame = CGRect(x: l.minX, y: l.minY, width: l.width + 40, height: 12)
+        isFull = layout.sources != nil
+        sources.isHidden = !isFull
+        if let s = layout.sources {
+            sources.frame = s
+            note.frame = CGRect(x: l.minX, y: l.minY - 1, width: l.width + 20, height: 14)
+            credit.isHidden = true
+        } else {
+            credit.frame = CGRect(x: l.minX, y: l.minY, width: l.width + 40, height: 14)
+            note.frame = CGRect(x: l.minX, y: l.minY - 13, width: l.width + 40, height: 14)
+            credit.isHidden = false
+        }
         title.frame = CGRect(x: r.minX, y: r.minY + 44, width: r.width, height: 15)
         bar.frame = CGRect(x: r.minX, y: r.minY + 28, width: r.width, height: 9)
         for (value, line, text) in ticks {
@@ -96,7 +139,8 @@ final class LabelsLayer: CALayer {
         set(date, moment.label ?? "Waiting for NASA data")
         set(first, moment.window?.oldest.dayLabel ?? "")
         set(last, moment.window?.newest.dayLabel ?? "")
-        set(credit, status ?? Self.source)
+        set(credit, Self.shortCredit)
+        set(note, status ?? Self.estimate)
         let x = timeline.width * moment.phase
         // Whole half-points keep this from redrawing on every frame.
         let snapped = (x * 2).rounded() / 2

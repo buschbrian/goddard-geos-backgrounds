@@ -15,6 +15,7 @@ final class Engine {
     }
 
     let store: FieldStore
+    private(set) lazy var statistics = StatsCache(store: store)
     private(set) var window: FieldWindow?
     private var pending: FieldWindow?
     private(set) var phase = 0.0

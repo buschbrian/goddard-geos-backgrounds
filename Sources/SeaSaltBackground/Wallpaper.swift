@@ -8,6 +8,7 @@ final class Wallpaper: NSObject {
     private let view = NSView()
     private let metal = CAMetalLayer()
     private let labels: LabelsLayer
+    private let panels: PanelsLayer
     private let layout: Layout
     private let engine: Engine
     private let painter: Painter
@@ -19,6 +20,7 @@ final class Wallpaper: NSObject {
         let size = screen.frame.size
         layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor)
+        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -45,6 +47,8 @@ final class Wallpaper: NSObject {
         view.layer?.addSublayer(metal)
         view.layer?.addSublayer(labels)
         labels.place(layout)
+        view.layer?.addSublayer(panels)
+        panels.place(layout)
 
         window.contentView = view
         window.setFrame(screen.frame, display: false)
@@ -88,6 +92,11 @@ final class Wallpaper: NSObject {
 
     func setLabels(visible: Bool) { labels.isHidden = !visible }
 
+    func setPanels(visible: Bool) {
+        panels.isHidden = !visible
+        if visible { tick() }
+    }
+
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
         link?.isPaused = engine.paused || !window.occlusionState.contains(.visible)
@@ -98,6 +107,7 @@ final class Wallpaper: NSObject {
         let moment = engine.advance(to: CACurrentMediaTime())
         painter.present(moment, store: engine.store, layout: layout, on: metal)
         labels.update(moment, status: engine.status)
+        panels.update(moment, stats: engine.statistics)
     }
 
     func close() {
