@@ -2,16 +2,16 @@ import AppKit
 import SaltCore
 
 extension CATextLayer {
-    static func label(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat) -> CATextLayer {
+    static func label(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat, theme: Theme) -> CATextLayer {
         let t = CATextLayer()
-        t.style(size: size, weight: weight, alpha: alpha, align: align, scale: scale)
+        t.style(size: size, weight: weight, alpha: alpha, align: align, scale: scale, theme: theme)
         return t
     }
 
-    func style(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat) {
+    func style(size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, align: CATextLayerAlignmentMode, scale: CGFloat, theme: Theme) {
         font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
         fontSize = size
-        foregroundColor = CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: alpha)
+        foregroundColor = theme.ink(alpha)
         alignmentMode = align
         contentsScale = scale
     }
@@ -36,9 +36,7 @@ final class LabelsLayer: CALayer {
     private var layout: Layout?
     private var species: [Species] = []
     private var top: Float = 1, bottom: Float = 0
-    private let pixelsPerPoint: CGFloat
-    /// The globe's dark ocean, which the color bars are drawn over.
-    static let under: [Float] = [0.04, 0.05, 0.11]
+    private let pixelsPerPoint: CGFloat, theme: Theme
     private static let shortCredit = "GEOS-FP: NASA Goddard GMAO · Lights: NASA Earth Observatory"
     private static let estimate = "Model output. Motion between fields is estimated."
     private static let experimental = "Experimental forecast, for research. Motion is estimated."
@@ -51,11 +49,11 @@ final class LabelsLayer: CALayer {
     ]
     private var isFull = false
 
-    init(pixelsPerPoint: CGFloat) {
-        self.pixelsPerPoint = pixelsPerPoint
+    init(pixelsPerPoint: CGFloat, theme: Theme = .night) {
+        (self.pixelsPerPoint, self.theme) = (pixelsPerPoint, theme)
         super.init()
         func style(_ t: CATextLayer, _ size: CGFloat, _ weight: NSFont.Weight, _ alpha: CGFloat, _ align: CATextLayerAlignmentMode) {
-            t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint)
+            t.style(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint, theme: theme)
             addSublayer(t)
         }
         style(date, 16, .medium, 0.96, .left)
@@ -73,20 +71,20 @@ final class LabelsLayer: CALayer {
         barNames.forEach { style($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
         for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
-            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint)
+            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint, theme: theme)
             t.string = line
             t.frame = CGRect(x: 0, y: CGFloat(Self.shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
             sources.addSublayer(t)
         }
-        track.backgroundColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.22)
+        track.backgroundColor = theme.rule(0.22)
         knob.cornerRadius = 3.5
         for dashed in [ahead, aheadFill] {
             dashed.lineWidth = 2
             dashed.lineDashPattern = [4, 3]
             dashed.contentsScale = pixelsPerPoint
         }
-        ahead.strokeColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.5)
-        mark.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.9)
+        ahead.strokeColor = theme.rule(0.5)
+        mark.backgroundColor = theme.ink(0.9)
         [track, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
 
         for bar in bars {
@@ -94,7 +92,7 @@ final class LabelsLayer: CALayer {
             bar.endPoint = CGPoint(x: 1, y: 0.5)
             bar.cornerRadius = 2
             bar.borderWidth = 1
-            bar.borderColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.35)
+            bar.borderColor = theme.rule(0.35)
             addSublayer(bar)
         }
 
@@ -107,8 +105,8 @@ final class LabelsLayer: CALayer {
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.string = isShared ? "Aerosol optical depth (dimensionless)" : first.title
         scaleNote.string = isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote
-        fill.backgroundColor = isShared ? CGColor(srgbRed: 0.72, green: 0.80, blue: 0.88, alpha: 0.75) : first.color(at: 0.8, alpha: 0.75)
-        let end = isShared ? CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: 1) : first.color(at: 1, alpha: 1)
+        fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: 0.8, alpha: 0.75, in: theme)
+        let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: theme)
         aheadFill.strokeColor = end.copy(alpha: 0.9)
         knob.borderColor = end
         knob.backgroundColor = end
@@ -127,8 +125,8 @@ final class LabelsLayer: CALayer {
             bar.colors = (0...stops).map { i -> CGColor in
                 let t = Float(i) / Float(stops)
                 var c = [Float](repeating: 0, count: 4)
-                salt_color(species.core, salt_scale_value(species.core, t), &c)
-                let mixed = (0..<3).map { k in CGFloat(encoded(linear(Self.under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
+                salt_color(theme.look, species.core, salt_scale_value(species.core, t), &c)
+                let mixed = (0..<3).map { k in CGFloat(encoded(linear(theme.ocean[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
                 return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
             }
         }
@@ -139,8 +137,8 @@ final class LabelsLayer: CALayer {
         }
         ticks = (isShared ? Species.sharedTicks : first.ticks).map { value in
             let line = CALayer()
-            line.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint)
+            line.backgroundColor = theme.ink(0.5)
+            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint, theme: theme)
             text.string = String(format: "%g", value) + (value == top ? "+" : "")
             addSublayer(line)
             addSublayer(text)
@@ -151,7 +149,7 @@ final class LabelsLayer: CALayer {
     }
 
     override init(layer: Any) {
-        pixelsPerPoint = 1
+        (pixelsPerPoint, theme) = (1, .night)
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }

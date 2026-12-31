@@ -61,9 +61,56 @@ constexpr Layer kLayers[] = {
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 
+constexpr float kDayStops[][6][4] = {
+    {{0.550f, 0.850f, 0.880f, 0.000f},
+     {0.380f, 0.770f, 0.830f, 0.380f},
+     {0.080f, 0.610f, 0.730f, 0.720f},
+     {0.000f, 0.430f, 0.630f, 0.880f},
+     {0.020f, 0.250f, 0.490f, 0.930f},
+     {0.030f, 0.100f, 0.290f, 0.945f}},
+    {{0.980f, 0.850f, 0.550f, 0.000f},
+     {0.970f, 0.740f, 0.330f, 0.420f},
+     {0.930f, 0.550f, 0.100f, 0.750f},
+     {0.800f, 0.350f, 0.030f, 0.880f},
+     {0.570f, 0.190f, 0.020f, 0.930f},
+     {0.310f, 0.080f, 0.010f, 0.945f}},
+    {{0.850f, 0.800f, 1.000f, 0.000f},
+     {0.730f, 0.650f, 0.980f, 0.420f},
+     {0.560f, 0.410f, 0.950f, 0.670f},
+     {0.410f, 0.210f, 0.850f, 0.820f},
+     {0.270f, 0.080f, 0.630f, 0.900f},
+     {0.130f, 0.020f, 0.350f, 0.945f}},
+    {{1.000f, 0.800f, 0.800f, 0.000f},
+     {0.990f, 0.600f, 0.600f, 0.420f},
+     {0.950f, 0.310f, 0.390f, 0.750f},
+     {0.800f, 0.080f, 0.270f, 0.880f},
+     {0.540f, 0.020f, 0.210f, 0.930f},
+     {0.270f, 0.000f, 0.120f, 0.945f}},
+    {{0.780f, 0.920f, 0.580f, 0.000f},
+     {0.580f, 0.830f, 0.380f, 0.440f},
+     {0.270f, 0.690f, 0.230f, 0.750f},
+     {0.070f, 0.510f, 0.210f, 0.880f},
+     {0.020f, 0.340f, 0.190f, 0.930f},
+     {0.000f, 0.170f, 0.130f, 0.945f}},
+    {{1.000f, 0.820f, 0.600f, 0.000f},
+     {0.990f, 0.640f, 0.470f, 0.420f},
+     {0.900f, 0.370f, 0.490f, 0.730f},
+     {0.660f, 0.170f, 0.580f, 0.870f},
+     {0.380f, 0.090f, 0.500f, 0.930f},
+     {0.150f, 0.030f, 0.290f, 0.945f}},
+    {{0.700f, 0.850f, 1.000f, 0.000f},
+     {0.430f, 0.710f, 1.000f, 0.500f},
+     {0.150f, 0.510f, 0.950f, 0.790f},
+     {0.040f, 0.330f, 0.800f, 0.890f},
+     {0.040f, 0.170f, 0.570f, 0.930f},
+     {0.060f, 0.050f, 0.310f, 0.945f}},
+};
+static_assert(std::size(kDayStops) == SALT_LAYER_COUNT);
+
 }  // namespace
 
 const Layer &layerInfo(SaltLayer layer) { return kLayers[layer]; }
+const float (&dayStops(SaltLayer layer))[6][4] { return kDayStops[layer]; }
 const char *salt_layer_variable(SaltLayer layer) { return layerInfo(layer).variables; }
 float salt_layer_top(SaltLayer layer) { return layerInfo(layer).scaleTop; }
 float salt_layer_bottom(SaltLayer layer) { return layerInfo(layer).scaleBottom; }

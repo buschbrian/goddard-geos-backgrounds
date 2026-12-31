@@ -18,3 +18,4 @@ struct Layer {
 };
 
 const Layer &layerInfo(SaltLayer layer);
+const float (&dayStops(SaltLayer layer))[6][4];   // like stops, for the pale globe

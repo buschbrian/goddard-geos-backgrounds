@@ -21,6 +21,7 @@ struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
     float scaleTop, beyondRate, beyond[3], scaleBottom, linear, hasSecond, secondHasMotion, coast, isShared;
+    float page[3], isDay;
 };
 
 struct Slot {
@@ -78,7 +79,7 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::CommandQueue> queue;
     NS::SharedPtr<MTL::RenderPipelineState> pipeline;
     NS::SharedPtr<MTL::Texture> earth, land;
-    std::array<NS::SharedPtr<MTL::Texture>, SALT_LAYER_COUNT> ramps;
+    std::array<std::array<NS::SharedPtr<MTL::Texture>, SALT_LAYER_COUNT>, SALT_LOOK_COUNT> ramps;
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
     struct Pool {
         std::array<Slot, 4> slots;
@@ -123,7 +124,7 @@ struct SaltRenderer {
     }
 
     // Uploads what one layer needs and binds it from the given index on. True if it has motion.
-    bool bind(MTL::RenderCommandEncoder *encoder, Pool &pool, const SaltFrame &f, bool hasSalt, NS::UInteger first) {
+    bool bind(MTL::RenderCommandEncoder *encoder, Pool &pool, const SaltFrame &f, bool hasSalt, SaltLook look, NS::UInteger first) {
         auto &[slots, motionSlots] = pool;
         // The same time in two layers must not share a texture.
         auto key = [&](int64_t step) { return step * SALT_LAYER_COUNT + f.layer; };
@@ -133,7 +134,7 @@ struct SaltRenderer {
         MTL::Texture *motion = hasMotion ? upload(motionSlots, key(f.idMotion), f.motion, 4) : motionSlots[0].texture.get();
         MTL::Texture *before = hasMotion && f.motionBefore ? upload(motionSlots, key(f.idBefore), f.motionBefore, 4) : motion;
         MTL::Texture *after = hasMotion && f.motionAfter ? upload(motionSlots, key(f.idAfter), f.motionAfter, 4) : motion;
-        for (MTL::Texture *t : {a, b, ramps[f.layer].get(), motion, before, after}) encoder->setFragmentTexture(t, first++);
+        for (MTL::Texture *t : {a, b, ramps[look][f.layer].get(), motion, before, after}) encoder->setFragmentTexture(t, first++);
         return hasMotion;
     }
 
@@ -151,6 +152,11 @@ struct SaltRenderer {
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
                          {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, layer.logarithmic ? 2.0f : layer.linear ? 1.0f : 0.0f, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, f.scaleTop > 0 ? 1.0f : 0.0f};
 
+        u.isDay = f.look == SALT_LOOK_DAY ? 1.0f : 0.0f;
+        for (int i = 0; i < 3; ++i) u.page[i] = toLinear(f.page[i]);
+        // Past the scale's end, the pale globe's ink gets darker still.
+        if (f.look == SALT_LOOK_DAY) for (int i = 0; i < 3; ++i) u.beyond[i] = dayStops(f.layer)[5][i] * 0.35f;
+
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
         color->setTexture(target);
@@ -160,12 +166,12 @@ struct SaltRenderer {
         encoder->setRenderPipelineState(pipeline.get());
         encoder->setFragmentTexture(earth.get(), 0);
         encoder->setFragmentTexture(land.get(), 13);
-        u.hasMotion = bind(encoder, pools[0], f, hasSalt, 1);
+        u.hasMotion = bind(encoder, pools[0], f, hasSalt, f.look, 1);
         if (second && hasSalt) {
             u.hasSecond = 1;
-            u.secondHasMotion = bind(encoder, pools[1], *second, true, 7);
+            u.secondHasMotion = bind(encoder, pools[1], *second, true, f.look, 7);
         } else {
-            bind(encoder, pools[0], f, false, 7);   // unread, but every texture must be set
+            bind(encoder, pools[0], f, false, f.look, 7);   // unread, but every texture must be set
         }
         encoder->setFragmentBytes(&u, sizeof u, 0);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
@@ -200,16 +206,17 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
 
     if (!r->fill(r->pools[0])) return fail("Field textures were not created");
 
+    for (int look = 0; look < SALT_LOOK_COUNT; ++look)
     for (int layer = 0; layer < SALT_LAYER_COUNT; ++layer) {
         // 32-bit float textures cannot be filtered on every GPU, so store halves.
         std::array<__fp16, 512 * 4> halves;
         for (int i = 0; i < 512; ++i) {
             const float t = i / 511.0f;
             float c[4];
-            salt_color(SaltLayer(layer), salt_scale_value(SaltLayer(layer), t), c);
+            salt_color(SaltLook(look), SaltLayer(layer), salt_scale_value(SaltLayer(layer), t), c);
             for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<__fp16>(k < 3 ? toLinear(c[k]) : c[k]);
         }
-        auto &ramp = r->ramps[size_t(layer)];
+        auto &ramp = r->ramps[size_t(look)][size_t(layer)];
         ramp = r->makeTexture(MTL::PixelFormatRGBA16Float, 512, 1, false);
         if (!ramp) return fail("Color scale was not created");
         ramp->replaceRegion(MTL::Region(0, 0, 512, 1), 0, halves.data(), 512 * 8);

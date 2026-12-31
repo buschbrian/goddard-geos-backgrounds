@@ -24,6 +24,8 @@ struct Uniforms {
     float secondHasMotion;
     float coast;
     float isShared;   // the cube-root scale for layers side by side
+    packed_float3 page;
+    float isDay;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -133,9 +135,13 @@ fragment float4 globe(Varying in [[stage_in]],
     float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
-    float3 color = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
+    const bool isDay = u.isDay > 0.5;
+    float3 glow = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
     // The glow ends inside the drawn square, so the square's edge never shows.
-    color *= 1.0 - smoothstep(1.06, 1.24, r);
+    glow *= 1.0 - smoothstep(1.06, 1.24, r);
+    float3 color = float3(u.page) + glow;
+    // On a light page the air is a soft blue shade, not a light.
+    if (isDay) color = mix(float3(u.page), float3(0.30, 0.52, 0.78), 0.55 * exp(-above * 45.0) * (1.0 - smoothstep(1.06, 1.24, r)));
 
     float edge = 1.0 / u.radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
@@ -163,7 +169,7 @@ fragment float4 globe(Varying in [[stage_in]],
     // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
     // Half precision is plenty for color. Positions stay float.
     half3 lights = 0.0h;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 4 && !isDay; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
         half3 texel = half3(earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
@@ -176,6 +182,11 @@ fragment float4 globe(Varying in [[stage_in]],
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
     surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
+
+    if (isDay) {
+        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
+        surface = mix(float3(0.604, 0.767, 0.847), float3(0.800, 0.765, 0.660), smoothstep(0.35, 0.65, ground));
+    }
 
     float haze = 0.0;
     if (u.hasSalt > 0.5) {
@@ -202,12 +213,22 @@ fragment float4 globe(Varying in [[stage_in]],
         }
         surface = mix(surface, body, cover);
         haze = cover;
-        if (u.coast > 0.0) {
+        if (u.coast > 0.0 && !isDay) {
             // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
             float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
             float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
             surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
         }
+    }
+
+    if (isDay) {
+        // No lamps by day. Thin shores everywhere, and a soft shade that rounds the globe.
+        float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float line = 1.0 - smoothstep(0.5, 1.4, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
+        surface = mix(surface, float3(0.010, 0.030, 0.090), 0.42 * line * smoothstep(0.1, 0.4, facing));
+        surface *= mix(0.72, 1.0, smoothstep(0.0, 0.62, facing)) * (1.0 + 0.06 * dot(p, normalize(float2(-0.6, 0.8))));
+        surface = mix(surface, float3(0.45, 0.66, 0.90), 0.55 * pow(1.0 - facing, 4.0));
+        return encodeColor(mix(color, surface, coverage), noise, u.colorStep);
     }
 
     // Lights bloom a little in clear air and more under salt haze.

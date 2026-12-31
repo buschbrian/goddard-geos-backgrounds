@@ -90,9 +90,9 @@ enum Species: String, CaseIterable, Sendable {
     func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : self == .rain ? "%.3f" : "%.4f", value) }
     func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? "%.1f" : "%.3f", value) }
     /// The layer's own scale color, for lines and marks.
-    func color(at position: Float, alpha: CGFloat) -> CGColor {
+    func color(at position: Float, alpha: CGFloat, in theme: Theme) -> CGColor {
         var c = [Float](repeating: 0, count: 4)
-        salt_color(core, salt_scale_value(core, position), &c)
+        salt_color(theme.look, core, salt_scale_value(core, position), &c)
         return CGColor(srgbRed: CGFloat(c[0]), green: CGFloat(c[1]), blue: CGFloat(c[2]), alpha: alpha)
     }
 

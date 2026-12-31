@@ -103,7 +103,7 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     #expect(abs(salt_scale_position(SALT_LAYER_SEA_SALT, 0.01) - 0.2) < 1e-6)
     #expect(salt_scale_position(SALT_LAYER_SEA_SALT, 0.25) == 1 && salt_scale_position(SALT_LAYER_SEA_SALT, 3) == 1)
     var zero = [Float](repeating: 9, count: 4)
-    salt_color(SALT_LAYER_SEA_SALT, 0, &zero)
+    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, 0, &zero)
     #expect(zero[3] == 0)
 }
 
@@ -403,8 +403,8 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(Species.dust.top == 1)
     for position in stride(from: Float(0.2), through: 1, by: 0.1) {
         var salt = [Float](repeating: 0, count: 4), dust = salt
-        salt_color(SALT_LAYER_SEA_SALT, Species.salt.top * position * position, &salt)
-        salt_color(SALT_LAYER_DUST, Species.dust.top * position * position, &dust)
+        salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, Species.salt.top * position * position, &salt)
+        salt_color(SALT_LOOK_NIGHT, SALT_LAYER_DUST, Species.dust.top * position * position, &dust)
         func light(_ c: [Float]) -> Float { 0.21 * c[0] + 0.72 * c[1] + 0.07 * c[2] }
         #expect(light(dust) * dust[3] > light(salt) * salt[3])
         #expect(dust[0] > dust[1] && dust[1] > dust[2])
@@ -447,7 +447,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(salt_scale_position(SALT_LAYER_WATER_VAPOR, 10) == 0)
     #expect(abs(salt_scale_position(SALT_LAYER_WATER_VAPOR, 42.5) - 0.5) < 1e-6)
     var clear = [Float](repeating: 9, count: 4)
-    salt_color(SALT_LAYER_WATER_VAPOR, 15, &clear)
+    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_WATER_VAPOR, 15, &clear)
     #expect(clear[3] == 0)
 }
 
@@ -480,7 +480,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         var last: Float = 0
         for i in 0...100 {
             var c = [Float](repeating: 0, count: 4)
-            salt_color(species.core, salt_scale_value(species.core, Float(i) / 100), &c)
+            salt_color(SALT_LOOK_NIGHT, species.core, salt_scale_value(species.core, Float(i) / 100), &c)
             #expect(light(c) > last && c[3] < 0.95, "\(species) at \(i)")
             last = light(c)
         }
@@ -507,7 +507,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         #expect(abs(salt_scale_value(SALT_LAYER_RAIN, salt_scale_position(SALT_LAYER_RAIN, value)) - value) < value * 1e-5)
     }
     var color = [Float](repeating: 1, count: 4)
-    salt_color(SALT_LAYER_RAIN, 0.05, &color)
+    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_RAIN, 0.05, &color)
     #expect(color[3] == 0)
 }
 
@@ -926,7 +926,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         return sum / 900
     }
     var color = [Float](repeating: 0, count: 4)
-    salt_color(SALT_LAYER_SEA_SALT, salt_scale_value(SALT_LAYER_SEA_SALT, cbrt(0.05 / Species.sharedTop)), &color)
+    salt_color(SALT_LOOK_NIGHT, SALT_LAYER_SEA_SALT, salt_scale_value(SALT_LAYER_SEA_SALT, cbrt(0.05 / Species.sharedTop)), &color)
     let none = green(opacity: 0, second: false), one = green(opacity: 1, second: false), two = green(opacity: 1, second: true)
     #expect(abs((two - one) / (one - none) - Double(1 - color[3])) < 0.04)
 }

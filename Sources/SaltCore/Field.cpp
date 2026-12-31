@@ -95,9 +95,9 @@ float salt_scale_value(SaltLayer layer, float position) {
     return info.scaleBottom + (info.scaleTop - info.scaleBottom) * t;
 }
 
-void salt_color(SaltLayer layer, float value, float rgbaOut[4]) {
+void salt_color(SaltLook look, SaltLayer layer, float value, float rgbaOut[4]) {
     constexpr int last = 5;
-    const auto &stops = layerInfo(layer).stops;
+    const auto &stops = look == SALT_LOOK_DAY ? dayStops(layer) : layerInfo(layer).stops;
     const float t = salt_scale_position(layer, value) * last;
     const int i = std::min(int(t), last - 1);
     const float f = t - float(i);

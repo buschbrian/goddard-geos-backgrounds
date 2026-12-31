@@ -15,12 +15,14 @@ final class PanelsLayer: CALayer {
     private var underRows: [(layer: CALayer, gap: CGFloat)] = []
     private var large: (means: [CATextLayer], share: CATextLayer, shareNote: CATextLayer)!
     private var layout: Layout?
+    private var theme = Theme.night
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
     private static let computed = "Computed by this app, area-weighted"
     private var sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 44)
 
-    init(pixelsPerPoint: CGFloat) {
+    init(pixelsPerPoint: CGFloat, theme: Theme = .night) {
         super.init()
+        self.theme = theme
         addSublayer(data)
         addSublayer(statistics)
         [how, left, right].forEach(addSublayer)
@@ -28,7 +30,7 @@ final class PanelsLayer: CALayer {
         /// y is measured down from the top of the panel.
         func text(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat, x: CGFloat = 0, size: CGFloat = 11,
                   weight: NSFont.Weight = .regular, alpha: CGFloat = 0.82, align: CATextLayerAlignmentMode = .left) -> CATextLayer {
-            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint)
+            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: align, scale: pixelsPerPoint, theme: theme)
             t.string = string
             t.frame = CGRect(x: x, y: height - y - (size + 4), width: Layout.labelWidth - x, height: size + 4)
             panel.addSublayer(t)
@@ -39,7 +41,7 @@ final class PanelsLayer: CALayer {
         }
         func rule(in panel: CALayer, height: CGFloat, y: CGFloat) {
             let r = CALayer()
-            r.backgroundColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.18)
+            r.backgroundColor = theme.rule(0.18)
             r.frame = CGRect(x: 0, y: height - y, width: Layout.labelWidth, height: 0.5)
             panel.addSublayer(r)
         }
@@ -95,7 +97,7 @@ final class PanelsLayer: CALayer {
         }
 
         func side(_ string: String, in panel: CALayer, y: CGFloat, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, width: CGFloat = 190) -> CATextLayer {
-            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: panel === left ? .left : .right, scale: pixelsPerPoint)
+            let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: panel === left ? .left : .right, scale: pixelsPerPoint, theme: theme)
             t.string = string
             t.frame = CGRect(x: 0, y: y, width: width, height: size * 1.25)
             panel.addSublayer(t)
@@ -113,30 +115,30 @@ final class PanelsLayer: CALayer {
         _ = side("Dust ↑", in: key, y: 80, size: 11, weight: .regular, alpha: 0.82, width: 106)
         let square = CALayer()
         square.frame = CGRect(x: 112, y: 16, width: 78, height: 78)
-        square.contents = Self.keyPicture()
+        square.contents = Self.keyPicture(theme)
         square.cornerRadius = 2
         square.masksToBounds = true
         square.borderWidth = 1
-        square.borderColor = CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: 0.35)
+        square.borderColor = theme.rule(0.35)
         key.addSublayer(square)
     }
 
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Both color ramps on their shared scale, mixed by the rule in the shader over the globe's dark ocean.
-    static func keyPicture() -> CGImage? {
+    /// Both color ramps on their shared scale, mixed by the rule in the shader over the globe's ocean.
+    static func keyPicture(_ theme: Theme) -> CGImage? {
         let n = 96
         func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         func ramp(_ layer: SaltLayer) -> [[Float]] {
             (0..<n).map { i in
                 var c = [Float](repeating: 0, count: 4)
-                salt_color(layer, salt_scale_value(layer, Float(i) / Float(n - 1)), &c)
+                salt_color(theme.look, layer, salt_scale_value(layer, Float(i) / Float(n - 1)), &c)
                 return c[0..<3].map(linear) + [c[3]]
             }
         }
-        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = LabelsLayer.under.map(linear)
+        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = theme.ocean.map(linear)
         var bytes: [UInt8] = []
         for y in (0..<n).reversed() {
             for x in 0..<n {
@@ -196,7 +198,7 @@ final class PanelsLayer: CALayer {
         // Two layers shown together are of one collection and measured alike.
         let first = species[0], isShared = species.count > 1
         subject.string = isShared ? Show.together.name : first.name
-        subject.foregroundColor = isShared ? CGColor(srgbRed: 0.92, green: 0.96, blue: 1, alpha: 1) : first.color(at: 0.85, alpha: 1)
+        subject.foregroundColor = isShared ? theme.ink(1) : first.color(at: 0.85, alpha: 1, in: theme)
         collection.string = first.collection
         variable.string = isShared ? species.map { "\($0.variable.uppercased()) \($0.name.lowercased())" }.joined(separator: ", ") : first.variableNote
         (measure.string, measured.string) = (first.measure.label, first.measure.value)
@@ -213,17 +215,17 @@ final class PanelsLayer: CALayer {
             column.line.isHidden = i >= species.count
             large.means[i].isHidden = i >= species.count
             guard i < species.count else { column.marker.isHidden = true; continue }
-            large.means[i].foregroundColor = species[i].color(at: 0.85, alpha: 1)
+            large.means[i].foregroundColor = species[i].color(at: 0.85, alpha: 1, in: theme)
             column.name.string = isShared ? species[i].name : ""
-            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1)
-            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9)
-            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1)
+            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1, in: theme)
+            column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9, in: theme)
+            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: theme)
         }
         arrange(species.count)
         key.isHidden = !isShared
         large.share.isHidden = isShared
         large.shareNote.isHidden = isShared
-        large.share.foregroundColor = first.color(at: 0.85, alpha: 1)
+        large.share.foregroundColor = first.color(at: 0.85, alpha: 1, in: theme)
         large.shareNote.string = "of the globe above " + String(format: "%g", first.shareLevel) + first.shareUnit
         if let r = layout?.method(bars: species.count) { how.frame = r }
         CATransaction.commit()

@@ -21,8 +21,8 @@ final class Wallpaper: NSObject {
         self.painter = painter
         let size = screen.frame.size
         layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
-        labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom)
-        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom)
+        labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, theme: painter.theme)
+        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, theme: painter.theme)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -32,7 +32,7 @@ final class Wallpaper: NSObject {
         window.ignoresMouseEvents = true
         window.canHide = false
         window.hasShadow = false
-        window.backgroundColor = .black
+        window.backgroundColor = NSColor(cgColor: painter.theme.pageColor)
 
         metal.device = painter.device
         metal.pixelFormat = .bgr10a2Unorm
@@ -42,7 +42,7 @@ final class Wallpaper: NSObject {
         metal.maximumDrawableCount = 3
         view.wantsLayer = true
         view.frame = CGRect(origin: .zero, size: size)
-        view.layer?.backgroundColor = .black
+        view.layer?.backgroundColor = painter.theme.pageColor
         metal.frame = layout.drawn(in: size)
         metal.drawableSize = CGSize(width: metal.frame.width * screen.backingScaleFactor, height: metal.frame.height * screen.backingScaleFactor)
         layout.cover(labels, size: size)
@@ -94,9 +94,9 @@ final class Wallpaper: NSObject {
         animation.duration = 2
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [window] in
+        CATransaction.setCompletionBlock { [window, page = NSColor(cgColor: painter.theme.pageColor)] in
             window.isOpaque = true
-            window.backgroundColor = .black
+            window.backgroundColor = page
         }
         view.layer?.add(animation, forKey: "fade")
         CATransaction.commit()
