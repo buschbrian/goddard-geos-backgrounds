@@ -56,12 +56,6 @@ static float sampleField(texture2d<float> field, float2 cell) {
     return max(sum, 0.0);
 }
 
-// Black Marble's sea is one flat color, so any green above it is land. A blurred level keeps
-// JPEG noise and one-pixel islands from being outlined as specks.
-static float isLand(texture2d<float> earth, sampler s, float2 uv, float2 dx, float2 dy) {
-    return smoothstep(0.0017, 0.0026, earth.sample(s, uv, gradient2d(dx * 2.5, dy * 2.5)).g);
-}
-
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
 static float saltDepth(texture2d<float> a, texture2d<float> b, texture2d<float> motion, texture2d<float> before,
                        texture2d<float> after, constant Uniforms &u, float hasMotion, float2 cell, float2 across) {
@@ -105,7 +99,8 @@ fragment float4 globe(Varying in [[stage_in]],
                       texture2d<float> secondRamp [[texture(9)]],
                       texture2d<float> secondMotion [[texture(10)]],
                       texture2d<float> secondBefore [[texture(11)]],
-                      texture2d<float> secondAfter [[texture(12)]]) {
+                      texture2d<float> secondAfter [[texture(12)]],
+                      texture2d<float> land [[texture(13)]]) {
     float2 p = (in.position.xy - u.center) / u.radius;
     p.y = -p.y;
     float r = length(p);
@@ -183,10 +178,9 @@ fragment float4 globe(Varying in [[stage_in]],
         surface = mix(surface, body, cover);
         haze = cover;
         if (u.coast > 0.0) {
-            float2 h = dx * 1.8, v = dy * 1.8;
-            float4 around = float4(isLand(earth, es, uv + h, dx, dy), isLand(earth, es, uv - h, dx, dy),
-                                   isLand(earth, es, uv + v, dx, dy), isLand(earth, es, uv - v, dx, dy));
-            float line = max(abs(around.x - around.y), abs(around.z - around.w));
+            // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
+            float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+            float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
             surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
         }
     }
