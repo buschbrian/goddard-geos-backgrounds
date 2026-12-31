@@ -1238,3 +1238,28 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     store.pruneForecasts(keeping: [runs[0]])
     #expect(runs.map { store.has(FieldID(step: $0.first, run: $0)) } == [true, false, false, true, true])
 }
+
+/// A layer chosen for the first time gets its window while the globe is turning.
+@MainActor @Test func aLayerArrivingDoesNotJumpTheGlobeOrKeepOldNumbers() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        let engine = Engine(stores: [salt, try FieldStore(species: .dust, folder: folder.appending(path: "none"))])
+        let panels = PanelsLayer(pixelsPerPoint: 1), size = CGSize(width: 1800, height: 1169)
+        panels.place(Layout(size: size, free: CGRect(origin: .zero, size: size)))
+        // The second of its two panels holds the numbers.
+        @MainActor func numbers(_ moment: Engine.Moment) -> Float {
+            panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
+            return panels.sublayers![1].opacity
+        }
+        engine.seek(0.4)
+        #expect(numbers(engine.advance(to: 0)) == 1)
+        engine.show = .dust
+        var last = engine.advance(to: 0)
+        for i in 1...300 { last = engine.advance(to: Double(i) / 60) }
+        #expect(last.species == .dust && last.window == nil && numbers(last) == 0)
+        engine.offer(FieldWindow(newest: step), for: .dust)
+        let next = engine.advance(to: 301.0 / 60)
+        #expect(next.phase < 0.001 && numbers(next) == 1)
+        #expect(abs((next.longitude - last.longitude).remainder(dividingBy: 360)) < 0.1)
+    }
+}

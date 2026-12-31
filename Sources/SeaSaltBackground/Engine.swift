@@ -134,12 +134,14 @@ final class Engine {
     subscript(species: Species) -> Track { tracks[species]! }
 
     func offer(_ next: FieldWindow, for species: Species) {
-        let before = window
+        let before = window, position = phase * span
         guard tracks[species]!.offer(next), layers.contains(species) else { return }
         if layers.count > 1 {
             align()
             if window == before { return }
         }
+        // The loop restarts. The globe stays where it is.
+        turned = (turned + position).truncatingRemainder(dividingBy: 1)
         phase = 0
     }
 

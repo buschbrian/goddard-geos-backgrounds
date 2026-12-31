@@ -135,6 +135,15 @@ final class PanelsLayer: CALayer {
         guard !isHidden else { return }
         let species = moment.layers
         if drawn?.species != species { show(species) }
+        // With no data yet, the numbers still there belong to another layer.
+        let opacity: Float = moment.window == nil ? 0 : 1
+        if statistics.opacity != opacity {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            statistics.opacity = opacity
+            CATransaction.commit()
+            drawn = nil
+        }
         guard !statistics.isHidden, let window = moment.window else { return }
         stats.forEach { $0.prepare(window) }
         let revisions = stats.map(\.revision)
