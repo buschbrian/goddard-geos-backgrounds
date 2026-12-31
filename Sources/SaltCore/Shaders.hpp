@@ -131,12 +131,17 @@ fragment float4 globe(Varying in [[stage_in]],
     dx.x -= round(dx.x);
     dy.x -= round(dy.x);
     constexpr sampler es(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge, max_anisotropy(8));
-    float3 surface = earth.sample(es, uv, gradient2d(dx, dy)).rgb;
-    // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
-    float bright = dot(surface, float3(0.2126, 0.7152, 0.0722));
-    float lit = smoothstep(0.035, 0.16, bright);
-    surface = mix(bright * float3(0.55, 0.95, 1.90), surface, max(lit, 0.08));
-    surface = surface * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056);
+    // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
+    float3 surface = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
+        float3 texel = earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb;
+        // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
+        float bright = dot(texel, float3(0.2126, 0.7152, 0.0722));
+        float lit = smoothstep(0.035, 0.16, bright);
+        texel = mix(bright * float3(0.55, 0.95, 1.90), texel, max(lit, 0.08));
+        surface += 0.25 * (texel * mix(1.25, 1.7, lit) + float3(0.0008, 0.0020, 0.0056));
+    }
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.

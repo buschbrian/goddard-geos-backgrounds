@@ -847,6 +847,47 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(draw(9, 10) == bare && draw(10, 12) == bare)
 }
 
+/// Lights of one texel, at a texel to the pixel, look as they would drawn four times as large and averaged down.
+@MainActor @Test func smallLightsDoNotTwinkle() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    var message = [CChar](repeating: 0, count: 512)
+    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
+    defer { salt_renderer_destroy(renderer) }
+    var earth = [UInt8](repeating: 0, count: 1024 * 512 * 4)
+    for y in 0..<512 { for x in 0..<1024 {
+        let lit = x % 5 == 0 && y % 5 == 0
+        for c in 0..<3 { earth[(y * 1024 + x) * 4 + c] = (lit ? [255, 225, 180] : [5, 8, 20])[c] }
+    } }
+    #expect(salt_renderer_set_earth(renderer, earth, 1024, 512))
+    /// Linear green of the middle 100 pixels square, each the mean of its samples.
+    func middle(samples: Int, longitude: Float) throws -> [Double] {
+        let width = 100 * samples
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: width, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        let texture = try #require(device.makeTexture(descriptor: d))
+        var frame = SaltFrame()
+        (frame.centerX, frame.centerY, frame.radius) = (Float(width / 2), Float(width / 2), Float(138 * samples))
+        frame.centerLongitude = longitude
+        salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &frame)
+        var bytes = [UInt8](repeating: 0, count: width * width * 4)
+        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, width), mipmapLevel: 0)
+        var out = [Double](repeating: 0, count: 100 * 100)
+        for y in 0..<width { for x in 0..<width {
+            let c = Double(bytes[(y * width + x) * 4 + 1]) / 255
+            out[(y / samples) * 100 + x / samples] += (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)) / Double(samples * samples)
+        } }
+        return out
+    }
+    func encoded(_ c: Double) -> Double { 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055) }
+    var squares = 0.0
+    for longitude: Float in [0, 0.1, 0.2, 0.3] {
+        let one = try middle(samples: 1, longitude: longitude), many = try middle(samples: 4, longitude: longitude)
+        squares += zip(one, many).reduce(0) { $0 + pow(encoded($1.0) - encoded($1.1), 2) } / 40_000
+    }
+    #expect(squares.squareRoot() < 8)
+}
+
 /// Offline, a look at both layers must not cost the older one the days it has.
 @MainActor @Test func lookingAtBothKeepsAStaleLayersDays() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
