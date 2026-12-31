@@ -15,6 +15,8 @@ enum FeedError: Error, CustomStringConvertible {
 struct Catalog: Equatable {
     let first: ModelStep
     let count: Int
+    /// Where NASA's combined series starts, when only that one has every part of the layer. It goes on into a forecast, so each field is checked.
+    var combined: ModelStep?
     var newest: ModelStep { first.advanced(by: count - 1) }
 
     /// The run starts when its name says, and has every field from the next one on.
@@ -38,6 +40,11 @@ struct Catalog: Equatable {
 struct NASAFeed {
     static func base(_ species: Species) -> String {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
+    }
+
+    /// The analysis with the latest forecast after it.
+    static func combined(_ species: Species) -> String {
+        "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/seamless/\(species.collection).latest"
     }
 
     static func address(of run: ForecastRun, for species: Species) -> String {
@@ -69,7 +76,15 @@ struct NASAFeed {
     }
 
     func catalog(of species: Species) async throws -> Catalog {
-        try Catalog(das: String(decoding: await get(Self.base(species) + ".das", 25), as: UTF8.self), offset: species.timeOffset)
+        func has(_ page: String) -> Bool { species.variable.split(separator: ",").allSatisfy { page.contains(" \($0) {") } }
+        let page = String(decoding: try await get(Self.base(species) + ".das", 25), as: UTF8.self)
+        var catalog = try Catalog(das: page, offset: species.timeOffset)
+        guard !has(page) else { return catalog }
+        // On December 31, 2026 brown carbon came to the analysis series and went again the same day.
+        let other = String(decoding: try await get(Self.combined(species) + ".das", 25), as: UTF8.self)
+        guard has(other) else { throw FeedError.badReply("NASA's server does not have every part of \(species.name)") }
+        catalog.combined = try Catalog(das: other, offset: species.timeOffset).first
+        return catalog
     }
 
     /// The newest run that covers the 5 days after an analysis field. Nil if NASA has none yet.
@@ -85,17 +100,34 @@ struct NASAFeed {
     }
 
     func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
-        try Self.decode(await get(Self.query(step, of: species, in: catalog, at: address), 90), of: species, expecting: step)
+        let query = try Self.query(step, of: species, in: catalog, at: address)
+        guard address == nil, catalog.combined != nil else { return try Self.decode(await get(query, 90), of: species, expecting: step) }
+        // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.
+        let variable = species.variable.prefix { $0 != "," }, t = catalog.first.distance(to: step)
+        async let strip = get(Self.base(species) + ".dods?\(variable)[\(t):\(t)][\(Self.row):\(Self.row)][0:\(SALT_COLUMNS.rawInt - 1)]", 90)
+        let reply = try await get(query, 90), field = try Self.decode(reply, of: species, expecting: step)
+        guard let mine = Self.values(in: reply, row: Self.row), let theirs = Self.values(in: try await strip, row: 0), mine == theirs else {
+            throw FeedError.badReply("\(step.label) is not the analysis yet in NASA's combined series")
+        }
+        return field
+    }
+    /// The equator.
+    private static let row = 360
+    /// One row of the first array in a reply.
+    private static func values(in reply: Data, row: Int) -> Data? {
+        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound else { return nil }
+        let size = SALT_COLUMNS.rawInt * 4, at = start + 8 + row * size
+        return at + size <= reply.endIndex ? reply[at..<at + size] : nil
     }
 
     /// address is a forecast run's. Without one, the analysis.
     static func query(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) throws -> String {
-        let t = catalog.first.distance(to: step)
-        guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
+        let combined = address == nil ? catalog.combined : nil, t = (combined ?? catalog.first).distance(to: step)
+        guard t >= 0, (catalog.first...catalog.newest).contains(step) else { throw FeedError.badReply("\(step.label) is not on the server") }
         let part = "[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
         let query = "?" + species.variable.split(separator: ",").map { $0 + part }.joined(separator: ",")
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
-        return (address ?? base(species)) + ".dods" + query
+        return (address ?? (combined == nil ? base(species) : self.combined(species))) + ".dods" + query
     }
 
     /// Rejects a field unless its grid, values and own timestamp are all as expected.

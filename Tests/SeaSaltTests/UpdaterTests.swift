@@ -18,10 +18,14 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     /// Called for each field, before it is sent. Throw to fail, or return other data.
     var fault: (Int, String) async throws -> Data? = { _, _ in nil }
     var catalogFault: () async throws -> Data? = { nil }
+    /// Variables the analysis series lacks. The combined series has them, from `combinedFirst` on.
+    var lacks: Set<String> = []
+    let combinedFirst = -500
 
-    static func page(first: ModelStep, count: Int) -> Data {
+    static func page(first: ModelStep, count: Int, lacks: Set<String> = []) -> Data {
+        let names = Set(Species.allCases.flatMap { $0.variable.split(separator: ",").map(String.init) }).subtracting(lacks)
         let name = first.offset == 0 ? ModelStep.catalogHourFormat : ModelStep.catalogFormat
-        return Data("Attributes {\n    time {\n String grads_size \"\(count)\";\n String grads_min \"\(name.string(from: first.date).lowercased())\";\n String grads_step \"180mn\";\n    }\n}".utf8)
+        return Data("Attributes {\n    time {\n String grads_size \"\(count)\";\n String grads_min \"\(name.string(from: first.date).lowercased())\";\n String grads_step \"180mn\";\n    }\n\(names.map { "    \($0) {\n    }\n" }.joined())}".utf8)
     }
 
     static func field(_ names: [String], at step: ModelStep, value: Float = 0.1) -> Data {
@@ -56,7 +60,9 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
             guard let run = ForecastRun(name: String(name)), runs.contains(run) else { return Data("Error {\n    code = 0;\n};".utf8) }
             (first, count) = (run.first, 81)
         }
-        guard let t else { return Self.page(first: first, count: count) }
+        let isCombined = address.contains("/seamless/")
+        if isCombined { (first, count) = (ModelStep(index: base.index + combinedFirst, offset: offset), newest - combinedFirst + 41) }
+        guard let t else { return Self.page(first: first, count: count, lacks: isCombined || address.contains("/fcast/") ? [] : lacks) }
         let step = first.advanced(by: t), k = step.index - base.index
         asked.append(k)
         #expect((0..<count).contains(t))
@@ -477,5 +483,32 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
         _ = await Updater(engine: engine, feed: nasa.feed).update()
         #expect(rain == 0 && engine[.rain].store.available.isEmpty)
+    }
+}
+
+/// Brown carbon left the analysis series on December 31, 2026. The combined series has it, and a forecast after the analysis.
+@MainActor @Test func carbonComesFromTheCombinedSeriesOnlyWhereItIsTheAnalysis() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), store = try stored(.carbon, in: folder, Array(-239 ... -3))
+        nasa.lacks = ["brexttau"]
+        var asked: [String] = []
+        // The newest time in the combined series is still a forecast.
+        var stale = 0
+        nasa.fault = { k, address in
+            asked.append(address)
+            return address.contains("/seamless/") && k == stale ? FakeNASA.field(["ocexttau", "bcexttau", "brexttau"], at: base.advanced(by: k), value: 0.2) : nil
+        }
+        let engine = Engine(stores: [store], show: .carbon), updater = Updater(engine: engine, feed: nasa.feed)
+        #expect(await !updater.update())
+        #expect(store.available.max() == base.advanced(by: -1) && store.available.count == 239)
+        #expect(asked.filter { $0.contains("/seamless/") }.allSatisfy { $0.contains("brexttau") } && asked.contains { $0.contains("/assim/") && !$0.contains("brexttau") })
+        // Once it is the analysis, it is taken.
+        stale = 99
+        #expect(await updater.update())
+        #expect(store.available.max() == base)
+        // And the analysis series is used again when it is whole.
+        (nasa.lacks, nasa.newest, asked) = ([], 1, [])
+        #expect(await updater.update())
+        #expect(store.available.max() == base.advanced(by: 1) && asked.count == 1 && asked[0].contains("/assim/"))
     }
 }
