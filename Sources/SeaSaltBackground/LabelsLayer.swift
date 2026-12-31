@@ -58,21 +58,21 @@ final class LabelsLayer: CALayer {
             addSublayer(t)
         }
         add(date, 16, .medium, 0.96, .left)
-        add(first, 11, .regular, 0.75, .left)
-        add(last, 11, .regular, 0.75, .right)
-        add(markDate, 11, .regular, 0.75, .center)
+        add(first, 11, .regular, 0.86, .left)
+        add(last, 11, .regular, 0.86, .right)
+        add(markDate, 11, .regular, 0.86, .center)
         add(run, 11, .medium, 0.85, .left)
         add(banner, 30, .medium, 0.92, .left)
         banner.string = "Forecast"
         banner.isHidden = true
-        add(credit, 10, .regular, 0.72, .left)
-        add(note, 11, .regular, 0.72, .left)
+        add(credit, 10, .regular, 0.84, .left)
+        add(note, 11, .regular, 0.84, .left)
         add(title, 13, .medium, 0.95, .left)
-        add(scaleNote, 11, .regular, 0.72, .left)
+        add(scaleNote, 11, .regular, 0.84, .left)
         barNames.forEach { add($0, 11, .medium, 0.85, .left) }
         addSublayer(sources)
         for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
-            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint, theme: theme)
+            let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.84, align: .left, scale: pixelsPerPoint, theme: theme)
             t.string = line
             t.frame = CGRect(x: 0, y: CGFloat(Self.shownCredit.count - i) * 15 + (i == 0 ? 2 : 0), width: Layout.labelWidth + 12, height: 15)
             sources.addSublayer(t)
@@ -139,7 +139,7 @@ final class LabelsLayer: CALayer {
         ticks = (isShared ? Species.sharedTicks : first.ticks).map { value in
             let line = CALayer()
             line.backgroundColor = theme.ink(0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint, theme: theme)
+            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.88, align: value == bottom ? .left : value == top ? .right : .center, scale: pixelsPerPoint, theme: theme)
             text.string = String(format: "%g", value) + (value == top ? "+" : "")
             addSublayer(line)
             addSublayer(text)

@@ -97,7 +97,7 @@ struct Layout {
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
 
-        let size = CGSize(width: 190, height: 116), y = area.midY / zoom - size.height / 2
+        let size = CGSize(width: 200, height: 150), y = area.midY / zoom - size.height / 2
         let left = CGRect(origin: CGPoint(x: timeline.minX, y: y), size: size)
         let right = CGRect(origin: CGPoint(x: scale.maxX - size.width, y: y), size: size)
         let others = [sources, data, statistics, method?.insetBy(dx: 0, dy: -Self.barHeight - 54)].compactMap { $0?.insetBy(dx: 0, dy: -16) }

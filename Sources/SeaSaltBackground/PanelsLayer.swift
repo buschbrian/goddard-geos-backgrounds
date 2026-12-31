@@ -38,7 +38,7 @@ final class PanelsLayer: CALayer {
             return t
         }
         func heading(_ string: String, in panel: CALayer, height: CGFloat, y: CGFloat) {
-            _ = text(string, in: panel, height: height, y: y, size: 11, weight: .semibold, alpha: 0.72)
+            _ = text(string, in: panel, height: height, y: y, size: 11, weight: .semibold, alpha: 0.84)
         }
         func rule(in panel: CALayer, height: CGFloat, y: CGFloat) {
             let r = CALayer()
@@ -50,7 +50,7 @@ final class PanelsLayer: CALayer {
         subject = text("", in: data, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
         heading("THE DATA", in: data, height: 204, y: 38)
         _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 204, y: 55, size: 13, weight: .medium, alpha: 0.95)
-        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 204, y: 73, size: 11, alpha: 0.82)
+        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 204, y: 73, size: 11, alpha: 0.9)
         rule(in: data, height: 204, y: 93)
         let rows = [("Collection", ""), ("Variable", ""),
                     ("", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
@@ -58,17 +58,17 @@ final class PanelsLayer: CALayer {
         var names: [CATextLayer] = [], values: [CATextLayer] = []
         for (i, row) in rows.enumerated() {
             let y = 100 + CGFloat(i) * 17
-            names.append(text(row.0, in: data, height: 204, y: y, alpha: 0.72))
+            names.append(text(row.0, in: data, height: 204, y: y, alpha: 0.84))
             values.append(text(row.1, in: data, height: 204, y: y, x: 80))
         }
         (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
         length = values[5]
         heading("HOW IT IS MADE", in: how, height: 80, y: 0)
-        method = (0..<3).map { text("", in: how, height: 80, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
+        method = (0..<3).map { text("", in: how, height: 80, y: 17 + CGFloat($0) * 15, size: 11, alpha: 0.9) }
 
         field = text("This field", in: statistics, height: 204, y: -4, size: 28, weight: .semibold, alpha: 1)
         func value(_ name: String?, y: CGFloat, size: CGFloat = 13) -> [CATextLayer] {
-            let label = name.map { text($0, in: statistics, height: 204, y: y + size - 11, alpha: 0.72) }
+            let label = name.map { text($0, in: statistics, height: 204, y: y + size - 11, alpha: 0.84) }
             if name?.isEmpty == true { shareName = label }
             let values = (0..<2).map { _ in text("", in: statistics, height: 204, y: y, x: size == 11 ? 70 : 100, size: size, weight: .medium, alpha: 0.94, align: .right) }
             if let label { self.rows.append(Row(label: label, values: values, height: size == 11 ? 17 : 19)) }
@@ -81,9 +81,9 @@ final class PanelsLayer: CALayer {
         underRows.append((statistics.sublayers!.last!, 7.5))
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 204, y: 127)
         underRows.append((statistics.sublayers!.last!, 30))
-        range = text("", in: statistics, height: 204, y: 127, x: 150, size: 11, alpha: 0.78, align: .right)
+        range = text("", in: statistics, height: 204, y: 127, x: 150, size: 11, alpha: 0.86, align: .right)
         underRows.append((range, 30))
-        note = text(Self.computed, in: statistics, height: 204, y: 189, size: 11, alpha: 0.72)
+        note = text(Self.computed, in: statistics, height: 204, y: 189, size: 11, alpha: 0.84)
 
         for column in columns {
             let line = column.line
@@ -97,25 +97,25 @@ final class PanelsLayer: CALayer {
             statistics.addSublayer(column.marker)
         }
 
-        func side(_ string: String, in panel: CALayer, y: CGFloat, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, width: CGFloat = 190) -> CATextLayer {
+        func side(_ string: String, in panel: CALayer, y: CGFloat, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, width: CGFloat = 200) -> CATextLayer {
             let t = CATextLayer.label(size: size, weight: weight, alpha: alpha, align: panel === left ? .left : .right, scale: pixelsPerPoint, theme: theme)
             t.string = string
             t.frame = CGRect(x: 0, y: y, width: width, height: size * 1.25)
             panel.addSublayer(t)
             return t
         }
-        large = ((0..<2).map { side("", in: left, y: 40 - CGFloat($0) * 40, size: 42, weight: .semibold, alpha: 1) },
-                 side("", in: right, y: 40, size: 42, weight: .semibold, alpha: 1),
-                 side("", in: right, y: 22, size: 13, weight: .medium, alpha: 0.82))
-        _ = side("Global mean", in: left, y: 94, size: 13, weight: .medium, alpha: 0.82)
+        large = ((0..<2).map { side("", in: left, y: 62 - CGFloat($0) * 58, size: 54, weight: .semibold, alpha: 1) },
+                 side("", in: right, y: 62, size: 54, weight: .semibold, alpha: 1),
+                 side("", in: right, y: 42, size: 14, weight: .medium, alpha: 0.9))
+        _ = side("Global mean", in: left, y: 130, size: 14, weight: .medium, alpha: 0.9)
         // Salt across and dust up, blended as on the globe.
-        key.frame = CGRect(x: 0, y: 0, width: 190, height: 116)
+        key.frame = CGRect(x: 0, y: 0, width: 200, height: 150)
         right.addSublayer(key)
-        _ = side("Both together", in: key, y: 100, size: 13, weight: .medium, alpha: 0.9)
-        _ = side("Sea salt →", in: key, y: -2, size: 11, weight: .regular, alpha: 0.82)
-        _ = side("Dust ↑", in: key, y: 80, size: 11, weight: .regular, alpha: 0.82, width: 106)
+        _ = side("Both together", in: key, y: 130, size: 14, weight: .medium, alpha: 0.9)
+        _ = side("Sea salt →", in: key, y: 10, size: 12, weight: .regular, alpha: 0.9)
+        _ = side("Dust ↑", in: key, y: 110, size: 12, weight: .regular, alpha: 0.9, width: 94)
         let square = CALayer()
-        square.frame = CGRect(x: 112, y: 16, width: 78, height: 78)
+        square.frame = CGRect(x: 102, y: 28, width: 98, height: 98)
         square.contents = Self.keyPicture(look)
         square.cornerRadius = 2
         square.masksToBounds = true

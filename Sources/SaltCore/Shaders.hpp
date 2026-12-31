@@ -186,7 +186,7 @@ fragment float4 globe(Varying in [[stage_in]],
 
     if (isDay) {
         float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
-        surface = mix(float3(0.604, 0.767, 0.847), isDrawn ? float3(0.68, 0.81, 0.87) : float3(0.800, 0.765, 0.660), smoothstep(0.35, 0.65, ground));
+        surface = mix(float3(0.604, 0.767, 0.847), isDrawn ? float3(0.68, 0.81, 0.87) : float3(0.805, 0.800, 0.785), smoothstep(0.35, 0.65, ground));
     } else if (!isLit) {
         float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
         surface = mix(float3(0.0014, 0.0046, 0.0112), isDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
@@ -230,7 +230,7 @@ fragment float4 globe(Varying in [[stage_in]],
         // No lamps by day. Thin shores everywhere, and a soft shade that rounds the globe.
         float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
         float line = 1.0 - smoothstep(0.5, 1.4, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
-        surface = mix(surface, float3(0.010, 0.030, 0.090), (isDrawn ? 0.75 : 0.42) * line * smoothstep(0.1, 0.4, facing));
+        surface = mix(surface, float3(0.010, 0.030, 0.090), (isDrawn ? 0.75 : 0.60) * line * smoothstep(0.1, 0.4, facing));
         surface *= mix(0.72, 1.0, smoothstep(0.0, 0.62, facing)) * (1.0 + 0.06 * dot(p, normalize(float2(-0.6, 0.8))));
         surface = mix(surface, float3(0.45, 0.66, 0.90), 0.55 * pow(1.0 - facing, 4.0));
         return encodeColor(mix(color, surface, coverage), noise, u.colorStep);
