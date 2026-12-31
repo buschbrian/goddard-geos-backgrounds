@@ -19,6 +19,15 @@ constexpr Layer kLayers[] = {
       {0.730f, 0.610f, 0.430f, 0.62f},
       {0.860f, 0.760f, 0.560f, 0.74f},
       {0.960f, 0.900f, 0.720f, 0.84f}}},
+    // Kilograms per square meter. Vapor is everywhere, so the scale starts at 15 and is linear.
+    {"tqv", 70.0f, 90.0f, {0.93f, 0.95f, 1.00f}, 0.08f,
+     {{0.100f, 0.060f, 0.300f, 0.00f},
+      {0.190f, 0.110f, 0.500f, 0.40f},
+      {0.310f, 0.210f, 0.670f, 0.62f},
+      {0.430f, 0.390f, 0.800f, 0.74f},
+      {0.610f, 0.610f, 0.890f, 0.82f},
+      {0.840f, 0.870f, 0.980f, 0.88f}},
+     120.0f, 15.0f, true},
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 
@@ -27,3 +36,4 @@ static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 const Layer &layerInfo(SaltLayer layer) { return kLayers[layer]; }
 const char *salt_layer_variable(SaltLayer layer) { return layerInfo(layer).variable; }
 float salt_layer_top(SaltLayer layer) { return layerInfo(layer).scaleTop; }
+float salt_layer_bottom(SaltLayer layer) { return layerInfo(layer).scaleBottom; }

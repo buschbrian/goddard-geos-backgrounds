@@ -19,7 +19,7 @@ namespace {
 struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
-    float scaleTop, beyondRate, beyond[3];
+    float scaleTop, beyondRate, beyond[3], scaleBottom, linear;
 };
 
 struct Slot {
@@ -81,7 +81,8 @@ struct SaltRenderer {
         const Uniforms u{{f.centerX, f.centerY}, f.radius, f.centerLongitude * rad, f.centerLatitude * rad,
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, hasMotion ? 1.0f : 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
-                         layer.scaleTop, layer.beyondRate, {layer.beyond[0], layer.beyond[1], layer.beyond[2]}};
+                         layer.scaleTop, layer.beyondRate, {layer.beyond[0], layer.beyond[1], layer.beyond[2]},
+                         layer.scaleBottom, layer.linear ? 1.0f : 0.0f};
 
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
@@ -144,7 +145,7 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
         for (int i = 0; i < 512; ++i) {
             const float t = i / 511.0f;
             float c[4];
-            salt_color(SaltLayer(layer), salt_layer_top(SaltLayer(layer)) * t * t, c);
+            salt_color(SaltLayer(layer), salt_scale_value(SaltLayer(layer), t), c);
             for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<__fp16>(k < 3 ? toLinear(c[k]) : c[k]);
         }
         auto &ramp = r->ramps[size_t(layer)];

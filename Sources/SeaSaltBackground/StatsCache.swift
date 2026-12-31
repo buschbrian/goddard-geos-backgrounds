@@ -13,10 +13,10 @@ final class StatsCache {
 
     init(store: FieldStore) { self.store = store }
 
-    nonisolated static func compute(_ file: URL) -> SaltStats? {
+    nonisolated static func compute(_ file: URL, above level: Float) -> SaltStats? {
         guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize else { return nil }
         var stats = SaltStats()
-        salt_stats(data.bytes.assumingMemoryBound(to: UInt16.self), &stats)
+        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), level, &stats)
         return stats
     }
 
@@ -25,9 +25,9 @@ final class StatsCache {
         last = (window, store.available.count)
         for step in window.steps where store.available.contains(step) && !asked.contains(step) {
             asked.insert(step)
-            let file = store.folder.appending(path: step.fileName)
+            let file = store.folder.appending(path: step.fileName), level = store.species.shareLevel
             queue.async {
-                let stats = autoreleasepool { Self.compute(file) }
+                let stats = autoreleasepool { Self.compute(file, above: level) }
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(stats, for: step) } }
             }
         }
@@ -37,7 +37,7 @@ final class StatsCache {
     func computeNow(_ window: FieldWindow) {
         for step in window.steps where store.available.contains(step) {
             asked.insert(step)
-            keep(Self.compute(store.folder.appending(path: step.fileName)), for: step)
+            keep(Self.compute(store.folder.appending(path: step.fileName), above: store.species.shareLevel), for: step)
         }
     }
 

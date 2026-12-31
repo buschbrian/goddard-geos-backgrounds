@@ -15,7 +15,7 @@ final class FieldStore {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
-            guard let step = Self.step(for: url),
+            guard let step = Self.step(for: url, offset: species.timeOffset),
                   try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == Self.fileSize else { continue }
             available.insert(step)
         }
@@ -25,11 +25,11 @@ final class FieldStore {
         URL.applicationSupportDirectory.appending(path: "SeaSaltBackground/\(species.folderName)", directoryHint: .isDirectory)
     }
 
-    static func step(for url: URL) -> ModelStep? {
+    static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
         guard url.pathExtension == "f16",
               let date = ModelStep.fileFormat.date(from: url.deletingPathExtension().lastPathComponent)
         else { return nil }
-        return ModelStep(date: date)
+        return ModelStep(date: date, offset: offset)
     }
 
     func save(_ field: Data, for step: ModelStep) throws {
