@@ -115,16 +115,14 @@ final class PanelsLayer: CALayer {
     /// Both color ramps on their shared scale, mixed by the rule in the shader over the globe's ocean.
     static func keyPicture(_ look: Style) -> CGImage? {
         let n = 96
-        func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         func ramp(_ layer: SaltLayer) -> [[Float]] {
             (0..<n).map { i in
                 var c = [Float](repeating: 0, count: 4)
                 salt_color(look.core(layers: 2), layer, salt_scale_value(layer, Float(i) / Float(n - 1)), &c)
-                return c[0..<3].map(linear) + [c[3]]
+                return c[0..<3].map(toLinear) + [c[3]]
             }
         }
-        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = look.theme.ocean.map(linear)
+        let salt = ramp(SALT_LAYER_SEA_SALT), dust = ramp(SALT_LAYER_DUST), under = look.theme.ocean.map(toLinear)
         var bytes: [UInt8] = []
         for y in (0..<n).reversed() {
             for x in 0..<n {
@@ -132,7 +130,7 @@ final class PanelsLayer: CALayer {
                 let mine = a[3] * pow(Float(x) / last, 2), theirs = b[3] * pow(Float(y) / last, 2), total = mine + theirs
                 for k in 0..<3 {
                     let body = total > 0 ? (a[k] * mine + b[k] * theirs) / total : 0
-                    bytes.append(UInt8((encoded(under[k] * (1 - cover) + body * cover) * 255).rounded()))
+                    bytes.append(UInt8((toSRGB(under[k] * (1 - cover) + body * cover) * 255).rounded()))
                 }
                 bytes.append(255)
             }

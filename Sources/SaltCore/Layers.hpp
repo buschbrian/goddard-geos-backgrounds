@@ -1,6 +1,11 @@
 #pragma once
 #include "SaltCore.h"
 
+#include <cmath>
+
+// One sRGB channel to linear light.
+inline float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
 // Everything the core needs to know about one kind of field. Wording and ticks are in Species.swift.
 struct Layer {
     const char *variables;   // names on NASA's server, comma separated; the field is their sum

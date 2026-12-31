@@ -42,8 +42,7 @@ struct NaturalEvent: Equatable, Sendable {
         guard let span = spans.first(where: { $0.start <= time && time <= $0.end }) else { return nil }
         let strength = min(min(time - span.start, span.end - time) / Self.fade, 1)
         let i = max((span.fixes.firstIndex { $0.time > time } ?? span.fixes.count) - 1, 0), a = span.fixes[i]
-        guard kind == .storm else { return (a.place, strength) }
-        guard i + 1 < span.fixes.count else { return (a.place, strength) }
+        guard kind == .storm, i + 1 < span.fixes.count else { return (a.place, strength) }
         // On the great circle between the two reports.
         let b = span.fixes[i + 1], t = (time - a.time) / (b.time - a.time), p = a.place * (1 - t) + b.place * t
         return (p / (p * p).sum().squareRoot(), strength)

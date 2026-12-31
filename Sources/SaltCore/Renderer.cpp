@@ -70,8 +70,6 @@ std::vector<uint8_t> landMap(const uint8_t *rgba, uint32_t width, uint32_t heigh
     return map;
 }
 
-float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
-
 }  // namespace
 
 struct SaltRenderer {

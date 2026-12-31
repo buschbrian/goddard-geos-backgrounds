@@ -249,13 +249,12 @@ void rampStops(SaltStyle style, SaltLayer layer, float out[6][4]) {
     }
     // Yellows and whites would be lighter than the pale sea, so the faint end starts further along the ramp.
     constexpr float lightest[] = {0.56f, 0.50f, 0.42f, 0.32f, 1.0f, 1.0f};
-    auto linear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
     for (int i = 0; i < 6; ++i) {
         for (float at = float(5 - i); at >= 0; at -= 0.05f) {
             const int below = std::min(int(at), 4);
             const float *a = (*from)[below], *b = (*from)[below + 1], f = at - float(below);
             for (int k = 0; k < 3; ++k) out[i][k] = a[k] + (b[k] - a[k]) * f;
-            if (0.2126f * linear(out[i][0]) + 0.7152f * linear(out[i][1]) + 0.0722f * linear(out[i][2]) <= lightest[i]) break;
+            if (0.2126f * toLinear(out[i][0]) + 0.7152f * toLinear(out[i][1]) + 0.0722f * toLinear(out[i][2]) <= lightest[i]) break;
         }
         out[i][3] = cover[i];
     }

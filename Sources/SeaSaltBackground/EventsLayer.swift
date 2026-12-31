@@ -54,7 +54,6 @@ final class EventsLayer: CALayer {
     var events: [NaturalEvent] = [] { didSet { if events != oldValue { isStale = true } } }
     private var last: CFTimeInterval?
     private let globe = CALayer(), heading: TextLine, credit: TextLine
-    private let height: CGFloat
     private var hasRoom = true
     /// The words beside the globe. The names on it stay.
     var showsCredit = true {
@@ -64,7 +63,6 @@ final class EventsLayer: CALayer {
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
         (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
         art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .semibold))
-        height = art.height
         heading = TextLine(size: 12, weight: .semibold, scale: pixelsPerPoint, theme: look.theme)
         credit = TextLine(size: Layout.text, scale: pixelsPerPoint, theme: look.theme)
         super.init()
@@ -86,7 +84,7 @@ final class EventsLayer: CALayer {
 
     override init(layer: Any) {
         let other = layer as! EventsLayer
-        (look, pixelsPerPoint, art, height, heading, credit) = (other.look, other.pixelsPerPoint, other.art, other.height, TextLine(layer: other.heading), TextLine(layer: other.credit))
+        (look, pixelsPerPoint, art, heading, credit) = (other.look, other.pixelsPerPoint, other.art, TextLine(layer: other.heading), TextLine(layer: other.credit))
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -174,7 +172,7 @@ final class EventsLayer: CALayer {
     /// Nil when the event is not reported at that time, is on the far side, or its label would leave the globe.
     private func spot(_ event: NaturalEvent, _ now: Double, _ sight: Sight) -> Spot? {
         guard let reported = event.place(at: now), reported.strength > 0, let (anchor, facing) = sight.see(reported.point) else { return nil }
-        let width = width(event.name), reach = Self.ring + 3
+        let width = art.width(event.name), height = art.height, reach = Self.ring + 3
         // The name slides from the right of its place to the left as the globe turns, so it needs no jump to stay inside.
         let along = (anchor.x - center.x) / radius
         let isBelow = event.spans[0].fixes[0].place.y > sin(Double(look.tilt.latitude) * .pi / 180)
@@ -209,8 +207,6 @@ final class EventsLayer: CALayer {
     }
 
     // MARK: Pictures
-
-    private func width(_ name: String) -> CGFloat { art.width(name) }
 
     private func drawRing() -> CGImage? {
         let side = 2 * (Self.ring + Self.halo)

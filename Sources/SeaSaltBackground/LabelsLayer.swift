@@ -189,8 +189,7 @@ final class LabelsLayer: CALayer {
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
-        loaded.strokeColor = first.color(at: first.accent, alpha: 0.75, in: colors)
-        if isShared { loaded.strokeColor = theme.ink(0.65) }
+        loaded.strokeColor = fill.backgroundColor
         aheadFill.strokeColor = end.copy(alpha: 0.9)
         knob.borderColor = end
         knob.backgroundColor = end
@@ -203,14 +202,12 @@ final class LabelsLayer: CALayer {
 
         let stops = 48
         // Blended in linear light over the globe's own ocean color, as the shader does it.
-        func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        func encoded(_ c: Float) -> Float { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
         for (bar, species) in zip(bars, species) {
             bar.colors = (0...stops).map { i -> CGColor in
                 let t = Float(i) / Float(stops)
                 var c = [Float](repeating: 0, count: 4)
                 salt_color(colors, species.core, salt_scale_value(species.core, t), &c)
-                let mixed = (0..<3).map { k in CGFloat(encoded(linear(theme.ocean[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
+                let mixed = (0..<3).map { k in CGFloat(toSRGB(toLinear(theme.ocean[k]) * (1 - c[3]) + toLinear(c[k]) * c[3])) }
                 return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
             }
         }
