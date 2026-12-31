@@ -86,7 +86,11 @@ final class Engine {
 
     func offer(_ next: FieldWindow, for species: Species) {
         guard tracks[species]!.offer(next), layers.contains(species) else { return }
-        if layers.count > 1 { align() }
+        if layers.count > 1 {
+            let before = window
+            align()
+            if window == before { return }
+        }
         phase = 0
     }
 
@@ -245,7 +249,7 @@ final class Updater {
                 }
             }
             engine.offer(window, for: species)
-            if let shown = track.window { store.prune(before: min(shown.oldest, window.oldest)) }
+            if track.isReady, let shown = track.window { store.prune(before: min(shown.oldest, window.oldest)) }
             if let problem { throw problem }
             set(nil)
             return true

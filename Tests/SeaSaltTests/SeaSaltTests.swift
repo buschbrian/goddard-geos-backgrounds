@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import SaltCore
 import Testing
 @testable import SeaSaltBackground
@@ -352,7 +353,7 @@ private func storm(at column: Float, row: Float, strength: Float, base: Float16 
         none = try make(.dust, "none", [blank, blank])
     }
 
-    func painter() throws -> Painter { try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400) }
+    func painter() throws -> Painter { try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400, format: .bgra8Unorm) }
 
     func path(_ store: FieldStore) -> Engine.Path {
         let motion = MotionCache.compute(store.species.core, store.field(a)!, store.field(b)!)
@@ -392,6 +393,94 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     defer { try? FileManager.default.removeItem(at: t.folder) }
     #expect(t.picture(painter, t.salt, t.dust, pair: (t.a, t.b, 0)) == t.picture(painter, t.salt, t.dust, pair: (t.a, t.a, 0), moving: false))
     #expect(t.picture(painter, t.salt, t.dust, pair: (t.a, t.b, 1)) == t.picture(painter, t.salt, t.dust, pair: (t.b, t.b, 0), moving: false))
+    // The second layer moved between those times.
+    #expect(difference(t.picture(painter, t.none, t.dust, pair: (t.a, t.a, 0), moving: false), t.picture(painter, t.none, t.dust, pair: (t.b, t.b, 0), moving: false)) > 5)
+}
+
+/// Two equal layers cover 1 - (1 - a)(1 - a), so the second adds (1 - a) of what the first added.
+@MainActor @Test func coverageCombinesAsIfIndependent() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try FieldStore(folder: folder)
+    try store.save([Float16](repeating: 0.05, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: step)
+    let painter = try Painter(earth: URL(filePath: "Resources/black-marble-2016.jpg"), widestGlobe: 400, format: .bgra8Unorm)
+    let size = CGSize(width: 400, height: 400), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    /// Mean green in linear light over open ocean at the middle of the globe.
+    func green(opacity: Double, second: Bool) -> Double {
+        let moment = Engine.Moment(phase: 0, longitude: -15, saltOpacity: opacity, pair: (step, step, 0), second: second ? .salt : nil, top: Species.sharedTop)
+        let p = [UInt8](painter.snapshot(moment, store: store, second: second ? store : nil, layout: layout, size: size, scale: 1, labels: nil)!.dataProvider!.data! as Data)
+        let y = 400 - Int(layout.center.y), x = Int(layout.center.x)
+        var sum = 0.0
+        for dy in -15..<15 { for dx in -15..<15 {
+            let c = Double(p[((y + dy) * 400 + x + dx) * 4 + 1]) / 255
+            sum += c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        } }
+        return sum / 900
+    }
+    var color = [Float](repeating: 0, count: 4)
+    salt_color(SALT_LAYER_SEA_SALT, 0.05 * Species.salt.top / Species.sharedTop, &color)
+    let none = green(opacity: 0, second: false), one = green(opacity: 1, second: false), two = green(opacity: 1, second: true)
+    #expect(abs((two - one) / (one - none) - Double(1 - color[3])) < 0.04)
+}
+
+/// Asked directly for two layers at different times, the renderer draws neither.
+@MainActor @Test func theRendererRefusesDifferentTimes() throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    var message = [CChar](repeating: 0, count: 512)
+    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
+    defer { salt_renderer_destroy(renderer) }
+    #expect(salt_renderer_set_earth(renderer, [UInt8](repeating: 20, count: 64 * 32 * 4), 64, 32))
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 100, height: 100, mipmapped: false)
+    d.usage = .renderTarget
+    d.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: d))
+    let cells = [Float16](repeating: 0.3, count: Int(SALT_CELLS))
+    func draw(_ a: Int64, _ b: Int64, opacity: Float = 1) -> [UInt8] {
+        cells.withUnsafeBytes { raw in
+            let field = raw.bindMemory(to: UInt16.self).baseAddress
+            var first = SaltFrame()
+            (first.centerX, first.centerY, first.radius, first.saltOpacity) = (50, 50, 45, opacity)
+            (first.fieldA, first.fieldB, first.idA, first.idB, first.scaleTop) = (field, field, 10, 11, 0.5)
+            var second = first
+            (second.layer, second.idA, second.idB) = (SALT_LAYER_DUST, a, b)
+            withUnsafePointer(to: &second) { first.second = $0; salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &first) }
+            var out = [UInt8](repeating: 0, count: 40_000)
+            texture.getBytes(&out, bytesPerRow: 400, from: MTLRegionMake2D(0, 0, 100, 100), mipmapLevel: 0)
+            return out
+        }
+    }
+    let bare = draw(10, 11, opacity: 0)
+    #expect(draw(10, 11) != bare)
+    #expect(draw(9, 10) == bare && draw(10, 12) == bare)
+}
+
+/// Offline, a look at both layers must not cost the older one the days it has.
+@MainActor @Test func lookingAtBothKeepsAStaleLayersDays() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+    let old = FieldWindow(newest: step), new = FieldWindow(newest: step.advanced(by: 60))
+    for s in salt.missing(in: new) { try salt.save(Data(count: FieldStore.fileSize), for: s) }
+    let engine = Engine(stores: [salt, dust], show: .together)
+    #expect(engine[.salt].window == engine[.dust].window)
+    #expect(dust.missing(in: old).isEmpty)
+    engine.paused = true
+    engine.show = .dust
+    #expect(engine.advance(to: 0).window == old)
+    #expect(dust.missing(in: old).isEmpty)
+}
+
+@MainActor @Test func anOfferThatChangesNothingDoesNotRestartTheLoop() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+    let old = FieldWindow(newest: step)
+    let engine = Engine(stores: [salt, dust], show: .together)
+    dust.prune(before: old.oldest.advanced(by: 8))
+    engine.seek(0.5)
+    engine.offer(FieldWindow(newest: step.advanced(by: 8)), for: .dust)
+    #expect(engine[.salt].window == engine[.dust].window)
+    #expect((engine.phase == 0.5) == (engine.window == old))
 }
 
 /// Fields and motion for a run of steps, swapped order and single views between, must match a renderer that never saw the others.
@@ -409,7 +498,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         Engine.Path(before: i > 0 ? cache.now(steps[i - 1]) : nil, across: cache.now(steps[i]), after: i < 7 ? cache.now(steps[i + 1]) : nil)
     }
     let size = CGSize(width: 200, height: 200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
-    let earth = URL(filePath: "Resources/black-marble-2016.jpg"), shared = try Painter(earth: earth, widestGlobe: 200)
+    let earth = URL(filePath: "Resources/black-marble-2016.jpg"), shared = try Painter(earth: earth, widestGlobe: 200, format: .bgra8Unorm)
     func picture(_ painter: Painter, _ i: Int, swapped: Bool, single: Bool) -> Data {
         let stores = swapped ? [dust, salt] : [salt, dust], paths = (swapped ? motions.reversed() : motions).map { path(i, $0) }
         let moment = Engine.Moment(species: stores[0].species, phase: 0, longitude: 0, saltOpacity: 1, pair: (steps[i], steps[i + 1], 0.5), path: paths[0],
@@ -418,12 +507,12 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
     for i in 0..<8 {
         for (swapped, single) in [(false, false), (true, false), (i % 2 == 0, true), (false, false)] {
-            #expect(picture(shared, i, swapped: swapped, single: single) == picture(try Painter(earth: earth, widestGlobe: 200), i, swapped: swapped, single: single))
+            #expect(picture(shared, i, swapped: swapped, single: single) == picture(try Painter(earth: earth, widestGlobe: 200, format: .bgra8Unorm), i, swapped: swapped, single: single))
         }
     }
 }
 
-/// The renderer refuses two layers whose times differ, or where one has no field, and draws neither.
+/// Where one layer has no field, the renderer draws neither.
 @MainActor @Test func aLayerWithoutItsFieldHidesBoth() throws {
     let t = try Together(), painter = try t.painter()
     defer { try? FileManager.default.removeItem(at: t.folder) }

@@ -113,6 +113,7 @@ final class PanelsLayer: CALayer {
             column.line.isHidden = i >= species.count
             guard i < species.count else { column.marker.isHidden = true; continue }
             column.name.string = isShared ? species[i].name : ""
+            column.name.foregroundColor = species[i].color(at: 0.85, alpha: 1)
             column.line.strokeColor = species[i].color(at: 0.85, alpha: 0.9)
             column.marker.backgroundColor = species[i].color(at: 1, alpha: 1)
         }
@@ -155,7 +156,7 @@ final class PanelsLayer: CALayer {
             range.string = ""
             return
         }
-        range.string = String(format: "%.4f to %.4f", low, high)
+        range.string = (species.count > 1 ? "Both " : "") + String(format: "%.4f to %.4f", low, high)
         func point(_ i: Int, _ v: Float) -> CGPoint {
             let y = high > low ? CGFloat((v - low) / (high - low)) : 0.5
             return CGPoint(x: Self.sparkline.width * CGFloat(i) / CGFloat(FieldWindow.count - 1), y: 2 + y * (Self.sparkline.height - 4))

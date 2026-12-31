@@ -22,7 +22,8 @@ final class Track {
     static let holesAllowed = 4
 
     /// Enough fields on disk to take a turn.
-    var isReady: Bool { (pending ?? window).map { store.missing(in: $0).count <= Self.holesAllowed } ?? false }
+    var isReady: Bool { (pending ?? window).map(isNearlyWhole) ?? false }
+    private func isNearlyWhole(_ window: FieldWindow) -> Bool { store.missing(in: window).count <= Self.holesAllowed }
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn. True if it is shown at once.
     func offer(_ next: FieldWindow) -> Bool {
@@ -39,7 +40,11 @@ final class Track {
 
     /// Only while nothing of this layer is on screen.
     func takePending() {
-        guard let next = pending else { return }
+        guard let next = pending else {
+            // Beside another layer it may have moved to days it has not loaded. Alone, it shows what it has.
+            if !isReady, let best = store.bestWindow, isNearlyWhole(best) { window = best }
+            return
+        }
         window = next
         pending = nil
         store.prune(before: next.oldest)
@@ -52,7 +57,8 @@ final class Track {
     func show(_ next: FieldWindow) {
         window = next
         if let pending, pending.newest <= next.newest { self.pending = nil }
-        store.prune(before: next.oldest)
+        // Older days stay until the new ones are here.
+        if isNearlyWhole(next) { store.prune(before: next.oldest) }
     }
 
     func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
