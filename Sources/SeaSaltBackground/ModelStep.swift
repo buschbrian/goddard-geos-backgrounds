@@ -1,19 +1,25 @@
 import Foundation
 
-/// One 3-hourly GEOS-FP average, named by its center time (01:30, 04:30 ... 22:30 UTC).
+/// One 3-hourly GEOS-FP field, named by its time: the center of an average (01:30, 04:30 ... 22:30 UTC),
+/// or an instant (00:00, 03:00 ... 21:00 UTC). A layer's steps all share one offset.
 struct ModelStep: Hashable, Comparable, Strideable {
     static let seconds = 10_800
     let index: Int
 
-    init(index: Int) { self.index = index }
+    let offset: Int
 
-    init?(date: Date) {
-        let offset = Int(date.timeIntervalSince1970.rounded()) - Self.seconds / 2
-        guard offset % Self.seconds == 0 else { return nil }
-        index = offset / Self.seconds
+    init(index: Int, offset: Int = Self.seconds / 2) {
+        self.index = index
+        self.offset = offset
     }
 
-    var date: Date { Date(timeIntervalSince1970: Double(index * Self.seconds + Self.seconds / 2)) }
+    init?(date: Date, offset: Int = Self.seconds / 2) {
+        let since = Int(date.timeIntervalSince1970.rounded()) - offset
+        guard since % Self.seconds == 0 else { return nil }
+        self.init(index: since / Self.seconds, offset: offset)
+    }
+
+    var date: Date { Date(timeIntervalSince1970: Double(index * Self.seconds + offset)) }
 
     /// The server counts days from year 1 with GrADS's calendar, one day ahead of the usual count.
     var serverDays: Double { date.timeIntervalSince1970 / 86_400 + 719_164 }
@@ -24,11 +30,12 @@ struct ModelStep: Hashable, Comparable, Strideable {
 
     static func < (a: Self, b: Self) -> Bool { a.index < b.index }
     func distance(to other: Self) -> Int { other.index - index }
-    func advanced(by n: Int) -> Self { Self(index: index + n) }
+    func advanced(by n: Int) -> Self { Self(index: index + n, offset: offset) }
 
     // Fixed after creation, so downloads and drawing can share them across threads.
     static let fileFormat = format("yyyyMMdd_HHmm")
     static let catalogFormat = format("HH:mm'z'ddMMMyyyy")
+    static let catalogHourFormat = format("HH'z'ddMMMyyyy")   // the server drops zero minutes
     private static let labelFormat = format("d MMM yyyy  HH:mm 'UTC'")
     private static let dayFormat = format("d MMM")
 

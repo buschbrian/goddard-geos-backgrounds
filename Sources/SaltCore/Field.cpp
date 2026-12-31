@@ -39,7 +39,7 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
     for (size_t i = 0; i < SALT_CELLS; ++i, p += 4) {
         const float value = std::bit_cast<float>(be32(p));
         // The model's missing value is 1e15. A field with any hole is rejected, not patched.
-        if (!std::isfinite(value) || value < 0.0f || value > 50.0f) return SALT_DECODE_BAD_VALUE;
+        if (!std::isfinite(value) || value < 0.0f || value > layerInfo(layer).limit) return SALT_DECODE_BAD_VALUE;
         const __fp16 half = static_cast<__fp16>(value);
         std::memcpy(halfOut + i, &half, 2);
     }
@@ -47,14 +47,22 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
     return SALT_DECODE_OK;
 }
 
-float salt_scale_position(SaltLayer layer, float opticalDepth) {
-    return std::sqrt(std::clamp(opticalDepth / layerInfo(layer).scaleTop, 0.0f, 1.0f));
+float salt_scale_position(SaltLayer layer, float value) {
+    const Layer &info = layerInfo(layer);
+    const float t = std::clamp((value - info.scaleBottom) / (info.scaleTop - info.scaleBottom), 0.0f, 1.0f);
+    return info.linear ? t : std::sqrt(t);
 }
 
-void salt_color(SaltLayer layer, float opticalDepth, float rgbaOut[4]) {
+float salt_scale_value(SaltLayer layer, float position) {
+    const Layer &info = layerInfo(layer);
+    const float t = info.linear ? position : position * position;
+    return info.scaleBottom + (info.scaleTop - info.scaleBottom) * t;
+}
+
+void salt_color(SaltLayer layer, float value, float rgbaOut[4]) {
     constexpr int last = 5;
     const auto &stops = layerInfo(layer).stops;
-    const float t = salt_scale_position(layer, opticalDepth) * last;
+    const float t = salt_scale_position(layer, value) * last;
     const int i = std::min(int(t), last - 1);
     const float f = t - float(i);
     // A curve through the evenly spaced stops. Straight segments show as contour lines in smooth fields.

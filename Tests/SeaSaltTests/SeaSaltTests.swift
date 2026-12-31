@@ -5,6 +5,9 @@ import Testing
 
 private let step = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-15T13:30:00Z")!)!
 
+/// The same hour on the layer's own time grid.
+private func own(_ species: Species) -> ModelStep { ModelStep(index: step.index, offset: species.timeOffset) }
+
 private func reply(_ species: Species = .salt, days: Double = step.serverDays, change: (inout [Float]) -> Void = { _ in }) -> Data {
     var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 }
     change(&values)
@@ -245,9 +248,12 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 
 @Test func eachLayerHasItsOwnScale() throws {
     for species in Species.allCases {
-        #expect(species.ticks.first == 0 && species.ticks.last == species.top && species.ticks == species.ticks.sorted())
-        #expect(salt_scale_position(species.core, species.top) == 1)
-        _ = try NASAFeed.decode(reply(species), of: species, expecting: step)
+        #expect(species.ticks.first == species.bottom && species.ticks.last == species.top && species.ticks == species.ticks.sorted())
+        #expect(salt_scale_position(species.core, species.top) == 1 && salt_scale_position(species.core, species.bottom) == 0)
+        for position in [Float(0), 0.25, 0.7, 1] {
+            #expect(abs(salt_scale_position(species.core, salt_scale_value(species.core, position)) - position) < 1e-6)
+        }
+        _ = try NASAFeed.decode(reply(species, days: own(species).serverDays), of: species, expecting: own(species))
     }
     // A reply with another variable is refused.
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.salt), of: .dust, expecting: step) }
@@ -256,7 +262,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 @MainActor private func filled(_ species: Species, in folder: URL, value: Float16 = 0.1) throws -> FieldStore {
     let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
     let field = [Float16](repeating: value, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
-    for s in FieldWindow(newest: step).steps { try store.save(field, for: s) }
+    for s in FieldWindow(newest: own(species)).steps { try store.save(field, for: s) }
     return store
 }
 
@@ -311,4 +317,50 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let shared = try Painter(earth: earth, widestGlobe: 200), alone = try Painter(earth: earth, widestGlobe: 200)
     _ = picture(shared, salt)
     #expect(picture(shared, dust) == picture(alone, dust))
+}
+
+@MainActor @Test func vaporKeepsItsOwnTimeGrid() throws {
+    let noon = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-15T12:00:00Z")!, offset: Species.vapor.timeOffset)!
+    #expect(noon.fileName == "20261215_1200.f16" && noon.advanced(by: 1).fileName == "20261215_1500.f16")
+    #expect(noon.serverDays == 739966.5)
+    #expect(ModelStep(date: noon.date) == nil && ModelStep(date: step.date, offset: 0) == nil)
+    let url = URL(filePath: "/x/20261215_1200.f16")
+    #expect(FieldStore.step(for: url, offset: 0) == noon && FieldStore.step(for: url) == nil)
+    let w = FieldWindow(newest: noon)
+    #expect(w.steps.count == 136 && w.oldest.offset == 0 && w.bracket(at: 1).b == noon)
+
+    // The server writes whole hours without minutes, and other hours with them.
+    func das(_ start: String, _ size: Int) -> String {
+        "Attributes {\n    time {\n        String grads_size \"\(size)\";\n        String grads_min \"\(start)\";\n        String grads_step \"180mn\";\n    }\n}"
+    }
+    let catalog = try Catalog(das: das("00z01dec2017", 26540), offset: 0)
+    #expect(catalog.newest.label == "31 Dec 2026  09:00 UTC")
+    #expect(try Catalog(das: das("03:00z01dec2017", 1), offset: 0).first.fileName == "20171201_0300.f16")
+    #expect(throws: FeedError.self) { try Catalog(das: das("00z01dec2017", 5)) }
+    #expect(throws: FeedError.self) { try Catalog(das: das("01:30z01dec2017", 5), offset: 0) }
+    #expect(Species.salt.collection == "tavg3_2d_aer_Nx" && Species.vapor.collection == "inst3_2d_asm_Nx")
+
+    // A field from the 3-hour average's time is refused.
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.vapor, days: step.serverDays), of: .vapor, expecting: noon) }
+}
+
+@Test func eachLayerHasItsOwnLimit() throws {
+    func decode(_ species: Species, _ value: Float) throws -> Data {
+        try NASAFeed.decode(reply(species, days: own(species).serverDays) { $0[7] = value }, of: species, expecting: own(species))
+    }
+    let field = try decode(.vapor, 83.77)
+    #expect(abs(Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] }) - 83.77) <= 0.032)
+    #expect(throws: FeedError.self) { try decode(.vapor, 121) }
+    #expect(throws: FeedError.self) { try decode(.salt, 51) }
+    #expect(salt_scale_position(SALT_LAYER_WATER_VAPOR, 10) == 0)
+    #expect(abs(salt_scale_position(SALT_LAYER_WATER_VAPOR, 42.5) - 0.5) < 1e-6)
+    var clear = [Float](repeating: 9, count: 4)
+    salt_color(SALT_LAYER_WATER_VAPOR, 15, &clear)
+    #expect(clear[3] == 0)
+}
+
+@Test func vaporWordingIsNotAboutAerosols() {
+    let v = Species.vapor
+    let words = ([v.title, v.scaleNote, v.variableNote, v.measure.label, v.measure.value, v.cadence, v.collection] + v.method).joined(separator: " ").lowercased()
+    for word in ["aerosol", "optical", "550", "salt", "dust"] { #expect(!words.contains(word), "\(word)") }
 }

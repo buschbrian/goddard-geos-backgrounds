@@ -4,7 +4,8 @@ import SaltCore
 /// Upper left: what the data is. Above the color scale: numbers computed from the fields on screen.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer()
-    private var mean, peak, place, share, range, variable, assimilates: CATextLayer!
+    private var mean, peak, place, share, range, variable, collection, measure, measured, cadence, shareName: CATextLayer!
+    private var method: [CATextLayer] = []
     private let line = CAShapeLayer(), marker = CALayer()
     private var drawn: (species: Species, step: ModelStep, window: FieldWindow, revision: Int)?
     private static let sparkline = CGRect(x: 0, y: 22, width: Layout.labelWidth, height: 36)
@@ -37,31 +38,30 @@ final class PanelsLayer: CALayer {
         _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 240, y: 17, size: 13, weight: .medium, alpha: 0.92)
         _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 240, y: 35, size: 11, alpha: 0.78)
         rule(in: data, height: 240, y: 55)
-        let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", ""),
-                    ("Wavelength", "550 nm"), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
-                    ("Cadence", "3-hourly time averages"), ("Window", "136 fields, 17 days")]
+        let rows = [("Collection", ""), ("Variable", ""),
+                    ("", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
+                    ("Cadence", ""), ("Window", "136 fields, 17 days")]
+        var names: [CATextLayer] = [], values: [CATextLayer] = []
         for (i, row) in rows.enumerated() {
             let y = 62 + CGFloat(i) * 17
-            _ = text(row.0, in: data, height: 240, y: y, alpha: 0.72)
-            let value = text(row.1, in: data, height: 240, y: y, x: 80)
-            if row.0 == "Variable" { variable = value }
+            names.append(text(row.0, in: data, height: 240, y: y, alpha: 0.72))
+            values.append(text(row.1, in: data, height: 240, y: y, x: 80))
         }
+        (collection, variable, measure, measured, cadence) = (values[0], values[1], names[2], values[2], values[4])
         rule(in: data, height: 240, y: 169)
         heading("HOW IT IS MADE", in: data, height: 240, y: 177)
-        for (i, s) in ["Weather: hybrid 4D-EnVar data assimilation", "Aerosols: GOCART-2G module, ~12.5 km model grid",
-                       ""].enumerated() {
-            assimilates = text(s, in: data, height: 240, y: 194 + CGFloat(i) * 15, size: 11, alpha: 0.82)
-        }
+        method = (0..<3).map { text("", in: data, height: 240, y: 194 + CGFloat($0) * 15, size: 11, alpha: 0.82) }
 
         heading("THIS FIELD", in: statistics, height: 190, y: 0)
         func value(_ name: String, y: CGFloat, size: CGFloat = 13) -> CATextLayer {
-            _ = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
+            let label = text(name, in: statistics, height: 190, y: y + size - 11, alpha: 0.72)
+            if name.isEmpty { shareName = label }
             return text("", in: statistics, height: 190, y: y, x: 100, size: size, weight: .medium, alpha: 0.94, align: .right)
         }
         mean = value("Global mean", y: 17)
         peak = value("Maximum", y: 36)
         place = value("Maximum at", y: 55, size: 11)
-        share = value("Globe above 0.1", y: 72)
+        share = value("", y: 72)
         rule(in: statistics, height: 190, y: 98)
         heading("GLOBAL MEAN, 17 DAYS", in: statistics, height: 190, y: 106)
         range = text("", in: statistics, height: 190, y: 106, x: 150, size: 11, alpha: 0.78, align: .right)
@@ -94,8 +94,12 @@ final class PanelsLayer: CALayer {
     private func show(_ species: Species) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        variable.string = "\(species.variable.uppercased()), \(species.name.lowercased()) optical depth"
-        assimilates.string = "Assimilates total aerosol depth, not \(species.rawValue) alone"
+        collection.string = species.collection
+        variable.string = species.variableNote
+        (measure.string, measured.string) = (species.measure.label, species.measure.value)
+        cadence.string = species.cadence
+        for (line, words) in zip(method, species.method) { line.string = words }
+        shareName.string = "Globe above " + String(format: "%g", species.shareLevel) + (species == .vapor ? " kg/m²" : "")
         line.strokeColor = species.color(at: 0.85, alpha: 0.9)
         marker.backgroundColor = species.color(at: 1, alpha: 1)
         CATransaction.commit()
@@ -116,8 +120,8 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let now = stats.values[step]
-        mean.string = now.map { String(format: "%.4f", $0.mean) } ?? "—"
-        peak.string = now.map { String(format: "%.3f", $0.max) } ?? "—"
+        mean.string = now.map { moment.species.mean($0.mean) } ?? "—"
+        peak.string = now.map { moment.species.peak($0.max) } ?? "—"
         place.string = now.map {
             String(format: "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
                    abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
@@ -132,7 +136,7 @@ final class PanelsLayer: CALayer {
             range.string = ""
             return
         }
-        range.string = String(format: "%.4f to %.4f", low, high)
+        range.string = "\(moment.species.mean(low)) to \(moment.species.mean(high))"
         func point(_ i: Int, _ v: Float) -> CGPoint {
             let y = high > low ? CGFloat((v - low) / (high - low)) : 0.5
             return CGPoint(x: Self.sparkline.width * CGFloat(i) / CGFloat(FieldWindow.count - 1), y: 2 + y * (Self.sparkline.height - 4))

@@ -65,7 +65,7 @@ final class Engine {
     private var next: Species {
         let turns = show.species
         guard let i = turns.firstIndex(of: species) else { return species }
-        return (1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]!.isReady } ?? species
+        return (1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]?.isReady ?? false } ?? species
     }
 
     /// Only while the layer on screen is invisible.
@@ -176,7 +176,7 @@ final class Updater {
     private func update(_ species: Species) async -> Bool {
         let track = engine[species], store = track.store
         do {
-            let catalog = try await NASAFeed.catalog()
+            let catalog = try await NASAFeed.catalog(of: species)
             let window = FieldWindow(newest: catalog.newest)
             // With nothing worth showing yet, switch now and fill in as fields arrive.
             if track.window.map({ store.missing(in: $0).count > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }

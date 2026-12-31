@@ -14,13 +14,13 @@ struct Catalog: Equatable {
     let count: Int
     var newest: ModelStep { first.advanced(by: count - 1) }
 
-    init(das: String) throws {
+    init(das: String, offset: Int = ModelStep.seconds / 2) throws {
         guard let block = das.firstMatch(of: /\n\s*time \{(.*?)\}/.dotMatchesNewlines())?.1,
               let size = block.firstMatch(of: /grads_size "(\d+)"/).flatMap({ Int($0.1) }), size > 0,
-              let start = block.firstMatch(of: /grads_min "(\w+:\w+)"/)?.1,
+              let start = block.firstMatch(of: /grads_min "([\w:]+)"/).map({ String($0.1) }),
               block.contains("grads_step \"180mn\""),
-              let date = ModelStep.catalogFormat.date(from: String(start)),
-              let first = ModelStep(date: date)
+              let date = (start.contains(":") ? ModelStep.catalogFormat : ModelStep.catalogHourFormat).date(from: start),
+              let first = ModelStep(date: date, offset: offset)
         else { throw FeedError.badReply("NASA's catalog page has changed") }
         self.first = first
         count = size
@@ -28,7 +28,9 @@ struct Catalog: Equatable {
 }
 
 struct NASAFeed {
-    static let base = "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/tavg3_2d_aer_Nx"
+    static func base(_ species: Species) -> String {
+        "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
+    }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -49,8 +51,8 @@ struct NASAFeed {
         return data
     }
 
-    static func catalog() async throws -> Catalog {
-        try Catalog(das: String(decoding: await get(base + ".das", timeout: 25), as: UTF8.self))
+    static func catalog(of species: Species) async throws -> Catalog {
+        try Catalog(das: String(decoding: await get(base(species) + ".das", timeout: 25), as: UTF8.self), offset: species.timeOffset)
     }
 
     static func field(_ step: ModelStep, of species: Species, in catalog: Catalog) async throws -> Data {
@@ -58,7 +60,7 @@ struct NASAFeed {
         guard (0..<catalog.count).contains(t) else { throw FeedError.badReply("\(step.label) is not on the server") }
         let query = "?\(species.variable)[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
-        return try decode(await get(base + ".dods" + query), of: species, expecting: step)
+        return try decode(await get(base(species) + ".dods" + query), of: species, expecting: step)
     }
 
     /// Rejects a field unless its grid, values and own timestamp are all as expected.

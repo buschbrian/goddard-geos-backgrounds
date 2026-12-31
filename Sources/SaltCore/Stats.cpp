@@ -4,7 +4,9 @@
 #include <cstring>
 #include <numbers>
 
-void salt_stats(const uint16_t *field, SaltStats *out) {
+void salt_stats(const uint16_t *field, SaltStats *out) { salt_stats_above(field, 0.1f, out); }
+
+void salt_stats_above(const uint16_t *field, float level, SaltStats *out) {
     double sum = 0, above = 0, weights = 0;
     float max = -1;
     size_t at = 0;
@@ -18,7 +20,7 @@ void salt_stats(const uint16_t *field, SaltStats *out) {
             std::memcpy(&half, field + i, 2);
             const float value = half;
             rowSum += value;
-            rowAbove += value > 0.1f;
+            rowAbove += value > level;
             if (value > max) { max = value; at = i; }
         }
         sum += weight * rowSum;

@@ -53,7 +53,6 @@ final class LabelsLayer: CALayer {
         style(note, 11, .regular, 0.72, .left)
         style(title, 12, .medium, 0.9, .left)
         style(scaleNote, 11, .regular, 0.72, .left)
-        scaleNote.string = "Fixed square-root scale, optical depth at 550 nm"
         addSublayer(sources)
         for (i, line) in (["SOURCES"] + Self.shownCredit).enumerated() {
             let t = CATextLayer.label(size: 11, weight: i == 0 ? .semibold : .regular, alpha: 0.72, align: .left, scale: pixelsPerPoint)
@@ -77,7 +76,8 @@ final class LabelsLayer: CALayer {
     /// The title, colors and tick marks of one layer.
     private func show(_ species: Species) {
         self.species = species
-        title.string = "\(species.name) aerosol optical depth (dimensionless)"
+        title.string = species.title
+        scaleNote.string = species.scaleNote
         fill.backgroundColor = species.color(at: 0.8, alpha: 0.75)
         knob.backgroundColor = species.color(at: 1, alpha: 1)
 
@@ -88,7 +88,7 @@ final class LabelsLayer: CALayer {
         bar.colors = (0...stops).map { i -> CGColor in
             let t = Float(i) / Float(stops)
             var c = [Float](repeating: 0, count: 4)
-            salt_color(species.core, species.top * t * t, &c)
+            salt_color(species.core, salt_scale_value(species.core, t), &c)
             let under: [Float] = [0.04, 0.05, 0.11]
             let mixed = (0..<3).map { k in CGFloat(encoded(linear(under[k]) * (1 - c[3]) + linear(c[k]) * c[3])) }
             return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
@@ -101,7 +101,7 @@ final class LabelsLayer: CALayer {
         ticks = species.ticks.map { value in
             let line = CALayer()
             line.backgroundColor = CGColor(srgbRed: 0.9, green: 0.95, blue: 1, alpha: 0.5)
-            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == 0 ? .left : value == species.top ? .right : .center, scale: pixelsPerPoint)
+            let text = CATextLayer.label(size: 11, weight: .regular, alpha: 0.8, align: value == species.bottom ? .left : value == species.top ? .right : .center, scale: pixelsPerPoint)
             text.string = String(format: "%g", value) + (value == species.top ? "+" : "")
             addSublayer(line)
             addSublayer(text)
@@ -143,7 +143,7 @@ final class LabelsLayer: CALayer {
         for (value, line, text) in ticks {
             let x = r.minX + r.width * CGFloat(salt_scale_position(species?.core ?? SALT_LAYER_SEA_SALT, value))
             line.frame = CGRect(x: min(max(x - 0.5, r.minX), r.maxX - 1), y: r.minY + 30, width: 1, height: 4)
-            let left = value == 0 ? r.minX : value == species?.top ? r.maxX - 40 : x - 20
+            let left = value == species?.bottom ? r.minX : value == species?.top ? r.maxX - 40 : x - 20
             text.frame = CGRect(x: left, y: r.minY + 15, width: 40, height: 15)
         }
         CATransaction.commit()
