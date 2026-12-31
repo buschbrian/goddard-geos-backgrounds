@@ -86,10 +86,12 @@ final class FieldStore {
     }
 
     static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
-        guard url.pathExtension == "f16",
-              let date = ModelStep.fileFormat.date(from: url.deletingPathExtension().lastPathComponent)
-        else { return nil }
-        return ModelStep(date: date, offset: offset)
+        // Not with DateFormatter, which takes most of the app's start for the 136 names of each layer.
+        let name = url.lastPathComponent
+        var time = tm()
+        guard name.utf8.count == 17, name.hasSuffix(".f16"), strptime(name, "%Y%m%d_%H%M", &time) != nil else { return nil }
+        let step = ModelStep(date: Date(timeIntervalSince1970: Double(timegm(&time))), offset: offset)
+        return step?.fileName == name ? step : nil
     }
 
     func save(_ field: Data, for step: ModelStep) throws {
