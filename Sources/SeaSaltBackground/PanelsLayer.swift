@@ -35,7 +35,7 @@ final class PanelsLayer: CALayer {
 
         heading("THE DATA", in: data, height: 232, y: 0)
         _ = text("GEOS Forward Processing (GEOS-FP)", in: data, height: 232, y: 17, size: 13, weight: .medium, alpha: 0.92)
-        _ = text("NASA GMAO near-real-time assimilation system", in: data, height: 232, y: 35, size: 10, alpha: 0.62)
+        _ = text("NASA Goddard · Global Modeling and Assimilation Office", in: data, height: 232, y: 35, size: 10, alpha: 0.62)
         rule(in: data, height: 232, y: 55)
         let rows = [("Collection", "tavg3_2d_aer_Nx"), ("Variable", "SSEXTTAU, sea salt optical depth"),
                     ("Wavelength", "550 nm"), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
