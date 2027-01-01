@@ -125,15 +125,14 @@ final class LabelsLayer: CALayer {
     private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat, look: Style
     private var theme: Theme { look.theme }
-    /// The land outline also comes from the picture of the lights.
-    private static func earthCredit(_ look: Style) -> String { look.theme != .day && look.globe == .lights ? "Lights" : "Land" }
+    private static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Earth Observatory" : "Land: Natural Earth" }
     private static let estimate = "Model output. Between fields it is an estimate."
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
         "GEOS-FP: NASA Goddard Space Flight Center,",
         "Global Modeling and Assimilation Office",
-        "\(earthCredit(look)): NASA Earth Observatory, Black Marble",
+        earthCredit(look) + (look.showsLights ? ", Black Marble" : ", public domain"),
         "This app is not made or endorsed by NASA",
     ] }
 
@@ -370,7 +369,7 @@ final class LabelsLayer: CALayer {
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
-            credit.say("GEOS-FP: NASA Goddard · \(Self.earthCredit(look)): NASA Earth Observatory")
+            credit.say("GEOS-FP: NASA Goddard · \(Self.earthCredit(look))")
             let isBeside = moment.isWaiting && layout?.flanks != nil
             tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : Self.estimate)
         }

@@ -31,6 +31,14 @@ final class HomeCache {
 
     init(store: FieldStore) { self.store = store }
 
+    /// The field is no longer here. What comes in its place is read again.
+    func forget(_ id: FieldID) {
+        (last, forecasts[id]) = (nil, nil)
+        if id.run == nil { values[id.step] = nil }
+        asked.remove(id)
+        revision += 1
+    }
+
     nonisolated static func value(in file: URL, of species: Species, at cell: GridCell) -> Float? {
         guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
         return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
@@ -92,7 +100,6 @@ extension Engine {
     func homeNote(_ moment: Moment, at home: Place) -> PlacesLayer.Note? {
         guard !moment.isWaiting, let window = moment.window else { return nil }
         let id = window.shown(at: moment.phase), cell = GridCell(home), layers = moment.layers
-        homeCell = cell
         let numbers = layers.map { layer in
             let cache = self[layer].home
             cache.prepare(window, at: cell)

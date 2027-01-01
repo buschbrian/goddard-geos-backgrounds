@@ -94,6 +94,10 @@ final class Track {
         motions = MotionCache(store: store)
         window = store.bestWindow
         window = window.map(complete)
+        store.onLoss = { [weak self] id in
+            self?.statistics.forget(id)
+            self?.home.forget(id)
+        }
     }
 
     /// A few fields that keep failing may fade out. They must not hold back everything newer.

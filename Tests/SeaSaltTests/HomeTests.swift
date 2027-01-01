@@ -135,11 +135,31 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+/// What was read from a field goes with it, and is read again from the one that replaces it.
+@MainActor @Test func aFieldLostAfterItWasReadLeavesNothingBehind() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true), track = engine[.salt], window = try #require(engine.window)
+        let step = window.oldest.advanced(by: 50), cell = GridCell(home)
+        track.statistics.computeNow(window)
+        track.home.computeNow(window, at: cell)
+        #expect(track.home.values.count == 240 && track.statistics.values.count == 240)
+        for id in [FieldID(step: step), window.forecast[3]] {
+            #expect(track.home.value(id) != nil && track.statistics.value(id) != nil)
+            try field(.nan).write(to: try #require(track.store.file(id)))
+            track.store.recheck(id)
+            #expect(track.home.value(id) == nil && track.statistics.value(id) == nil && track.home.values.count == 239)
+        }
+        try track.store.save(field(0.5), for: step)
+        track.home.prepare(window, at: cell)
+        try await read(track.home) { track.home.values[step] == 0.5 }
+    }
+}
+
 /// So its first picture says the value, not that there is none.
 @MainActor @Test func theNextLayersValuesAreReadBeforeItShows() async throws {
     try await inFolder { folder in
         let engine = Engine(stores: [try store(.salt, in: folder), try store(.dust, in: folder)], show: .salt)
-        _ = engine.homeNote(engine.advance(to: 0), at: home)
+        engine.homeCell = GridCell(home)
         engine.show = .dust
         #expect(engine.layers == [.salt])
         try await read(engine[.dust].home) { engine[.dust].home.values.count == 240 }
@@ -217,13 +237,14 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: tilt), own: [home], cities: .standard)
         places.place(Layout(size: CGSize(width: 1800, height: 1169), free: CGRect(x: 0, y: 70, width: 1800, height: 1065)))
         places.note = .init(text: "0.001", widest: "0.250", strength: 1)
-        places.update(longitude: home.longitude, view: Flight.View(place: home))
+        for time in [-2, -1.5, -1] { places.update(longitude: home.longitude, view: Flight.View(place: home), at: time) }
         #expect(city(places).contains { $0.contents != nil && abs($0.position.y - places.shown[0].box.minY) < 14 && $0.opacity == 1 } && places.shown[0].name == home.name, "\(tilt)")
         #expect(places.shown[0].box.height > 30, "the name and the value")
         // On the way back the name fades where it stands, with its value.
-        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: 0)
-        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: 0.02)
-        #expect(places.shown.first { $0.name == home.name }.map { $0.box.height > 30 } ?? true)
+        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: -0.98)
+        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: -0.96)
+        let leaving = places.shown.first { $0.name == home.name }
+        #expect(leaving.map { $0.box.height > 30 && $0.opacity > 0 && $0.opacity < 1 } ?? false, "\(tilt): \(String(describing: leaving))")
     }
 }
 

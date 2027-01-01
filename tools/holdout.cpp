@@ -72,6 +72,7 @@ int main(int count, char **paths) {
         FILE *file = fopen(paths[i], "rb");
         if (!file || fread(f.data(), 2, SALT_CELLS, file) != SALT_CELLS) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
         fclose(file);
+        if (!salt_field_is_valid(layer, f.data())) { fprintf(stderr, "%s is damaged\n", paths[i]); return 1; }
         steps.push_back(stepOf(paths[i]));
         if (steps.back() < 0 || (steps.size() > 1 && steps.back() <= steps[steps.size() - 2])) { fprintf(stderr, "%s is out of order\n", paths[i]); return 1; }
         fields.push_back(std::move(f));
