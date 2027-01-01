@@ -3,6 +3,7 @@
 #include "Arrangement.h"
 #include "Engine.h"
 #include "Look.h"
+#include "Place.h"
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -19,4 +20,5 @@ struct ScreenState {
     double radius = 0;        // logical pixels. From Layout
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     std::optional<QString> status;
+    std::vector<Place> ownCities;
 };

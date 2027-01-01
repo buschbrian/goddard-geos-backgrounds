@@ -1,0 +1,149 @@
+// The cases of PlacesTests.swift, and what the item does with them.
+#include "Layout.h"
+#include "NameArt.h"
+#include "Names.h"
+#include <QGuiApplication>
+#include <QSet>
+#include <QTest>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+/// A screen as the desktop has it: the globe clear of a bar above and below, in text points.
+struct Frame {
+    Layout layout;
+    QPointF center;
+    double radius;
+    explicit Frame(QSizeF size) : layout(size, {0, 34, size.width(), size.height() - 104}), center(layout.center / layout.zoom), radius(layout.radius / layout.zoom) {}
+};
+const QSizeF sizes[] = {{1280, 800}, {1800, 1169}, {3440, 1440}};
+
+struct Cities {
+    Frame globe;
+    double latitude;
+    NameArt art{13, QFont::Medium};
+    std::vector<City> list;
+    std::vector<double> widths;
+    Cities(const Frame &globe, Tilt tilt, const std::vector<Place> &own = {}) : globe(globe), latitude(Look{.tilt = tilt}.latitude()), list(citiesWith(own))
+    {
+        for (const City &city : list) widths.push_back(art.width(city.name));
+    }
+    std::vector<Shown> at(double longitude, const std::vector<Shown> &events = {}) const
+    {
+        return placeCities(list, Sight(globe.center, globe.radius, longitude, latitude), globe.center, globe.radius, widths, art.height(), events);
+    }
+};
+const Shown *find(const std::vector<Shown> &all, const QString &name)
+{
+    const auto it = std::find_if(all.begin(), all.end(), [&](const Shown &s) { return s.name == name; });
+    return it == all.end() ? nullptr : &*it;
+}
+double luminance(const QColor &c)
+{
+    auto light = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * light(c.redF()) + 0.7152 * light(c.greenF()) + 0.0722 * light(c.blueF());
+}
+}
+
+class PlacesTests : public QObject {
+    Q_OBJECT
+private slots:
+    /// From every side and latitude there are a few names, none meet, and all stay on the globe.
+    void cityNamesStayApartAndOnTheGlobe()
+    {
+        for (const QSizeF &size : sizes)
+            for (Tilt tilt : {Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic}) {
+                const Cities cities(Frame(size), tilt);
+                for (int longitude = 0; longitude < 360; longitude += 3) {
+                    const auto all = cities.at(longitude);
+                    const QString where = QString("tilt %1 longitude %2 width %3").arg(int(tilt)).arg(longitude).arg(size.width());
+                    QVERIFY2(std::count_if(all.begin(), all.end(), [](const Shown &s) { return s.opacity > 0.9; }) >= 2, qPrintable(where));
+                    for (size_t i = 0; i < all.size(); ++i) {
+                        const QRectF &a = all[i].box;
+                        for (const QPointF &corner : {a.topLeft(), a.topRight(), a.bottomLeft(), a.bottomRight()})
+                            QVERIFY2(QLineF(corner, cities.globe.center).length() < cities.globe.radius, qPrintable(all[i].name + " at " + where));
+                        for (size_t j = i + 1; j < all.size(); ++j)
+                            if (all[i].opacity > 0.3 && all[j].opacity > 0.3)
+                                QVERIFY2(!a.intersects(all[j].box), qPrintable(all[i].name + " and " + all[j].name + " at " + where));
+                    }
+                }
+            }
+    }
+
+    /// Names fade as the globe turns. At the Fast speed a frame turns it by a tenth of a degree.
+    void cityNamesNeverBlink()
+    {
+        const Cities cities(Frame(sizes[1]), Tilt::South);
+        QHash<QString, double> before;
+        for (int i = 0; i <= 3600; ++i) {
+            QHash<QString, double> now;
+            for (const Shown &s : cities.at(i / 10.0)) now[s.name] = s.opacity;
+            if (i > 0) {
+                QSet<QString> names(before.keyBegin(), before.keyEnd());
+                names.unite(QSet<QString>(now.keyBegin(), now.keyEnd()));
+                for (const QString &name : names)
+                    QVERIFY2(std::abs(before.value(name) - now.value(name)) < 0.35, qPrintable(QString("%1 at %2").arg(name).arg(i / 10.0)));
+            }
+            before = now;
+        }
+        QVERIFY(before.size() > 3);
+    }
+
+    /// A dot is where the shader draws that place, and a reported event has the room it needs.
+    void aCityIsWhereItIsAndGivesWayToEvents()
+    {
+        const Cities cities(Frame(sizes[1]), Tilt::Equator);
+        const auto all = cities.at(36.81);
+        const Shown *nairobi = find(all, "Nairobi");
+        QVERIFY(nairobi);
+        QVERIFY(std::abs(nairobi->anchor.x() - cities.globe.center.x()) < 0.1 && nairobi->opacity == 1);
+        QVERIFY(!find(cities.at(36.81, {*nairobi}), "Nairobi"));
+        QSet<QString> names;
+        for (const City &city : citiesWith()) names.insert(city.name);
+        QCOMPARE(names.size(), qsizetype(citiesWith().size()));
+    }
+
+    /// Millcreek is beside Salt Lake City, which gives way to it.
+    void yourOwnCityComesFirst()
+    {
+        for (const std::vector<Place> &own : {std::vector<Place>{}, std::vector<Place>{{"Millcreek", 40.69, -111.88}}}) {
+            const auto shown = Cities(Frame(sizes[1]), Tilt::North, own).at(-111);
+            auto isNamed = [&](const QString &name) {
+                const Shown *city = find(shown, name);
+                return city && city->opacity > 0.9;
+            };
+            QCOMPARE(isNamed("Millcreek"), !own.empty());
+            QCOMPARE(isNamed("Salt Lake City"), own.empty());
+        }
+        QCOMPARE(citiesWith({{"London", 51, 0}}).size(), citiesWith().size());
+    }
+
+    void aCityOfYourOwnIsKeptAndRead()
+    {
+        const std::vector<Place> own{{"Millcreek", 40.69, -111.88}};
+        QCOMPARE(places::read(places::saved(own)), own);
+        const std::vector<std::tuple<QString, double, double>> good{
+            {"40.69, -111.88", 40.69, -111.88}, {" -33.9 18.4 ", -33.9, 18.4}, {QString::fromUtf8("40.69°, −111.88°"), 40.69, -111.88}};
+        for (const auto &[text, latitude, longitude] : good) {
+            const auto at = places::coordinates(text);
+            QVERIFY2(at && at->first == latitude && at->second == longitude, qPrintable(text));
+        }
+        for (const char *text : {"Millcreek, Utah", "91, 0", "0, 181", "40.69", ""}) QVERIFY2(!places::coordinates(text), text);
+        const QVariantList damaged{QVariantMap{{"name", ""}, {"latitude", 1.0}, {"longitude", 1.0}}, QVariantMap{{"name", "Nowhere"}, {"latitude", 95.0}, {"longitude", 1.0}},
+                                   QVariantMap{{"name", "Nowhere"}, {"latitude", 5.0}}};
+        QVERIFY(places::read(damaged).empty());
+    }
+
+    /// Text and rim must be far apart in lightness in every theme, since either may match the field behind them.
+    void namesAreReadableInEveryTheme()
+    {
+        for (Theme theme : {Theme::Night, Theme::Dusk, Theme::Day}) {
+            const double a = luminance(Look{.theme = theme}.ink(1)), b = luminance(Look{.theme = theme}.pageColor());
+            QVERIFY((std::max(a, b) + 0.05) / (std::min(a, b) + 0.05) > 7);
+        }
+        QVERIFY(14 * 0.85 > 11);
+    }
+};
+
+QTEST_MAIN(PlacesTests)
+#include "overlays_places.moc"
