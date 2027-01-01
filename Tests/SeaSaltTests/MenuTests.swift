@@ -50,7 +50,7 @@ private func blank(at file: URL) throws {
         #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
         #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
-        #expect(contents.items().contains { $0.title == "Loading rain and snow, 45 of 240 fields" })
+        #expect(contents.items().contains { $0.title == "Loading rain and snow" && $0.accessibilityLabel() == "Loading rain and snow. 45 of 240 fields" })
         // At the end of each line, in a few characters.
         #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
         // Chosen but stopped, it gives the reason. Another layer being loaded says so.
@@ -75,7 +75,7 @@ private func blank(at file: URL) throws {
         #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
         #expect(contents.items().first?.title == "Paused: Sea salt and dust")
-        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Particles in the Air", "Water", "Show"])
+        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Layers"])
     }
 }
 
@@ -156,7 +156,7 @@ private func blank(at file: URL) throws {
         let inner = every(before)
         MenuContents.refresh(menu, with: contents.items())
         #expect(every(menu.items) == inner, "submenus keep their items too")
-        #expect(menu.items == before && menu.items.contains { $0.title == "Loading rain and snow, 50 of 240 fields" })
+        #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading rain and snow. 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
         let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5], show: .rain))
@@ -258,7 +258,7 @@ private func blank(at file: URL) throws {
     #expect(Freshness.summary([loading]) == nil && Freshness.summary([]) == nil)
     try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
-        #expect(items.contains { $0.title == "Data: Up to date" })
+        #expect(every(items).contains { $0.title == "Data: Up to date" })
         #expect(every(items).contains { $0.action == #selector(App.checkForData) })
     }
 }
@@ -267,10 +267,67 @@ private func blank(at file: URL) throws {
 @MainActor @Test func theMenuIsShort() throws {
     try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores)).items(), all = every(items)
-        #expect(items.count <= 32)
-        #expect(all.filter { $0.title.contains("Panels") }.count == 1 && all.contains { $0.title == "City Names" && $0.state == .on })
+        #expect(items.count <= 23)
+        #expect(all.filter { $0.title == "Show Data Panels" }.count == 1 && all.contains { $0.title == "City Names" && $0.state == .on })
         #expect(!all.contains { $0.title.contains("Labels") })
         let actions = all.filter { $0.action != nil && !$0.hasSubmenu }
         #expect(Set(actions.map { "\($0.action!) \($0.tag)" }).count == actions.count)
+    }
+}
+
+/// The longest line sets the width, so a forecast, a stopped download or late data must not stretch it.
+@MainActor @Test func theMenuStaysNarrow() throws {
+    try withLayers([.salt: 240, .dust: 240, .sulfateNitrate: 60]) { stores in
+        for store in stores where store.species != .vapor {
+            let run = try #require(ForecastRun(name: "20261231_00"))
+            for i in 0..<48 { try blank(at: try #require(store.forecast(run)).folder.appending(path: run.first.advanced(by: i).fileName)) }
+        }
+        let again = try stores.map { try FieldStore(species: $0.species, folder: $0.folder) }
+        for show in Show.allCases {
+            let engine = Engine(stores: again, show: show, includesForecast: true)
+            for species in show.species { engine[species].problem = "NASA's server sent no usable data. Trying again soon" }
+            let menu = NSMenu()
+            menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")]).items()
+            #expect(menu.size.width <= 290, "\(show): \(menu.size.width)")
+            for inner in menu.items.compactMap(\.submenu) { #expect(inner.size.width <= 320, "\(inner.title): \(inner.size.width)") }
+            if show == .salt, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
+        }
+    }
+}
+
+@MainActor @Test func panelsAreChosenOneByOne() throws {
+    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    defer { settings.removePersistentDomain(forName: name) }
+    #expect(Arrangement(in: settings) == Arrangement())
+    let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle])
+    chosen.save(in: settings)
+    #expect(Arrangement(in: settings) == chosen)
+    try withLayers([.salt: 240]) { stores in
+        var contents = MenuContents(engine: Engine(stores: stores), arrangement: chosen)
+        let panels = every(contents.items()).filter { $0.action == #selector(App.togglePanel) }
+        #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.chart, .method] && panels.count == Panel.allCases.count)
+        #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) && $0.state == .on }.map { Row.allCases[$0.tag] } == [.middle])
+        contents.showsPanels = false
+        #expect(!every(contents.items()).contains { $0.action == #selector(App.togglePanel) || $0.action == #selector(App.swapRow) })
+    }
+}
+
+@MainActor @Test func aCityOfYourOwnIsKept() throws {
+    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    defer { settings.removePersistentDomain(forName: name) }
+    #expect(Place.own(in: settings).isEmpty)
+    Place.save([Place("Millcreek", 40.69, -111.88)], in: settings)
+    let own = Place.own(in: settings)
+    #expect(own.map(\.name) == ["Millcreek"] && own[0].position == "40.69° N, 111.88° W")
+    for (text, latitude, longitude) in [("40.69, -111.88", 40.69, -111.88), (" -33.9 18.4 ", -33.9, 18.4), ("40.69°, −111.88°", 40.69, -111.88)] {
+        let at = try #require(Place.coordinates(text))
+        #expect(at.latitude == latitude && at.longitude == longitude)
+    }
+    for text in ["Millcreek, Utah", "91, 0", "0, 181", "40.69", ""] { #expect(Place.coordinates(text) == nil, "\(text)") }
+    settings.set([["name": "", "latitude": 1.0, "longitude": 1.0], ["name": "Nowhere", "latitude": 95.0, "longitude": 1.0]], forKey: "ownCities")
+    #expect(Place.own(in: settings).isEmpty, "a damaged setting adds nothing")
+    try withLayers([.salt: 240]) { stores in
+        let items = every(MenuContents(engine: Engine(stores: stores), own: own).items())
+        #expect(items.contains { $0.title == "Remove Millcreek" && $0.tag == 0 } && items.contains { $0.action == #selector(App.addCity) })
     }
 }

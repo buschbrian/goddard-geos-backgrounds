@@ -94,9 +94,9 @@ final class EventsLayer: CALayer {
         radius = layout.radius / layout.zoom
         // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
         let isLine = layout.flanks != nil || layout.sources == nil
-        let x = layout.sources?.minX ?? layout.timeline.minX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
-        credit.put(x: x, baseline: y)
-        heading.put(x: x, baseline: y + 21)
+        let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
+        credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
+        heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
         hasRoom = !isLine
         heading.isHidden = !hasRoom || !showsCredit
         credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
