@@ -7,14 +7,6 @@
 #include <QElapsedTimer>
 #include <QQuickItem>
 
-// Rows can be swapped and panels turned off once geosscreen brings Arrangement.
-#if __has_include("Arrangement.h")
-#include "Arrangement.h"
-using Arranged = Arrangement;
-#else
-struct Arranged { bool operator==(const Arranged &) const = default; };
-#endif
-
 class PlacesItem : public QQuickItem {
     Q_OBJECT
 public:
@@ -30,6 +22,13 @@ public:
     /// What is drawn now, in text points from the top left.
     const std::vector<Shown> &cities() const { return shownCities; }
     std::vector<Shown> events() const;
+    /// The events' credit: its lines, each from the end of its baseline at the edge of the screen.
+    struct Line {
+        QString text;
+        QPointF at;
+        bool isRight;
+    };
+    std::vector<Line> credit() const;
 
 protected:
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
@@ -56,7 +55,7 @@ private:
         QSizeF size;
         QRectF free;
         int list, cities;
-        Arranged arrangement;
+        Arrangement arrangement;
         bool operator==(const Inputs &) const = default;
     };
 

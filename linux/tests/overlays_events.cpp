@@ -2,6 +2,7 @@
 #include "Layout.h"
 #include "NameArt.h"
 #include "Names.h"
+#include "PlacesItem.h"
 #include <QGuiApplication>
 #include <QTest>
 #include <QTimeZone>
@@ -178,6 +179,42 @@ private slots:
         QCOMPARE(most, size_t(EventNames::most));
         QVERIFY(came > 40);
         QVERIFY2(brief < came * 0.1, qPrintable(QString("%1 of %2 stayed for less than a second").arg(brief).arg(came)));
+    }
+
+    /// The credit stands where the sources do, keeps to that edge of the screen and goes when they are turned off.
+    void theCreditFollowsTheSources()
+    {
+        PlacesItem item;
+        item.setStill(true);
+        item.setEvents(std::vector<NaturalEvent>{reportOf("s", "Storm", Kind::Storm, {{"2026-12-20T00:00:00Z", 0, 30}, {"2026-12-21T00:00:00Z", 0, 30}})});
+        ScreenState state;
+        state.moment = moment(Species::Salt, at, 0);
+        state.size = {1800, 1169};
+        state.free = {0, 34, 1800, 1065};
+        auto show = [&] {
+            const Layout layout(state.size, state.free, state.arrangement);
+            state.center = layout.center;
+            state.radius = layout.radius;
+            item.setState(state);
+            return item.credit();
+        };
+        for (bool swapped : {false, true}) {
+            state.arrangement.swapped = swapped ? std::set<Row>{Row::Bottom} : std::set<Row>{};
+            const Layout layout(state.size, state.free, state.arrangement);
+            QCOMPARE(layout.isOnLeft(*layout.sources), !swapped);
+            const auto lines = show();
+            QVERIFY(!lines.empty());
+            for (const auto &line : lines) {
+                QCOMPARE(line.isRight, swapped);
+                QCOMPARE(line.at.x(), swapped ? layout.sources->right() : layout.sources->left());
+            }
+        }
+        state.arrangement.hidden = {Panel::Sources};
+        QVERIFY(show().empty());
+        QVERIFY(!item.events().empty());
+        state.arrangement.hidden = {};
+        state.showsPanels = false;
+        QVERIFY(show().empty());
     }
 
     /// Two places draw together as they near the edge of the globe.

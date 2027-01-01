@@ -8,16 +8,6 @@
 
 static constexpr double citySize = 13, eventSize = 14, dotRadius = 2.5, ringRadius = 6;
 
-#if __has_include("Arrangement.h")
-static Arranged arrangedAs(const ScreenState &s) { return s.arrangement; }
-static Layout layoutOf(const ScreenState &s) { return {s.size, s.free, s.arrangement}; }
-static bool showsSources(const Layout &l) { return l.shows(Panel::Sources); }
-#else
-static Arranged arrangedAs(const ScreenState &) { return {}; }
-static Layout layoutOf(const ScreenState &s) { return {s.size, s.free}; }
-static bool showsSources(const Layout &) { return true; }
-#endif
-
 PlacesItem::PlacesItem(QQuickItem *parent)
     : QQuickItem(parent), cityArt(citySize, QFont::Medium), eventArt(eventSize, QFont::DemiBold), headingArt(12, QFont::DemiBold),
       creditArt(Layout::text, QFont::Normal),
@@ -49,6 +39,14 @@ std::vector<Shown> PlacesItem::events() const
     return showsEvents ? eventNames.shown() : std::vector<Shown>{};
 }
 
+std::vector<PlacesItem::Line> PlacesItem::credit() const
+{
+    std::vector<Line> lines;
+    for (const Sprite &s : sprites)
+        if (s.kind >= Kind::Heading) lines.push_back({s.text, s.at, s.kind >= Kind::HeadingRight});
+    return lines;
+}
+
 void PlacesItem::setState(const ScreenState &state)
 {
     if (state.ownCities != own) listCities(state.ownCities);
@@ -57,10 +55,10 @@ void PlacesItem::setState(const ScreenState &state)
     const double secondsPerDay = !state.engine ? 8 : state.engine->paused ? std::numeric_limits<double>::infinity() : state.engine->secondsPerDay;
     const Inputs inputs{moment.longitude, moment.phase, std::min(moment.saltOpacity, moment.captions), state.radius, state.scale, secondsPerDay,
                         moment.isWaiting, state.showsPlaces, state.showsPanels, paused,
-                        moment.window, moment.layers(), state.look, state.center, state.size, state.free, list, cityVersion, arrangedAs(state)};
+                        moment.window, moment.layers(), state.look, state.center, state.size, state.free, list, cityVersion, state.arrangement};
     if (last == inputs && (!showsEvents || eventNames.isSettled())) return;
     if (!last || last->size != state.size || last->free != state.free || last->arrangement != inputs.arrangement)
-        layout = layoutOf(state);
+        layout = Layout(state.size, state.free, state.arrangement);
     last = inputs;
 
     const double zoom = layout.zoom, radius = state.radius / zoom, latitude = state.look.latitude();
@@ -85,13 +83,13 @@ void PlacesItem::setState(const ScreenState &state)
         next.push_back({Kind::EventName, event.name, event.box.center(), event.opacity});
     }
     // The credit for the events belongs to the sources.
-    if (showsEvents && state.showsPanels && showsSources(layout)) {
+    if (showsEvents && state.showsPanels && layout.shows(Panel::Sources)) {
         // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
         const bool isLine = layout.flanks || !layout.sources;
         const QRectF below = layout.sources.value_or(layout.timeline);
         // Layout::lowerLine(4) up from the bottom of how it is made.
         const double y = layout.flanks ? layout.method->bottom() - 4 : below.top() - 18;
-        const bool isLeft = below.center().x() * zoom < layout.center.x();
+        const bool isLeft = layout.isOnLeft(below);
         const double x = isLeft ? below.left() : below.right();
         const Kind credit = isLeft ? Kind::Credit : Kind::CreditRight, heading = isLeft ? Kind::Heading : Kind::HeadingRight;
         next.push_back({credit, isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate", {x, y}, 1});
