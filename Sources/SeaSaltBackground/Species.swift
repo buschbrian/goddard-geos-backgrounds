@@ -130,15 +130,16 @@ enum Species: String, CaseIterable, Sendable {
     static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]
 }
 
-/// What the desktop shows. Taking turns changes at the end of each loop.
+/// What the desktop shows. Taking turns goes through the layers of the subject and changes at the end of each loop.
 enum Show: String, CaseIterable {
     // In the order of the menu: particles in the air, then water, then all of them.
     case salt, dust, together, carbon, sulfateNitrate = "sulfate-nitrate", allAerosols = "all-aerosols", vapor, rain, turns
 
+    /// None for taking turns, because only the subject knows them: see Subject.species(of:).
     var species: [Species] {
         switch self {
         case .together: [.salt, .dust]
-        case .turns: Species.allCases
+        case .turns: []
         default: [Species(rawValue: rawValue)!]
         }
     }

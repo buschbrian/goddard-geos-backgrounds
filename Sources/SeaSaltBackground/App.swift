@@ -56,7 +56,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
-                            show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
+                            choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
             painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe, style: style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
@@ -100,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
         events.onChange = { [weak self] in self?.showEvents() }
-        events.run(settings.bool(forKey: "showEvents"))
+        matchOverlays()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -205,9 +205,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"))
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.choice.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
+                     fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
+                     overlays: Overlay.chosen(in: settings), empty: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) ? [] : [.events])
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -236,7 +237,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func setShow(_ item: NSMenuItem) {
         engine.show = Show.allCases[item.tag]
-        settings.set(engine.show.rawValue, forKey: "show")
+        showChoice()
+    }
+    @objc func setSubject(_ item: NSMenuItem) { enter(Subject.allCases[item.tag]) }
+    @objc func nextSubject() { contents.nextSubject.map(enter) }
+    private func enter(_ subject: Subject) {
+        engine.choice = engine.choice(in: subject)
+        showChoice()
+        matchOverlays()
+    }
+    private func showChoice() {
+        engine.choice.save(in: settings)
         updater.checkNow()
         redrawIfPaused()
     }
@@ -355,13 +366,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flyBack() { engine.flyBack() }
 
-    @objc func toggleEvents() {
-        settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
-        events.run(settings.bool(forKey: "showEvents"))
-        showEvents()
+    @objc func toggleOverlay(_ item: NSMenuItem) {
+        Overlay.allCases[item.tag].toggle(in: settings)
+        matchOverlays()
     }
 
-    private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }
+    private func shows(_ overlay: Overlay) -> Bool { engine.choice.subject.draws(overlay, chosen: Overlay.chosen(in: settings)) }
+    private func matchOverlays() {
+        events.run(shows(.events))
+        showEvents()
+    }
+    private func showEvents() { wallpapers.forEach { $0.setEvents(shows(.events) ? events.events : nil) } }
 
     @objc func toggleLogin() {
         // Turned off in System Settings, only that page can turn it on again.

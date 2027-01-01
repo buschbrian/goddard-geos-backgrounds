@@ -13,6 +13,7 @@ enum About {
                 "This app is not made or endorsed by NASA.",
             ]),
             ("The layers", [
+                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
                 "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
@@ -44,7 +45,7 @@ enum About {
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
-                "Storms and Wildfires in the menu adds names of storms and large wildfires from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
+                "The Events subject always shows names of storms and large wildfires, and Storms and Wildfires in the menu adds them to any other subject. They come from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
                 "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
