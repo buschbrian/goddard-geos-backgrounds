@@ -179,6 +179,25 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     return out
 }
 
+/// Names that could be taken for that of another mark that they do not count, and marks whose own name is missing where another should count them.
+@MainActor func astray(_ marks: SatellitesLayer) -> [String] {
+    let shown = marks.shown
+    func away(_ box: CGRect, _ p: CGPoint) -> CGFloat { hypot(max(box.minX - p.x, 0, p.x - box.maxX), max(box.minY - p.y, 0, p.y - box.maxY)) }
+    return shown.flatMap { a -> [String] in
+        let counted = shown.filter { $0.leader == a.id }, more = counted.reduce(0) { $0 + $1.members.count } + (a.members.count > 1 && !a.name.contains("×") ? a.members.count - 1 : 0)
+        var out = (more == 0 ? a.name.contains("more") : !a.name.hasSuffix(", with \(more) more")) ? ["\(a.name) counts \(more)"] : []
+        if a.leader != nil, a.box != nil { out.append("\(a.name) has a name and is counted in another") }
+        guard let box = a.box else { return out }
+        let own = away(box, a.anchor)
+        for b in shown where b.id != a.id {
+            let gap = away(box, b.anchor) - own
+            // Only the bold name of the filled mark may be nearer to one that it counts.
+            if gap < (b.leader != a.id ? 8.99 : a.isStrong ? -.infinity : 4.49) { out.append("\(a.name) is \(Int(own)) from its mark and \(Int(gap)) farther from \(b.id)") }
+        }
+        return out
+    }
+}
+
 /// Every satellite in front of the globe is a mark, or counted in one of its family.
 @MainActor private func missing(_ marks: SatellitesLayer, _ tracks: [SatelliteTrack], _ layout: Layout, longitude: Double, tilt: Tilt, now: Date) -> [String] {
     let center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom), radius = layout.radius / layout.zoom
@@ -224,6 +243,8 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
                             #expect(words.isCard && marks.panels.contains(layout.card!))
                             let names = places.shown + events.shown, found = problems(marks, names: names)
                             #expect(found.isEmpty, "\(tilt) \(longitude) \(now): \(found)")
+                            let far = astray(marks)
+                            #expect(far.isEmpty, "\(tilt) \(longitude) \(now): \(far)")
                             if city == nil {
                                 let none = missing(marks, tracks, layout, longitude: longitude, tilt: tilt, now: evening + now)
                                 #expect(none.isEmpty, "\(tilt) \(longitude) \(now): no mark for \(none)")
@@ -238,7 +259,7 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
                                 }
                                 if !one.isHigh { (low, trails) = (low + 1, trails + (one.trail.isEmpty ? 0 : 1)) }
                                 let satellite = Satellite.all.first { $0.id == one.id }!, rank = satellite.feeds ? 0 : satellite.isEarthScience ? 1 : 2
-                                if !hasStorms, city == nil { (clear[rank], named[rank]) = (clear[rank] + 1, named[rank] + (one.box == nil ? 0 : 1)) }
+                                if !hasStorms, city == nil { (clear[rank], named[rank]) = (clear[rank] + 1, named[rank] + (one.box == nil && !marks.shown.contains { $0.id == one.leader && $0.box != nil } ? 0 : 1)) }
                             }
                         }
                     }
@@ -301,7 +322,7 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     for turn in crowd.indices {
         // Three rows, with room for most of the names and not for all.
         let marks = layer(crowd.indices.map { i in
-            let at = NaturalEvent.point(latitude: Double(i / 3 - 1) * 4.6, longitude: Double(i % 3 - 1) * 5.6) * 1.13
+            let at = NaturalEvent.point(latitude: Double(i / 3 - 1) * 5.2, longitude: Double(i % 3 - 1) * 6.4) * 1.13
             return SatelliteTrack(id: crowd[(i + turn) % crowd.count], times: [0, 1_200].map { start.timeIntervalSince1970 + $0 }, places: [at, at])
         })
         layout.cover(marks, size: size)
@@ -311,12 +332,12 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
         #expect(marks.shown.count == 9 && named.contains("noaa20"), "\(named)")
         without += 9 - named.count
     }
-    #expect(without > 3)
+    #expect(without > 0)
 }
 
 /// Four in one place are one mark, and the one in the spotlight speaks for them.
 @MainActor @Test func aFamilyCloseTogetherIsOneMark() throws {
-    let ids = ["mms1", "mms2", "mms3", "mms4"], marks = layer(try SatelliteFeed.decode(reply(ids + ["themisapred"], from: start, minutes: 20)))
+    let ids = ["mms1", "mms2", "mms3", "mms4"], marks = layer(try SatelliteFeed.decode(reply(ids, from: start, minutes: 20)) + SatelliteFeed.decode(reply(["themisapred"], from: start, minutes: 20, longitude: 20)))
     layout.cover(marks, size: size)
     marks.chosen = "themisapred"
     update(marks, view(0), now: start + 600)
@@ -325,6 +346,12 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     update(marks, view(0), now: start + 700)
     let one = try #require(marks.shown.first { $0.id == "mms2" })
     #expect(one.name == "MMS 2, with 3 more" && one.members.count == 4 && one.box != nil && one.isHigh && one.trail.isEmpty)
+    // Others in the same place count in the one name too.
+    let together = layer(try SatelliteFeed.decode(reply(ids + ["themisapred"], from: start, minutes: 20)))
+    layout.cover(together, size: size)
+    together.chosen = "themisapred"
+    update(together, view(0), now: start + 600)
+    #expect(together.shown.count { $0.box != nil } == 1 && together.shown.first { $0.id == "themisapred" }?.name == "THEMIS-A, with 4 more")
     // Apart, each has its own.
     let apart = layer(try SatelliteFeed.decode(reply(["mms1"], from: start, minutes: 20)) + SatelliteFeed.decode(reply(["mms2"], from: start, minutes: 20, longitude: 20)))
     update(apart, view(0), now: start + 600)

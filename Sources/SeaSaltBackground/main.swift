@@ -146,21 +146,23 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         overlay.addSublayer(names)
         return names
     }
-    marks.arrange(moment, now: now, at: nil, showsWords: showsPanels, words: words.taken, events: reports, places: cities)
+    (labels.isHidden, panels.isHidden) = (!showsPanels, !showsPanels)
+    let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(word, size: size)
+    word.update(moment, showsPanels: showsPanels)
+    let credit = CreditLine(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(credit, size: size)
+    credit.update(moment, showsPanels: showsPanels)
+    // The credit of the events has its words from here on.
+    if satellites != nil { reports?.update(moment, at: nil, kept: cities.kept(for: moment.view)) }
+    marks.arrange(moment, now: now, at: nil, showsWords: showsPanels, words: words.taken + [labels, panels, word, credit, reports].compactMap { $0 as CALayer? }.flatMap(\.lineFrames), events: reports, places: cities)
     if let spotlight, !marks.shown.contains(where: { $0.id == spotlight.id }) { throw SetupError(description: "\(spotlight.short) is not in view") }
     // Without a choice the card is about the first in view, known only now.
     describe()
     overlay.addSublayer(marks)
-    (labels.isHidden, panels.isHidden) = (!showsPanels, !showsPanels)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
-    let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
-    layout.cover(word, size: size)
-    word.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(word)
-    let credit = CreditLine(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
-    layout.cover(credit, size: size)
-    credit.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(credit)
     overlay.addSublayer(words)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style)

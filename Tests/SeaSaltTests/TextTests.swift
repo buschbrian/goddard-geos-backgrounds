@@ -427,6 +427,85 @@ private let evening = ISO8601DateFormatter().date(from: "2027-01-01T17:40:00Z")!
     }
 }
 
+/// The craft the card is about has its filled mark and its name on every screen while it is in sight, and no mark or name of a craft is on words.
+@MainActor @Test func theCardsCraftIsNamedAndNoMarkIsOnWords() throws {
+    let tracks = try SatelliteFeed.decode(Data(contentsOf: URL(filePath: "Tests/Fixtures/satellites-all-20270101.json"))), report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS", "IRWIN", "JTWC"])
+    // Aqua is at the globe's very edge here, about to go behind it.
+    let limb = -141.0, now = ISO8601DateFormatter().date(from: "2027-01-01T17:00:00Z")!
+    var checked = 0, unseen = 0, marked = 0, alone = 0, counting = 0, nearer = 0
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.allAerosols, in: folder, run: true)], show: .allAerosols, includesForecast: true)
+        engine.seek(0.95)
+        let moment = engine.advance(to: 0)
+        for size in [screens[0], screens[1], screens[2], screens[3], screens[6]] + [(1080, 1920), (900, 1440), (1440, 2560), (800, 1280), (1024, 640), (1200, 675)].map({ CGSize(width: $0.0, height: $0.1) }) {
+            for (arrangement, showsPanels) in [(Arrangement(), true), (Arrangement(text: .large), true), (Arrangement(hidden: [.sources, .date], swapped: Set(Row.allCases)), true), (Arrangement(text: .large), false)] {
+                let (name, layout) = layouts(size, arrangement)[0], scale = 2 * layout.zoom, root = CALayer(), labels = LabelsLayer(pixelsPerPoint: scale), panels = PanelsLayer(pixelsPerPoint: scale), credit = CreditLine(pixelsPerPoint: scale, look: Style(), layout: layout)
+                let events = EventsLayer(pixelsPerPoint: scale), word = ForecastWord(pixelsPerPoint: scale, look: Style(), layout: layout), words = SatelliteWords(pixelsPerPoint: scale, look: Style(), layout: layout), marks = SatellitesLayer(pixelsPerPoint: scale), cities = PlacesLayer(pixelsPerPoint: scale)
+                root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                for layer in [labels, panels, credit, events, word, words, marks] as [CALayer] { layer.frame = root.bounds }
+                for layer in [labels, panels, credit, events, word, words] as [CALayer] { root.addSublayer(layer) }
+                labels.place(layout)
+                labels.update(moment, status: nil)
+                panels.place(layout)
+                engine[.allAerosols].statistics.computeNow(engine.window!)
+                panels.update(moment, stats: [engine[.allAerosols].statistics])
+                (labels.isHidden, panels.isHidden) = (!showsPanels, !showsPanels)
+                events.events = [report]
+                events.place(layout)
+                events.showsPanels = showsPanels
+                events.update(moment, at: nil)
+                credit.update(moment, showsPanels: showsPanels)
+                word.update(moment, showsPanels: showsPanels)
+                words.update(moment, at: now, knows: true, isMissing: false, showsPanels: showsPanels, hasEvents: true, describing: "aqua") { card("Aqua") }
+                panels.makesRoom = words.isCard
+                let taken = words.taken + [labels, panels, credit, events, word].flatMap(\.lineFrames), all = seen(in: root, drawn: true)
+                marks.setTracks(tracks)
+                marks.place(layout)
+                cities.isHidden = true
+                let center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom), radius = layout.radius / layout.zoom
+                for longitude in [limb, -90, -30, 30, 90, 150] {
+                    for track in tracks where track.place(at: now.timeIntervalSince1970) != nil {
+                        var at = moment
+                        at.longitude = longitude
+                        marks.chosen = track.id
+                        marks.arrange(at, now: now, at: nil, showsWords: showsPanels, words: taken, events: nil, places: cities)
+                        let shown = marks.shown, what = "\(name) \(arrangement) panels \(showsPanels), \(track.id) from \(longitude)"
+                        for mark in shown {
+                            let reach = mark.isStrong ? SatelliteStyle.strongHalf : SatelliteStyle.half, body = CGRect(x: mark.anchor.x - reach, y: mark.anchor.y - reach, width: 2 * reach, height: 2 * reach)
+                            for t in all where t.ink.intersects(body) || mark.box?.intersects(t.ink) == true { Issue.record("\(what): \(mark.id) on \(t)") }
+                        }
+                        let far = astray(marks)
+                        #expect(far.isEmpty, "\(what): \(far)")
+                        (marked, alone) = (marked + shown.count, alone + shown.count { one in one.box == nil && one.opacity == 1 && !shown.contains { $0.id == one.leader && $0.box != nil } })
+                        // In sight: over the globe or beside it, on the screen, and not where words are.
+                        let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(Style().tilt.latitude)), p = track.place(at: now.timeIntervalSince1970)!
+                        let isHigh = Satellite.all.first { $0.id == track.id }!.orbit == .high, spot = isHigh ? sight.see(p / (p * p).sum().squareRoot())?.point : sight.seeAbove(p)?.point
+                        guard let spot, root.bounds.insetBy(dx: 10, dy: 10).contains(spot), hypot(spot.x - center.x, spot.y - center.y) < 1.15 * radius, !taken.contains(where: { $0.insetBy(dx: -10, dy: -10).contains(spot) }) else {
+                            unseen += 1
+                            continue
+                        }
+                        checked += 1
+                        let mine = shown.first { $0.id == track.id }
+                        if let mine, let box = mine.box {
+                            func away(_ p: CGPoint) -> CGFloat { hypot(max(box.minX - p.x, 0, p.x - box.maxX), max(box.minY - p.y, 0, p.y - box.maxY)) }
+                            let counted = shown.filter { $0.leader == track.id }
+                            (counting, nearer) = (counting + (counted.isEmpty ? 0 : 1), nearer + (counted.contains { away($0.anchor) < away(mine.anchor) } ? 1 : 0))
+                        }
+                        #expect(mine?.isStrong == true && mine?.opacity == 1 && mine?.box != nil && mine?.name.hasPrefix(Satellite.all.first { $0.id == track.id }!.short) == true, "\(what): \(String(describing: mine))")
+                    }
+                }
+                let begun = DispatchTime.now().uptimeNanoseconds
+                for _ in 0..<100 { _ = [labels, panels, credit, events, word].flatMap(\.lineFrames) }
+                if size == screens[2], arrangement == Arrangement() { print("COST finding the words \(Double(DispatchTime.now().uptimeNanoseconds - begun) / 1e8) ms") }
+            }
+        }
+    }
+    print("SATELLITES \(checked) in sight with a card, \(unseen) not, \(alone) of \(marked) marks without a name, \(counting) cards count others, \(nearer) stand nearer to one of them")
+    // A name that would stand as near to another mark is left out, and most marks are still named or counted.
+    #expect(nearer < checked / 20 && alone < marked / 25)
+    #expect(checked > 2_000)
+}
+
 /// Every satellite's card has its name, what it is for, where it is and how that is known, in the room under the title. The screen stays short.
 @MainActor @Test func everyCardFits() throws {
     func text(_ weight: NSFont.Weight) -> TextLine { TextLine(size: Layout.text, weight: weight, scale: 2, theme: .night) }
