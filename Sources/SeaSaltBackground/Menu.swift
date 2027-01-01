@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsPanels = true, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -152,6 +152,7 @@ struct MenuContents {
 
         all += [heading("Show"),
                 item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
+                item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
                 item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
                 item("Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels)]

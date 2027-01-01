@@ -7,6 +7,8 @@ Other parts:
 - vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified.
 - Resources/black-marble-2016.jpg: NASA Earth Observatory images by Joshua
   Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
+- Resources/borders-50m.bin: from Natural Earth's 1:50m boundary lines on
+  land, version 5.1.2, public domain. Simplified a little.
 - Salt data, downloaded when the app runs: Global Modeling and Assimilation
   Office (GMAO), NASA Goddard Space Flight Center, through the online data
   portal in the NASA Center for Climate Simulation.
