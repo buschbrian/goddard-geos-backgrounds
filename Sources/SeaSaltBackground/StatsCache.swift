@@ -66,6 +66,8 @@ final class StatsCache {
     }
 
     private func keep(_ stats: SaltStats?, for id: FieldID) {
+        // A field lost while it was being read is no longer asked for.
+        guard asked.contains(id) else { return }
         // Gone or damaged, it is given up here and worked out when it has been downloaded again.
         guard let stats else {
             asked.remove(id)

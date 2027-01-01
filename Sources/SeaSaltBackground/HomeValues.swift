@@ -80,7 +80,8 @@ final class HomeCache {
 
     private func keep(_ read: [(FieldID, Float?)], at cell: GridCell) {
         guard cell == self.cell else { return }
-        for (id, value) in read {
+        // A field lost while it was being read is no longer asked for.
+        for (id, value) in read where asked.contains(id) {
             // Gone or damaged, it is given up here and read when it has been downloaded again.
             guard let value else {
                 asked.remove(id)

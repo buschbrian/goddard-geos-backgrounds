@@ -61,6 +61,8 @@ extension Place {
     static func isName(_ text: String) -> Bool {
         // Letters and an even count of digits are a grid reference, with any words around it. A postal code after a state has five.
         if text.contains(/(?i)(?:^|[^A-Z])[A-Z]{1,3}[^A-Z0-9]*(?:[0-9]{2}){1,5}(?:$|[^0-9])/) { return false }
+        // So are a zone and square with no digits after them, such as 12TVK, and a three-word address.
+        if text.contains(/(?i)(?:^|[^A-Z0-9])[0-9]{1,2}[^A-Z0-9]*[C-X][^A-Z0-9]*[A-Z]{2}(?:$|[^A-Z])/) || text.contains(/\/\/|\p{L}{2,}\.\p{L}{2,}\.\p{L}{2,}/) { return false }
         // A name has one number at most, as a postal code. Grid references and plus codes are positions too.
         if text.contains(/[°º′″]|\d[.,]\d|\+|[0-9]{6}/) || text.matches(of: /\d+/).count > 1 || text.unicodeScalars.contains(where: { !$0.isASCII && [.decimalNumber, .letterNumber, .otherNumber].contains($0.properties.generalCategory) }) { return false }
         let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND", "GRID", "REF", "REFERENCE", "GPS", "UTM", "MGRS", "USNG", "COORDINATES"]
