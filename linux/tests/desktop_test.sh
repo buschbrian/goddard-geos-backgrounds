@@ -127,6 +127,20 @@ echo "paused $paused"
 geos theme night
 pause 1
 grim "$pictures/paused-night.png"
+geos home set Millcreek 40.69 -111.88
+pause 1
+before=$(status '.screens[0].frames')
+geos fly home
+pause 5
+grim "$pictures/visit.png"
+(( $(status '.screens[0].frames') > before + 5 )) || fail "it does not fly while paused"
+geos fly back
+until_true '[[ $(status ".screens[0].drawing") == false ]]' || fail "it does not rest after a visit"
+pause 1
+paused=$(spent)
+((paused <= 1)) || fail "it works while paused after a visit"
+pass "flies to a city and back while paused"
+geos home off
 geos resume
 if command -v foot >/dev/null; then
   foot -o colors-dark.alpha=1 sleep 1000 >/dev/null 2>&1 &
@@ -152,7 +166,7 @@ geos quit
 wait "$pid" || fail "it quit with $?"
 until_true '[[ $(tail -n 1 "$work/watch.log") == gone ]]' || fail "quitting was not noticed"
 pass "a crash and a quit are noticed"
-for one in scale-1 scale-1.5 two sizes day paused-night; do [[ -s $pictures/$one.png ]] || fail "no picture $one"; done
+for one in scale-1 scale-1.5 two sizes day paused-night visit; do [[ -s $pictures/$one.png ]] || fail "no picture $one"; done
 # Nothing was fetched, or it would be here. A folder of fields that was handed in has its own.
 [[ -n ${GEOS_DATA:-} || -z $(find "$work" -name '*.f16' -print -quit) ]] || fail "it downloaded from NASA"
 if grep -iE "warning|error|critical" "$work/program.log"; then fail "its log has complaints"; fi

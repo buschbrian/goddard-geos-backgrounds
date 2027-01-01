@@ -64,6 +64,8 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `text large`, `globe-size small` | the size of the words (small, standard, large) and of the globe (small, medium, full) |
 | `cities most` | how many city names: own (only yours), few (16), standard (38), many (199) or most (561) |
 | `home set "Millcreek" 40.69 -111.88` | your home city, also `home NAME` for one you added and `home off` |
+| `home-value off`, `chart global` | the model's value under your home city's name, and what the 30-day chart draws: global or home |
+| `fly home`, `fly "Salt Lake City"`, `fly back` | a closer look at one of your cities |
 | `city add "Salt Lake City" 40.76 -111.89` | a city of your own, also `city remove NAME` and `city list` |
 | `pause`, `resume`, `speed slow`, `turn off` | the motion |
 | `check`, `remove dust` | look for new data now, and delete a layer that is not in use |
@@ -73,6 +75,10 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
 
 A home city is named in gold, or red on the Day theme, every other city gives way to it, and the globe turns to a view that shows it well. `cities own` leaves out all but yours.
+
+Under its name is the model's value for the field nearest the time shown, and the 30-day chart draws the home's own line. Both are the model's values for a cell about 17 miles across in Utah, not a measurement at the city and not air quality advice. Optical depth is for the whole column of air, not what is at the ground. A dash, or a gap in the line, means that the field is not here or is still being read.
+
+`fly home` turns the globe to your home city and comes closer, stays 20 seconds and goes back. The same command again goes back early. With the desktop's reduced motion the globe fades to the closer view instead. Up close the field looks soft, because no detail is made up between the model's cells. In the Omarchy menu, Value at Home, Fly Home and Back to the Globe are under On the Globe, and Chart Shows is under the panels.
 
 Cities are added by their coordinates only, written as `40.76 -111.89`, `40.76° N, 111.89° W` or `40°45′ N 111°53′ W`. Names are not sent to any service.
 
