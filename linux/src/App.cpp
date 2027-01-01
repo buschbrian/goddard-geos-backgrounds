@@ -5,7 +5,6 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QNetworkInformation>
 #include <QStyleHints>
 #include <algorithm>
 
@@ -61,13 +60,8 @@ bool App::start() {
 
     connect(&updater, &Updater::changed, this, [this] { if (engine.paused) wake(); });
     updater.start();
+    updater.followSystem();
     events.run(settings.showEvents);
-    // Wi-Fi needs a moment after waking.
-    connect(&power, &Power::woke, this, [this] { QTimer::singleShot(8000, this, [this] { updater.checkSoon(); }); });
-    if (QNetworkInformation::loadDefaultBackend())
-        connect(QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this, [this](auto reach) {
-            if (reach == QNetworkInformation::Reachability::Online) updater.checkSoon();
-        });
     return true;
 }
 
@@ -211,12 +205,17 @@ Reply App::run(const QStringList &words) {
         if (std::ranges::find(shown, *layer) != shown.end() || std::ranges::find(fading, *layer) != fading.end()) return refused(species::raw(*layer) + " is on screen. Choose another layer first");
         const qint64 bytes = engine.store(*layer).bytesOnDisk();
         if (bytes == 0) return refused("nothing of " + species::raw(*layer) + " is downloaded");
-        updater.stopAndRemove(*layer);
+        removal = removeLayer(*layer);
         return {true, QString("Removed %1. To see it again, about %2 is downloaded from NASA").arg(LayerState::size(bytes), LayerState::size(LayerState::downloadBytes(*layer)))};
     }
     if (command == "status") return {true, value == "--json" ? QString::fromUtf8(QJsonDocument(json()).toJson()).trimmed() : this->words()};
     if (command == "quit") { QTimer::singleShot(0, qGuiApp, &QGuiApplication::quit); return {}; }
     return {false, command == "help" ? help : "Not a command: " + command + "\n\n" + help};
+}
+
+Task<void> App::removeLayer(Species layer) {
+    co_await updater.stop(layer);
+    engine.remove(layer);
 }
 
 static QString plain(QString label) { return label.replace("  ", " "); }
@@ -228,10 +227,10 @@ QString App::words() {
     lines << (engine.paused ? "Paused: " : "") + names.join(" and ");
     const auto window = engine.window();
     lines << (window ? plain(window->oldest().dayLabel() + " to " + window->newest.label()) : "No data yet");
-    lines << engine.statuses();
+    for (const QString &status : engine.statuses()) lines << status;
     std::vector<Freshness> fresh;
     for (Species s : show::species(engine.show())) fresh.push_back(updater.freshness(s));
-    if (const auto summary = Freshness::summary(fresh)) lines << summary->first + ". " + summary->second;
+    if (const auto summary = Freshness::summary(fresh)) lines << summary->title + ". " + summary->times;
     if (engine.includesForecast() && window) {
         const auto layers = engine.layers();
         lines << "Forecast: " + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()

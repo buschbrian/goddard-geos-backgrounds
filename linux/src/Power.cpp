@@ -14,7 +14,6 @@ Power::Power(QObject *parent) : QObject(parent) {
         system.connect(name, path, properties, "PropertiesChanged", this, SLOT(systemChanged(QString, QVariantMap, QStringList)));
         askSystem(name, path, name, key);
     }
-    system.connect("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PrepareForSleep", this, SLOT(sleeping(bool)));
     session.connect(portal, portalPath, portalSettings, "SettingChanged", this, SLOT(settingChanged(QString, QString, QDBusVariant)));
     auto question = QDBusMessage::createMethodCall(portal, portalPath, portalSettings, "ReadOne");
     question << appearance << motion;

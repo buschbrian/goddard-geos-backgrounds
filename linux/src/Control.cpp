@@ -67,7 +67,6 @@ int send(const QStringList &words, const QString &path) {
         return 3;
     }
     socket.write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n");
-    // Removing a layer waits for its download to stop.
     while (socket.state() != QLocalSocket::UnconnectedState && socket.waitForReadyRead(20'000)) {}
     const QByteArray reply = socket.readAll();
     if (reply.isEmpty()) {

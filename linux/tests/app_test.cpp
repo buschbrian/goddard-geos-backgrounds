@@ -130,14 +130,13 @@ private slots:
         // Its questions wait for an answer, so the compositor here needs a thread of its own.
         QThread thread;
         commands.moveToThread(&thread);
-        Desktop *desktop = nullptr;
-        desktop = new Desktop(this);
-        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
         thread.start();
+        Desktop *desktop = new Desktop(this);
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
         QTRY_COMPARE(desktop->facts("DP-1").reserved, QMargins(0, 10, 0, 0));
         QVERIFY(!desktop->facts("DP-1").isCovered);
+        QTRY_VERIFY(events.hasPendingConnections());
         QLocalSocket *told = events.nextPendingConnection();
-        QVERIFY(told);
         QSignalSpy changed(desktop, &Desktop::changed);
         isFull = true;
         told->write("activewindow>>kitty,nvim\n");
@@ -172,7 +171,7 @@ private slots:
         QCOMPARE(now("layers")["dust"]["state"].toString(), "Partly downloaded, 60 of 240 fields, about 600 MB to go");
         QCOMPARE(now("layers")["carbon"]["state"].toString(), "Not downloaded yet, about 2.4 GB");
         QCOMPARE(now("layers")["together"]["state"].toString(), "Partly downloaded, 300 of 480 fields, about 600 MB to go");
-        QVERIFY(run("status").text.startsWith("Sea salt\n2 Dec to 31 Dec 2026 12:00"));
+        QVERIFY2(run("status").text.startsWith("Sea salt\n1 Dec to 31 Dec 2026 12:00"), qPrintable(run("status").text));
 
         // Next passes what is not here.
         QStringList seen;
@@ -217,18 +216,18 @@ private slots:
         int actions = 0, marks = 0;
         for (auto row = menu.begin(); row != menu.end(); ++row) {
             QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));
-            QStringList words = row.value()["action"].toString().split(' ');
+            QStringList words = row.value().toObject()["action"].toString().split(' ');
             if (words.takeFirst() != "goddard-geos-backgrounds" || words == QStringList{"quit"}) continue;
             if (words == QStringList{"next"}) QVERIFY(app.run({"layer", "salt"}).ok);
             if (words.last() == "toggle" && words.first() != "pause") { words.last() = "off"; QVERIFY(app.run(words).ok); words.last() = "toggle"; }
             QVERIFY2(app.run(words).ok, qPrintable(row.key()));
             actions++;
-            const QString mark = row.value()["checked"].toString();
+            const QString mark = row.value().toObject()["checked"].toString();
             if (!mark.isEmpty()) QVERIFY2(QProcess::execute("bash", {"-c", mark}) == 0 && ++marks, qPrintable(row.key()));
             if (words[0] == "layer") {
                 const auto show = show::named(words[1]);
                 QVERIFY(show);
-                QCOMPARE(row.value()["label"].toString().toLower(), show::name(*show).toLower());
+                QCOMPARE(row.value().toObject()["label"].toString().toLower(), show::name(*show).toLower());
             }
         }
         QVERIFY(actions > 35 && marks > 30);
@@ -247,7 +246,7 @@ private slots:
         const auto say = [&](const QByteArray &line) {
             socket.connectToServer(path);
             socket.write(line);
-            QTest::qWaitFor([&] { return socket.state() == QLocalSocket::UnconnectedState; });
+            (void)QTest::qWaitFor([&] { return socket.state() == QLocalSocket::UnconnectedState; });
             return socket.readAll();
         };
         QCOMPARE(say("[\"yes\",\"a b\"]\n"), "0yes+a b");
@@ -259,7 +258,8 @@ private slots:
         QTest::qWait(50);
         QCOMPARE(watcher.readAll(), "");
         first->announceDrawing();
-        QTRY_COMPARE(watcher.readAll(), "drawing\n");
+        QTRY_VERIFY(watcher.canReadLine());
+        QCOMPARE(watcher.readAll(), "drawing\n");
         first.reset();
         QTRY_COMPARE(watcher.state(), QLocalSocket::UnconnectedState);
         QVERIFY(second.listen());

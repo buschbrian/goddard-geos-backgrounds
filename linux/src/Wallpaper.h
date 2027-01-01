@@ -46,6 +46,7 @@ protected:
 
 private:
     void draw();
+    void takeLook();
     void follow();
     double refresh() const;
 
@@ -56,7 +57,7 @@ private:
     PanelsItem *panels;
     QTimer next;
     ScreenFacts now;
-    Look look;
+    Look look, wanted;
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     double rate = 60, last = 0, frameTime = 0;
     quint64 drawn = 0;

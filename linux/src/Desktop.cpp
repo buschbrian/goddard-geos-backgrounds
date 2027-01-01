@@ -40,8 +40,12 @@ DesktopFacts hyprlandFacts(const QByteArray &monitors, const QByteArray &clients
 DesktopFacts swayFacts(const QByteArray &outputs, const QByteArray &workspaces) {
     DesktopFacts all;
     QHash<QString, QRect> screens;
-    for (const auto &output : QJsonDocument::fromJson(outputs).array()) screens[output["name"].toString()] = box(output["rect"].toObject());
-    for (const auto &workspace : QJsonDocument::fromJson(workspaces).array()) {
+    for (const auto &value : QJsonDocument::fromJson(outputs).array()) {
+        const QJsonObject output = value.toObject();
+        screens[output["name"].toString()] = box(output["rect"].toObject());
+    }
+    for (const auto &value : QJsonDocument::fromJson(workspaces).array()) {
+        const QJsonObject workspace = value.toObject();
         const QString name = workspace["output"].toString();
         if (!workspace["visible"].toBool() || !screens.contains(name)) continue;
         const QRect screen = screens[name], free = box(workspace["rect"].toObject());
@@ -117,6 +121,8 @@ void Desktop::listen() {
 void Desktop::ask() {
     const DesktopFacts next = kind == Kind::Hyprland ? hyprlandFacts(hyprland(commands, "j/monitors"), hyprland(commands, "j/clients"))
                                                      : swayFacts(sway(commands, 3), sway(commands, 1));
+    // No answer: what was known still holds, and a busy compositor is asked again.
+    if (next.isEmpty()) return soon.start(2000);
     if (next == now) return;
     now = next;
     emit changed();

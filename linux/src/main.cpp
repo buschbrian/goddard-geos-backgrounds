@@ -35,10 +35,10 @@ static int runApp(int count, char **words) {
     sigemptyset(&ends);
     for (int s : {SIGTERM, SIGINT, SIGHUP}) sigaddset(&ends, s);
     sigprocmask(SIG_BLOCK, &ends, nullptr);
-    const int signals = signalfd(-1, &ends, SFD_CLOEXEC);
+    const int endings = signalfd(-1, &ends, SFD_CLOEXEC);
     QGuiApplication app(count, words);
     app.setQuitOnLastWindowClosed(false);
-    QSocketNotifier ending(signals, QSocketNotifier::Read);
+    QSocketNotifier ending(endings, QSocketNotifier::Read);
     QObject::connect(&ending, &QSocketNotifier::activated, &app, &QCoreApplication::quit);
     try {
         App globe;

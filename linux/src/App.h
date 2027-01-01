@@ -34,6 +34,7 @@ private:
     QString words();
     QJsonObject json();
     LayerState state(Show);
+    Task<void> removeLayer(Species);
 
     Settings settings;
     Control control;
@@ -43,4 +44,5 @@ private:
     Power power;
     Desktop desktop;
     std::vector<std::unique_ptr<Wallpaper>> wallpapers;
+    Task<void> removal;
 };

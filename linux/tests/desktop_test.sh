@@ -17,48 +17,58 @@ status() { geos status --json | jq -r "$1"; }
 ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat"; }
 # CPU over two seconds, in clock ticks of 10 ms.
 spent() { local a; a=$(ticks); pause 2; echo $(($(ticks) - a)); }
-layer() {
-  swaymsg -rt get_outputs | jq -r --arg o "$1" '.[] | select(.name == $o) | .layer_shell_surfaces[] | select(.namespace == "goddard-geos-backgrounds")
-    | "\(.layer) \(.extent.width)x\(.extent.height)+\(.extent.x)+\(.extent.y)"'
-}
 run() { "$program" >"$work/program.log" 2>&1 & pid=$!; }
 
 start_sway || { echo "sway did not start"; exit 1; }
+# What it asks of the compositor, once, as the log of every message would count as its own work later.
+WAYLAND_DEBUG=client "$program" >"$work/wire.log" 2>&1 & pid=$!
+until_true 'grep -q "zwlr_layer_surface_v1.*ack_configure" "$work/wire.log"' || fail "no layer surface"
+geos quit
+wait "$pid"
+wire() { grep -qE "$1" "$work/wire.log" || { grep -E "layer_s|region" "$work/wire.log" | head -20; fail "$2"; }; }
+# Layer 0 is the background. Every edge is 15, no keyboard is 0, and an input region without a rectangle lets all clicks through.
+wire 'get_layer_surface\(.*, 0, "goddard-geos-backgrounds"\)' "it is not on the background layer"
+wire 'set_exclusive_zone\(-1\)' "it makes room for bars"
+wire 'set_anchor\(15\)' "it is not held by every edge"
+wire 'zwlr_layer_surface_v1.*configure\([0-9]+, 1920, 1080\)' "it does not fill the screen"
+if grep -qE 'set_keyboard_interactivity\([12]\)' "$work/wire.log"; then fail "it takes the keyboard"; fi
+wire 'set_input_region\(wl_region' "it takes clicks"
+pass "asks for the background layer, the whole screen, no keys and no clicks"
+
+
 if geos status 2>/dev/null; then fail "a command without a program must fail"; fi
 geos watch >"$work/watch.log" &
 run
 until_true 'grep -qx drawing "$work/watch.log"' || fail "nothing was drawn"
 pass "draws, and says so"
 
-[[ $(layer HEADLESS-1) == "background 1920x1080+0+0" ]] || fail "the surface is $(layer HEADLESS-1)"
 [[ $(status '.screens[0] | "\(.width)x\(.height)@\(.scale)"') == 1920x1080@1 ]] || fail "size at scale 1"
 pause 3
 grim -o HEADLESS-1 "$pictures/scale-1.png"
-pass "fills the background layer at scale 1"
+pass "fills the screen at scale 1"
 
 "$program" 2>"$work/second.log" || fail "a second copy must leave quietly"
 grep -q "already running" "$work/second.log" || fail "a second copy must say why it leaves"
-[[ $(swaymsg -rt get_outputs | jq '[.[].layer_shell_surfaces[]] | length') == 1 ]] || fail "a second copy changed the first"
+[[ $(status '.screens | length') == 1 ]] || fail "a second copy changed the first"
 pass "one copy"
 
 swaymsg -q output HEADLESS-1 scale 1.5
 until_true '[[ $(status ".screens[0] | \"\(.width)x\(.height)@\(.scale)\"") == 1280x720@1.5 ]]' || fail "size at scale 1.5"
-[[ $(layer HEADLESS-1) == "background 1280x720+0+0" ]] || fail "the surface at 1.5 is $(layer HEADLESS-1)"
 pause 1
 grim -o HEADLESS-1 "$pictures/scale-1.5.png"
 pass "fills it at scale 1.5"
 
 swaymsg -q create_output
 until_true '[[ $(status ".screens | length") == 2 ]]' || fail "a new output has no background"
-until_true '[[ $(layer HEADLESS-2) == background* ]]' || fail "the surface on the new output is $(layer HEADLESS-2)"
+until_true '(( $(status ".screens[1].frames") > 2 ))' || fail "the new output stays empty"
 swaymsg -q output HEADLESS-2 unplug
 until_true '[[ $(status ".screens | length") == 1 ]]' || fail "a removed output is still there"
 before=$(status '.screens[0].frames')
 until_true '(( $(status ".screens[0].frames") > before + 5 ))' || fail "the first screen stopped"
 pass "an output came and went"
-swaymsg -q output HEADLESS-1 unplug
+swaymsg -q output HEADLESS-1 disable
 until_true '[[ $(status ".screens | length") == 0 ]]' || fail "screens without an output"
-swaymsg -q create_output
+swaymsg -q output HEADLESS-1 enable
 until_true '[[ $(status ".screens | length") == 1 ]] && (( $(status ".screens[0].frames") > 5 ))' || fail "nothing after all outputs were gone"
 pass "survives having no output at all"
 

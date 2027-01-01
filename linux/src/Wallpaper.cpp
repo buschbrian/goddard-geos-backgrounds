@@ -29,6 +29,7 @@ Wallpaper::Wallpaper(QScreen *screen, Engine &engine, QObject *parent)
     next.setTimerType(Qt::PreciseTimer);
     connect(&next, &QTimer::timeout, this, &Wallpaper::draw);
     connect(&window, &QQuickWindow::frameSwapped, this, &Wallpaper::follow, Qt::QueuedConnection);
+    connect(globe, &GlobeItem::readyChanged, this, &Wallpaper::takeLook);
     window.installEventFilter(this);
 }
 
@@ -51,12 +52,23 @@ void Wallpaper::setFacts(const ScreenFacts &facts) {
 }
 
 void Wallpaper::apply(const Settings &settings, const Look &chosen) {
-    look = chosen;
+    wanted = chosen;
+    globe->prepare(wanted);
     showsBorders = settings.showBorders;
     showsPlaces = settings.showPlaces;
     showsPanels = settings.showPanels;
+    if (window.isVisible()) return takeLook();
+    look = wanted;
     window.setColor(look.pageColor());
-    if (!window.isVisible()) window.show();
+    window.show();
+}
+
+/// Reading the lights takes a third of a second, so the old look stays until they are here.
+void Wallpaper::takeLook() {
+    if (globe->isReady(wanted)) {
+        look = wanted;
+        window.setColor(look.pageColor());
+    }
     wake();
 }
 

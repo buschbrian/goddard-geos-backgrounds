@@ -1,0 +1,111 @@
+#include "Snapshot.h"
+#include "FieldStore.h"
+#include "GlobeStill.h"
+#include "Layout.h"
+#include "PanelsItem.h"
+#include "PlacesItem.h"
+#include "Settings.h"
+#include "Track.h"
+#include <QFile>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <stdexcept>
+
+static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
+                           "[--forecast] [--events FILE] [--no-places] [--no-borders]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
+
+static void draw(QStringList arguments) {
+    /// Reads "--name value" and takes it out of the arguments.
+    const auto option = [&](const QString &name) -> std::optional<QString> {
+        const auto i = arguments.indexOf(name);
+        if (i < 0) return {};
+        if (i + 1 >= arguments.size()) throw std::runtime_error(usage);
+        const QString value = arguments[i + 1];
+        arguments.remove(i, 2);
+        return value;
+    };
+    const auto pick = [&]<class T, class Raw>(const QString &name, const std::vector<T> &all, Raw raw, T standard) {
+        const auto word = option(name);
+        if (!word) return standard;
+        if (const auto one = chosen(all, raw, *word)) return *one;
+        QStringList names;
+        for (T one : all) names << raw(one);
+        throw std::runtime_error((name + ": " + names.join(", ")).toStdString());
+    };
+    std::vector<Show> shows = show::all();
+    std::erase(shows, Show::Turns);
+    const Show show = pick("--layer", shows, show::raw, Show::Salt);
+    ScreenState state;
+    state.look = {pick("--theme", std::vector{Theme::Night, Theme::Dusk, Theme::Day}, [](Theme t) { return look::raw(t); }, Theme::Night),
+                  pick("--colors", Settings::palettes(), [](Palette p) { return look::raw(p); }, Palette::ByLayer),
+                  pick("--globe", Settings::globes(), [](Globe g) { return look::raw(g); }, Globe::Lights),
+                  pick("--from", Settings::tilts(), [](Tilt t) { return look::raw(t); }, Tilt::South)};
+    std::optional<std::vector<NaturalEvent>> events;
+    if (const auto name = option("--events")) {
+        QFile file(*name);
+        if (!file.open(QFile::ReadOnly)) throw std::runtime_error("--events needs a saved reply");
+        events = eventfeed::decode(file.readAll());
+    }
+    state.showsPlaces = !arguments.removeAll("--no-places");
+    state.showsBorders = !arguments.removeAll("--no-borders");
+    const bool forecast = arguments.removeAll("--forecast");
+    const auto size = QRegularExpression(R"(^(\d+)x(\d+)@[\d.]+$)").match(arguments.value(1));
+    bool isNumber = false;
+    const double phase = arguments.value(2).toDouble(&isNumber);
+    if (arguments.size() < 3 || arguments.size() > 4 || !size.hasMatch() || !isNumber) throw std::runtime_error(usage);
+
+    std::vector<std::shared_ptr<FieldStore>> stores;
+    for (Species s : show::species(show)) {
+        const QString folder = arguments.size() < 4 ? FieldStore::defaultFolder(s) : show == Show::Together ? arguments[3] + "/" + species::folderName(s) : arguments[3];
+        stores.push_back(std::make_shared<FieldStore>(s, folder));
+    }
+    Engine engine(stores, show, forecast);
+    if (forecast && !(engine.window() && engine.window()->run)) throw std::runtime_error("No forecast run in that folder meets the analysis");
+    engine.seek(phase);
+    state.engine = &engine;
+    state.moment = engine.advance(0);
+    if (const auto window = engine.window()) for (Species s : state.moment.layers()) engine.statistics(s).computeNow(*window);
+
+    state.size = {size.captured(1).toDouble(), size.captured(2).toDouble()};
+    state.scale = qGuiApp->devicePixelRatio();
+    // Room for a bar above and one below, as in the Mac app's stills.
+    state.free = {0, 34, state.size.width(), state.size.height() - 104};
+    const Layout layout(state.size, state.free);
+    state.center = layout.center;
+    state.radius = layout.radius;
+    QImage picture = GlobeStill::drawn(state);
+    if (picture.isNull()) throw std::runtime_error("The globe was not drawn. It needs Vulkan, or OpenGL on a running desktop");
+
+    // The words need no GPU.
+    QQuickWindow window;
+    window.setColor(Qt::transparent);
+    window.resize(state.size.toSize());
+    PlacesItem places(window.contentItem());
+    PanelsItem panels(window.contentItem());
+    places.setStill(true);
+    places.setEvents(events);
+    for (QQuickItem *item : {static_cast<QQuickItem *>(&places), static_cast<QQuickItem *>(&panels)}) item->setSize(state.size);
+    window.show();
+    places.setState(state);
+    panels.setState(state);
+    QImage words = window.grabWindow();
+    words.setDevicePixelRatio(1);
+    picture.setDevicePixelRatio(1);
+    QPainter(&picture).drawImage(0, 0, words);
+    if (!picture.convertToFormat(QImage::Format_RGB888).save(arguments[0], "PNG")) throw std::runtime_error("The snapshot was not saved");
+}
+
+int snapshot(int count, char **words) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // The scale belongs to the whole program in Qt, so it is read before anything else.
+    for (int i = 0; i < count; i++) if (const char *at = strchr(words[i], '@'); at && i == 3) qputenv("QT_SCALE_FACTOR", at + 1);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    QGuiApplication app(count, words);
+    try { draw(app.arguments().mid(2)); } catch (const std::exception &error) {
+        fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+    return 0;
+}

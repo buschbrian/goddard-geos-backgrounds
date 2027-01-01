@@ -14,7 +14,7 @@ target_link_libraries(goddard-geos-backgrounds PRIVATE geosapp PkgConfig::WAYLAN
 file(RELATIVE_PATH omarchy_setup ${CMAKE_INSTALL_FULL_BINDIR} ${CMAKE_INSTALL_FULL_DATADIR}/goddard-geos-backgrounds/omarchy/setup)
 target_compile_definitions(goddard-geos-backgrounds PRIVATE VERSION="${PROJECT_VERSION}" OMARCHY_SETUP="${omarchy_setup}")
 
-qt_add_executable(app_test tests/app_test.cpp)
+add_executable(app_test tests/app_test.cpp)
 set_target_properties(app_test PROPERTIES AUTOMOC ON)
 target_link_libraries(app_test PRIVATE geosapp Qt6::Test)
 target_compile_definitions(app_test PRIVATE SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
