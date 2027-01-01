@@ -120,6 +120,21 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+/// A file that goes bad while the store still has it open is given up too, or it would be read again at every frame.
+@MainActor @Test func aFieldThatGoesBadWhileOpenIsGivenUp() async throws {
+    try await inFolder { folder in
+        let stored = try store(.salt, in: folder), window = FieldWindow(newest: newest), gone = window.oldest.advanced(by: 7)
+        #expect(stored.field(gone) != nil)
+        try FileManager.default.removeItem(at: stored.folder.appending(path: gone.fileName))
+        let cache = HomeCache(store: stored), statistics = StatsCache(store: stored)
+        cache.prepare(window, at: GridCell(home))
+        try await read(cache) { cache.values.count == 239 }
+        #expect(!stored.available.contains(gone) && stored.field(gone) == nil)
+        statistics.computeNow(window)
+        #expect(statistics.values.count == 239)
+    }
+}
+
 @MainActor @Test func theValueUnderTheNameIsThatOfTheDate() async throws {
     try await inFolder { folder in
         let cell = GridCell(home)

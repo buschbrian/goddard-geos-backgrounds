@@ -320,6 +320,9 @@ final class Engine {
         }
     }
 
+    /// The date in words, made once for each field because it is asked for at every frame.
+    private var dated: (step: ModelStep, label: String)?
+
     /// Sets the movement across a new pair, once. Arriving halfway through would make the salt jump.
     /// While nothing is visible yet, it is worked out in the background and the fade waits for it: false until then.
     /// The first frame never waits, because a still has no other.
@@ -417,12 +420,13 @@ final class Engine {
         // The last field is 30 days or more from the first, so fade between them instead of blending them.
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
-        return Moment(species: species, phase: phase, window: window,
-                      label: isWaiting ? nil : window?.shown(at: phase).step.label,
+        let field = isWaiting ? nil : window?.shown(at: phase)
+        if field?.step != dated?.step { dated = field.map { ($0.step, $0.step.label) } }
+        return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
                       saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,
-                      run: isWaiting ? nil : window?.shown(at: phase).run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())
+                      run: field?.run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())
     }
 }

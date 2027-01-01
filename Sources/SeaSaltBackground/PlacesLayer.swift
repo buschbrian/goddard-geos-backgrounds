@@ -171,14 +171,14 @@ final class PlacesLayer: CALayer {
         let takesTurns = isCrowded || view != nil, first = visited(view)
         for n in marks.indices {
             let i = first.map { n == 0 ? $0 : n <= $0 ? n - 1 : n } ?? n, (place, dot, text) = marks[i]
-            let art = place.isHome ? homeArt : art, named = art.width(place.name), reach = art.dotRadius + 3
-            let (width, height, hasNote) = box(of: place, view), note = hasNote ? note : nil
-            if place.isHome, note == nil { noteLayer.isHidden = true }
             guard let (anchor, facing) = sight.see(place.point) else {
                 (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null))
                 if place.isHome { noteLayer.isHidden = true }
                 continue
             }
+            let art = place.isHome ? homeArt : art, named = art.width(place.name), reach = art.dotRadius + 3
+            let (width, height, hasNote) = box(of: place, view), note = hasNote ? note : nil
+            if place.isHome, note == nil { noteLayer.isHidden = true }
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
             let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - height : anchor.y + reach, width: width, height: height)

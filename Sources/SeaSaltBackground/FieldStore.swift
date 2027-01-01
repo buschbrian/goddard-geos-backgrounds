@@ -124,6 +124,13 @@ final class FieldStore {
         return data
     }
 
+    /// Looks at the file again after something else could not read it, and gives the field up if it is gone or damaged, though it may still be open here.
+    func recheck(_ id: FieldID) {
+        guard let store = holder(of: id) else { return }
+        store.open.removeAll { $0.step == id.step }
+        _ = store.field(id.step)
+    }
+
     nonisolated static func isValid(_ data: NSData, of species: Species) -> Bool { salt_field_is_valid(species.core, data.bytes.assumingMemoryBound(to: UInt16.self)) }
 
     /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.

@@ -207,6 +207,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     private func draw(on drawable: CAMetalDrawable, at time: CFTimeInterval) {
+        // One for the whole frame. Each layer's own then costs next to nothing.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }

@@ -77,7 +77,7 @@ final class HomeCache {
             guard let value else {
                 asked.remove(id)
                 last = nil
-                _ = store.field(id)
+                store.recheck(id)
                 continue
             }
             if id.run == nil { values[id.step] = value } else { forecasts[id] = value }

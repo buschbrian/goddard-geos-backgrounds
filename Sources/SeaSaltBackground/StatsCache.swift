@@ -62,7 +62,7 @@ final class StatsCache {
         guard let stats else {
             asked.remove(id)
             last = nil
-            _ = store.field(id)
+            store.recheck(id)
             return
         }
         if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
