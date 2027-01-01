@@ -3,25 +3,30 @@ import QuartzCore
 /// A forecast is never shown without the word, on the desktop or in a saved picture, whatever else is hidden.
 @MainActor
 final class ForecastWord: CALayer {
-    private var saysDate = false
+    private var saysDate = false, saysMore = false
+    private let word: TextLine
 
     init(pixelsPerPoint: CGFloat, look: Style, layout: Layout) {
+        word = TextLine(size: 17, weight: .medium, alpha: 1, scale: pixelsPerPoint, theme: look.theme)
         super.init()
-        let word = TextLine(size: 17, weight: .medium, alpha: 1, scale: pixelsPerPoint, theme: look.theme)
-        word.say("Forecast, experimental")
         // Where the date would be.
         let r = layout.statistics ?? layout.scale, isLeft = layout.isOnLeft(r)
         word.put(x: isLeft ? r.minX : r.maxX, baseline: r.minY + (layout.statistics == nil ? Layout.noteLine : Layout.upperLine(0, ruleAfter: 2)), edge: isLeft ? .left : .right)
         addSublayer(word)
         isHidden = true
-        saysDate = layout.statistics == nil || layout.shows(.date)
+        (saysDate, saysMore) = (layout.statistics == nil || layout.shows(.date), layout.showsAny)
     }
-    override init(layer: Any) { super.init(layer: layer) }
+    override init(layer: Any) {
+        word = TextLine(layer: (layer as! ForecastWord).word)
+        super.init(layer: layer)
+    }
     required init?(coder: NSCoder) { nil }
 
     /// With the panels on, the date says it, if it is there.
     func update(_ moment: Engine.Moment, showsPanels: Bool) {
         let hidden = moment.run == nil || showsPanels && saysDate
+        // The line by the timeline says that it is experimental.
+        word.say(showsPanels && saysMore ? "Forecast" : "Forecast, experimental")
         if isHidden != hidden { isHidden = hidden }
     }
 }

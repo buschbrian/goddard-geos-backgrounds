@@ -51,7 +51,7 @@ enum Species: String, CaseIterable, Sendable {
         case .carbon: "Smoke, soot and other carbon particles"
         case .sulfateNitrate: "Haze from people and from nature"
         case .allAerosols: "All the particles in the air"
-        case .rain: "Rain and snow reaching the ground"
+        case .rain: "Water that reaches the ground"
         }
     }
     /// What the legend measures, the same wherever it stands, and where its colors start.
@@ -124,10 +124,10 @@ enum Species: String, CaseIterable, Sendable {
     /// One scale for salt and dust side by side, so equal position means equal optical depth.
     /// A cube root keeps faint salt visible beside dust. In the 17 days to 31 Dec 2026, 0.02% of the globe's dust and almost no salt was stronger than this.
     static let sharedTop: Float = 1
-    /// The plain line and the legend's note. How the colors read is in the first, or in the second where a long line leaves no room.
+    /// The plain line under the title, and the line under the legend: how the colors read, and where they start.
     static func words(_ species: [Species], _ theme: Theme) -> (plain: String, note: String) {
-        let plain = species.count > 1 ? sharedPlain : species[0].plain, note = species[0].legend.note, isShort = plain.count <= 30
-        return (isShort ? "\(plain). \(theme.more)" : plain, isShort ? note : theme.more + (note.isEmpty ? "" : ", " + note.lowercased()))
+        let note = species[0].legend.note
+        return (species.count > 1 ? sharedPlain : species[0].plain, theme.more + (note.isEmpty ? "" : ", " + note.lowercased()))
     }
     static let sharedPlain = "Sea spray and dust aloft"
     static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]

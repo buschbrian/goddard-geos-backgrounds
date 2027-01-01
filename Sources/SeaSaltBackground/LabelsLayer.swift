@@ -28,6 +28,13 @@ final class TextLine: CATextLayer {
     /// At the left or right edge of a block this wide.
     func put(at isLeft: Bool, of width: CGFloat, baseline: CGFloat) { put(x: isLeft ? 0 : width, baseline: baseline, edge: isLeft ? .left : .right) }
 
+    func resize(_ size: CGFloat) {
+        guard size != fontSize else { return }
+        face = NSFont(descriptor: face.fontDescriptor, size: size)!
+        (font, fontSize) = (face, size)
+        settle()
+    }
+
     func say(_ text: String) {
         guard string as? String != text else { return }
         string = text
@@ -117,6 +124,9 @@ final class LabelsLayer: CALayer {
     private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
     private var timeline = CGRect.zero
+    /// On an upright screen with nothing under the dates, they end level with the words under the color scale.
+    private var isLow: Bool { layout?.statistics != nil && !hasLegend && window?.run == nil && (note.string as? String ?? "").isEmpty }
+    private var wasLow = false
     private var layout: Layout?
     private var hasLegend: Bool { layout?.flanks != nil }
     private var species: [Species] = []
@@ -252,8 +262,8 @@ final class LabelsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.layout = layout
-        let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
-        timeline = l
+        let l = layout.timeline.offsetBy(dx: 0, dy: isLow ? Layout.noteLine - Layout.dateLine : 0), r = layout.scale(bars: max(species.count, 1))
+        (timeline, wasLow) = (l, isLow)
         // Under the chart the line of words above the timeline is empty. Elsewhere it starts at the edge of the screen.
         let isLeft = hasLegend || layout.isOnLeft(l), near = isLeft ? l.minX : l.maxX, far = isLeft ? l.maxX : l.minX
         let start = isLeft ? CATextLayerAlignmentMode.left : .right, end = isLeft ? CATextLayerAlignmentMode.right : .left
@@ -379,7 +389,7 @@ final class LabelsLayer: CALayer {
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
             span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
-            run.say(moment.run.map { (hasPanels ? "Forecast, run started " : "Run started ") + $0.label } ?? "")
+            run.say(moment.run?.words ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
@@ -387,6 +397,10 @@ final class LabelsLayer: CALayer {
             tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: hasPanels ? "" : Self.small)
             // In an upright corner a first load needs the same line.
             forecastNote.isHidden = moment.window?.run == nil || !(layout?.showsAny ?? true) || hasPanels && !hasLegend && !(note.string as? String ?? "").isEmpty
+            if let layout, isLow != wasLow {
+                place(layout)
+                drawnTo = nil
+            }
         }
         if drawnTo != snapped {
             drawnTo = snapped
