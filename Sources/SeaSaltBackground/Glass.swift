@@ -109,13 +109,13 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         return abs(next - goal) < 0.004 ? goal : next
     }
 
-    /// Looks for the window and lies down on it: often while it moves, and seldom otherwise.
+    /// Looks for the window and lies down on it: often while it moves, and seldom while the glass cannot be seen.
     @objc func follow() {
         timer?.invalidate()
         timer = nil
         guard strength != .off else { return leave() }
         defer {
-            let next = Timer(timeInterval: movedAt.timeIntervalSinceNow > -0.6 ? 1 / 60 : over == 0 ? 0.5 : 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
+            let next = Timer(timeInterval: movedAt.timeIntervalSinceNow > -0.6 ? 1 / 60 : over == 0 || !window.occlusionState.contains(.visible) ? 0.5 : 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
             RunLoop.main.add(next, forMode: .common)   // also while a menu is open
             timer = next
         }

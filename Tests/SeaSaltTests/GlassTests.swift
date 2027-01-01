@@ -223,8 +223,11 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     glass.redraw()
     wait(0.3)
     #expect(glass.isMoving)
-    // It goes with the window.
+    // It goes with the window, and comes back with it.
     target.orderOut(nil)
     wait(0.8)
     #expect(!glass.window.isVisible && !glass.isMoving)
+    target.orderFrontRegardless()
+    wait(1.2)
+    #expect(glass.window.isVisible && glass.isMoving && isRightAbove())
 }

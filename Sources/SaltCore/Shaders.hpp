@@ -405,9 +405,9 @@ fragment float4 pane(Varying in [[stage_in]], constant Glass &u [[buffer(0)]], t
     // Words over the storms hide their shapes, so they stand out from what is around them, 4 and 32 points wide, more than they do on the desktop.
     float sharp = log2(u.pixels);
     float3 near = scene.sample(soft, at / u.screen, level(2.0 + sharp)).rgb, far = scene.sample(soft, at / u.screen, level(5.0 + sharp)).rgb;
-    // All three colors by the same share, so that a value keeps its hue.
+    // All three colors by the same share, so that a value keeps its hue, and none goes out beside a bright one.
     float now = dot(c, 1.0 / 3.0), push = 0.25 * (now - dot(near, 1.0 / 3.0)) + 0.6 * (now - dot(far, 1.0 / 3.0));
-    c *= max(1.0 + (1.0 - k) * push / max(now, 0.01), 0.0);
+    c *= max(1.0 + (1.0 - k) * push / max(now, 0.01), 0.3);
 
     float lamp = exp(-length(p - u.lamp) / 170.0), facing = 0.5 + 0.5 * dot(out, normalize(float2(-0.55, -0.83)));
     float line = smoothstep(-0.5, 0.4, inside) * smoothstep(1.9, 0.7, inside);
