@@ -37,7 +37,7 @@ static ScreenState screen(QSizeF size, double scale, QPointF center, double radi
 
 static Halves halves(int count, const std::function<float(int)> &value) {
     std::shared_ptr<uint16_t> out(new uint16_t[size_t(count)], std::default_delete<uint16_t[]>());
-    for (int i = 0; i < count; ++i) { const qfloat16 half = value(i); std::memcpy(out.get() + i, &half, 2); }
+    for (int i = 0; i < count; ++i) { const qfloat16 half(float(value(i))); std::memcpy(out.get() + i, &half, 2); }
     return out;
 }
 
