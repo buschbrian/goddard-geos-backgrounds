@@ -14,12 +14,17 @@ enum About {
             ]),
             ("The layers", [
                 "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
-                "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
+                "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. It has no unit. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
                 "**Sulfate and nitrate.** Their optical depths, added together. Both come from people and from nature. SUEXTTAU plus NIEXTTAU in tavg3_2d_aer_Nx.",
                 "**All aerosols.** Optical depth of every kind of particle in total. TOTEXTTAU in tavg3_2d_aer_Nx.",
                 "**Rain and snow.** Total precipitation as millimeters of water per hour. PRECTOT in tavg3_2d_smp_Nx, three-hour averages.",
+            ]),
+            ("How it is made", [
+                "NASA's model works out the weather with hybrid 4D-EnVar data assimilation, which fits it to observations such as radiosondes (weather balloons) and satellite radiances. The particles come from its aerosol part, GOCART-2G. The model's grid is about 12.5 km. Its output here is on a grid of 0.3125° by 0.25° (1152 by 721 points).",
+                "Of the particles, only the total optical depth is fitted to observations. How much of it is salt, dust or another kind is the model's own. Rain and snow are the model's own too, not radar or rain gauges.",
+                "Dataset Details, under Panels and Sizes in the menu, shows these names and codes beside the globe.",
             ]),
             ("Color", [
                 "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h. The others use square-root scales.",
@@ -28,7 +33,7 @@ enum About {
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a one-line credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude: the global mean, the share of the globe above a level (0.1, \(number(Species.vapor.shareLevel)) kg/m² for water vapor or \(number(Species.rain.shareLevel)) mm/h for rain and snow), and the maximum with its place. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a one-line credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",

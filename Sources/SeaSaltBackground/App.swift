@@ -308,7 +308,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
     }
 
-    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.hidden.formSymmetricDifference([Panel.allCases[item.tag]]) } }
+    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.toggle(Panel.allCases[item.tag]) } }
     @objc func swapRow(_ item: NSMenuItem) { arrange { $0.swapped.formSymmetricDifference([Row.allCases[item.tag]]) } }
     @objc func setTextSize(_ item: NSMenuItem) { arrange { $0.text = TextSize.allCases[item.tag] } }
     @objc func setGlobeSize(_ item: NSMenuItem) { arrange { $0.globe = GlobeSize.allCases[item.tag] } }

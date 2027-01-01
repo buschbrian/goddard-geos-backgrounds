@@ -21,9 +21,12 @@ struct Layout {
     static let panelHeight: CGFloat = 205
     /// Without room beside the globe, the chart reaches this far below the right panel.
     static let chartRoom: CGFloat = 24
-    /// Beside the globe: a label over the legend on the left and over each of two numbers on the right. The legend is as tall as the numbers.
+    /// Beside the globe: a label over the legend on the left and over each number on the right, the last of them smaller. The legend is as tall as the numbers.
     static let side = CGSize(width: 224, height: 214)
-    static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 141), (94, 35)]
+    static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 152), (119, 71), (38, 12)]
+    /// Two layers have a block of four lines each: the label, the mean, the area and the maximum.
+    static let pairLines: [[CGFloat]] = [[200, 152, 132, 114], [86, 38, 18, 0]]
+    static let number: CGFloat = 48
     static let legend: ClosedRange<CGFloat> = 35...185
 
     let center: CGPoint
@@ -46,7 +49,7 @@ struct Layout {
     let flanks: (left: CGRect, right: CGRect)?
 
     let arrangement: Arrangement
-    func shows(_ panel: Panel) -> Bool { !arrangement.hidden.contains(panel) }
+    func shows(_ panel: Panel) -> Bool { arrangement.shows(panel) }
     /// Whether the panels, when on, give the full credit.
     var hasFullCredit: Bool { sources != nil && shows(.sources) }
     /// The baseline of the short credit, a line below where the full one ends or below the timeline's note.

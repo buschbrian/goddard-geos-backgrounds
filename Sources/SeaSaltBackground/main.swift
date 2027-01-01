@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -38,6 +38,8 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     arguments.removeAll { $0 == "--no-borders" }
     let showsHomeValue = !arguments.contains("--no-home-value")
     arguments.removeAll { $0 == "--no-home-value" }
+    let showsDetails = arguments.contains("--details")
+    arguments.removeAll { $0 == "--details" }
     /// Reads "--name a,b" and takes it out of the arguments.
     func list<T: RawRepresentable & Hashable>(_ name: String, _: T.Type) throws -> Set<T> where T.RawValue == String {
         guard let i = arguments.firstIndex(of: name) else { return [] }
@@ -47,7 +49,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         return Set(values)
     }
     let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self),
-                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full, chart: try list("--chart", ChartSubject.self).first ?? .home)
+                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full, chart: try list("--chart", ChartSubject.self).first ?? .home, showsDetails: showsDetails)
     let density = try list("--cities", CityDensity.self).first ?? .standard
     var own: [Place] = []
     for name in ["--city", "--home"] {
@@ -66,7 +68,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in

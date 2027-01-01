@@ -94,8 +94,8 @@ extension Species {
 
 /// The date timeline and the full credit, and the color scale where there is no legend beside the globe.
 final class LabelsLayer: CALayer {
-    /// The date is here only where no panel has it. With panels the line says how long the timeline is.
-    private var date, span, first, last, note, percent: TextLine!
+    /// The date is here only where no panel has it.
+    private var date, span, first, last, note, computed, percent: TextLine!
     private let sources = CALayer()
     /// The timeline with its words, and the color scale where there is no legend beside the globe.
     private let dates = CALayer(), key = CALayer()
@@ -114,7 +114,7 @@ final class LabelsLayer: CALayer {
     private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String?, isWaiting: Bool, here: Int? }
     private var written: Words?
     private var drawnTo: CGFloat?
-    private var title, unit, scaleNote: TextLine!, barNames: [TextLine] = []
+    private var title, scaleNote: TextLine!, barNames: [TextLine] = []
     private let bars = [CAGradientLayer(), CAGradientLayer()]
     private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
@@ -128,7 +128,10 @@ final class LabelsLayer: CALayer {
     /// Coastlines, borders and city places are Natural Earth's over the lights too.
     static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
     private static let estimate = "Model output. Between fields it is an estimate."
-    private static let experimental = "Experimental, for research. Motion is estimated."
+    private static let experimental = "Experimental, for research"
+    /// How it is made says what is a model's and what is an estimate. Without it the line under the timeline does, even with no timeline.
+    private var saysMethod: Bool { layout.map { $0.method != nil && $0.shows(.method) } ?? false }
+    private var isSilent: Bool { layout.map { layout in saysMethod || !Panel.allCases.contains(where: layout.shows) } ?? true }
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
         "GEOS-FP: NASA Goddard Space Flight Center,",
@@ -145,14 +148,17 @@ final class LabelsLayer: CALayer {
         }
         (date, span, percent, run) = (text(17, .medium, 1), text(14, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
         (first, last, markDate, note) = (text(), text(), text(), text())
+        computed = text(Layout.text, .regular, TextLine.quiet)
+        computed.string = Species.computed
         banner = text(30, .medium)
-        (title, unit, scaleNote) = (text(14, .medium, 1), text(), text())
+        (title, scaleNote) = (text(14, .medium), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
-        (loadingName, loadingPercent) = (text(14, .medium), text(62, .light, 1))
+        (loadingName, loadingPercent) = (text(14, .medium), text(Layout.number, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
         [dates, key].forEach(addSublayer)
-        for t in [date, span, percent, run, first, last, markDate, note] { dates.addSublayer(t!) }
-        for t in [title, unit, scaleNote] + barNames { key.addSublayer(t!) }
+        for t in [date, span, percent, run, first, last, markDate] { dates.addSublayer(t!) }
+        for t in [note, computed] { addSublayer(t!) }
+        for t in [title, scaleNote] + barNames { key.addSublayer(t!) }
         addSublayer(banner)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
@@ -193,11 +199,8 @@ final class LabelsLayer: CALayer {
         self.species = species
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
-        // The unit stands apart, at the other end of the line.
-        let words = (isShared ? "Aerosol optical depth (dimensionless)" : first.title).split(separator: " (")
-        title.say(String(words[0]))
-        unit.say(words.count > 1 ? String(words[1].dropLast()) : "")
-        scaleNote.say(isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote)
+        title.say(first.legend.measure)
+        scaleNote.say(first.legend.note)
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
@@ -266,6 +269,9 @@ final class LabelsLayer: CALayer {
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
         note.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine, edge: layout.isOnLeft(l) ? .left : .right)
+        // The numbers need their own words only where there are numbers.
+        computed.isHidden = saysMethod || layout.statistics == nil || !layout.shows(.numbers) && !layout.shows(.chart)
+        computed.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine - Layout.line, edge: layout.isOnLeft(l) ? .left : .right)
         sources.isHidden = !layout.hasFullCredit
         if let s = layout.sources {
             sources.frame = s.snapped(to: pixelsPerPoint)
@@ -285,7 +291,6 @@ final class LabelsLayer: CALayer {
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
         let isScaleLeft = layout.isOnLeft(r)
         title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
-        unit.put(x: isScaleLeft ? r.maxX : r.minX, baseline: titleLine, edge: isScaleLeft ? .right : .left)
         scaleNote.put(x: isScaleLeft ? r.minX : r.maxX, baseline: r.minY + Layout.noteLine, edge: isScaleLeft ? .left : .right)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
@@ -341,6 +346,7 @@ final class LabelsLayer: CALayer {
         // A first load says how far it is, whatever is turned off.
         let noDates = !(layout?.shows(.timeline) ?? true) && !moment.isWaiting && moment.loaded == nil
         if dates.isHidden != noDates { dates.isHidden = noDates }
+        if note.isHidden != (noDates && isSilent) { note.isHidden = noDates && isSilent }
         if opacity != Float(moment.captions) { opacity = Float(moment.captions) }
         if moment.loaded != drawnLoaded {
             drawnLoaded = moment.loaded
@@ -363,13 +369,13 @@ final class LabelsLayer: CALayer {
             written = words
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
-            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
+            span.say(hasPanels && moment.label == nil ? "Waiting for NASA data" : "")
             run.say(moment.run.map { "Forecast, run started \($0.label)" } ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
             let isBeside = moment.isWaiting && layout?.flanks != nil
-            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : Self.estimate)
+            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental + (saysMethod ? "" : ". Motion is estimated.") : saysMethod ? "" : Self.estimate)
         }
         if drawnTo != snapped {
             drawnTo = snapped

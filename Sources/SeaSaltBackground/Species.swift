@@ -42,56 +42,49 @@ enum Species: String, CaseIterable, Sendable {
         case .rain: "Rain and snow"
         }
     }
-    var title: String {
+    /// What the picture shows, in everyday words.
+    var plain: String {
         switch self {
-        case .vapor: "Total water vapor in the air column (kg/m²)"
-        case .sulfateNitrate: "Sulfate + nitrate optical depth (dimensionless)"
-        case .allAerosols: "Total aerosol optical depth (dimensionless)"
-        case .rain: "Rain and snow (mm per hour)"
-        case .carbon: "Carbon aerosol optical depth (dimensionless)"
-        default: "\(name) aerosol optical depth (dimensionless)"
+        case .salt: "Sea spray in the air"
+        case .dust: "Dust carried in the air"
+        case .vapor: "All the moisture in the air"
+        case .carbon: "Smoke and other carbon"
+        case .sulfateNitrate: "Human and natural haze"
+        case .allAerosols: "All the particles in the air"
+        case .rain: "Water falling from clouds"
         }
     }
-    var scaleNote: String {
-        switch self {
-        case .vapor: "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²"
-        case .rain: "Fixed logarithmic scale, clear below \(String(format: "%g", bottom)) mm/h"
-        default: "Fixed square-root scale, optical depth at 550 nm"
-        }
-    }
-    /// What the legend beside the globe measures, and its kind of scale.
+    /// What the legend measures, the same wherever it stands, and where its colors start.
     var legend: (measure: String, note: String) {
         switch self {
-        case .vapor: ("kg per m²", "Linear scale, clear below \(String(format: "%g", bottom))")
-        case .rain: ("mm per hour", "Log scale, clear below \(String(format: "%g", bottom))")
-        default: ("Optical depth at 550 nm", "Square-root scale")
+        case .vapor: ("kg/m² of air column", "Clear below \(String(format: "%g", bottom))")
+        case .rain: ("mm of water per hour", "Clear below \(String(format: "%g", bottom))")
+        default: ("Optical depth at 550 nm", "")
         }
     }
-    /// The variable, wavelength or units, and cadence lines of the data panel.
-    var variableNote: String {
-        let parts = variable.uppercased().split(separator: ",")
-        if parts.count > 1 { return parts.joined(separator: " + ") }
-        if self == .rain { return "\(parts[0]), total precipitation" }
-        return "\(parts[0]), " + (self == .vapor ? "total water vapor" : self == .allAerosols ? "total optical depth" : "\(name.lowercased()) optical depth")
+    /// Dataset Details: the codes and terms that About the Data explains. Each line break is kept.
+    static func details(_ species: [Species], hasForecast: Bool) -> [(name: String, value: String)] {
+        let first = species[0], codes = first.variable.uppercased().split(separator: ",")
+        let variable = species.count > 1 ? species.map { "\($0.variable.uppercased()), \($0.name.lowercased())" }.joined(separator: "\n")
+            : codes.count > 1 ? codes.joined(separator: " + ")
+            : "\(codes[0]), " + (first == .rain ? "total precipitation" : first == .vapor ? "total water vapor" : first == .allAerosols ? "total optical depth" : "\(first.name.lowercased()) optical depth")
+        let isAerosol = first != .vapor && first != .rain
+        return [("Collection", first.collection), ("Variable", variable), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
+                ("Fields", "\(FieldWindow.count) 3-hourly \(first == .vapor ? "instants" : "averages")" + (hasForecast ? ", then \(FieldWindow.forecastCount)" : "")),
+                ("Weather", "Hybrid 4D-EnVar assimilation" + (first == .vapor ? " of radiosondes, satellite radiances" : "")),
+                ("Model", isAerosol ? "GOCART-2G aerosols, ~12.5 km" : "~12.5 km grid")]
     }
-    var measure: (label: String, value: String) {
-        switch self {
-        case .vapor: ("Units", "kg/m² of air column")
-        case .rain: ("Units", "mm of water per hour")
-        default: ("Wavelength", "550 nm")
-        }
-    }
-    var cadence: String { self == .vapor ? "3-hourly instants" : "3-hourly time averages" }
+    /// What observations do to this layer, and what is this app's own.
     var method: [String] {
-        if self == .rain { return ["Weather: hybrid 4D-EnVar data assimilation", "Rain and snow are made by the model", "Model grid ~12.5 km"] }
-        let assimilated = switch self {
-        case .allAerosols: "Assimilates observations of this total"
-        default: "Only total aerosol optical depth is assimilated"
+        let observed = switch self {
+        case .rain: "Rain and snow are the model's own, not observed"
+        case .vapor: "The model fits its weather to observations"
+        case .allAerosols: "The model fits total aerosol to observations"
+        default: "The model fits only total aerosol to observations"
         }
-        return ["Weather: hybrid 4D-EnVar data assimilation"] + (self == .vapor
-            ? ["Inputs include radiosondes and satellite radiances", "Model grid ~12.5 km"]
-            : ["Aerosols: GOCART-2G, ~12.5 km model grid", assimilated])
+        return [observed, "Motion between fields is this app's estimate", Self.computed]
     }
+    static let computed = "Numbers computed by this app, area-weighted"
     /// Statistics count the share of the globe above this.
     var shareLevel: Float { self == .vapor ? 40 : self == .rain ? 1 : 0.1 }
     var shareUnit: String { self == .vapor ? " kg/m²" : self == .rain ? " mm/h" : "" }
@@ -127,6 +120,7 @@ enum Species: String, CaseIterable, Sendable {
     /// One scale for salt and dust side by side, so equal position means equal optical depth.
     /// A cube root keeps faint salt visible beside dust. In the 17 days to 31 Dec 2026, 0.02% of the globe's dust and almost no salt was stronger than this.
     static let sharedTop: Float = 1
+    static let sharedPlain = "Sea spray and dust aloft"
     static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]
 }
 

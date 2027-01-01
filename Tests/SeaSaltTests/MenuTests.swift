@@ -223,7 +223,7 @@ private func blank(at file: URL) throws {
     }
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
-                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "2.4 GB for carbon",
+                 "clear below 15 kg/m²", "4D-EnVar", "GOCART-2G", "radiosondes", "satellite radiances", "12.5 km", "0.3125° by 0.25°", "1152 by 721", "240 fields", "550 nm", "no unit", "Dataset Details", "clear below 0.03 mm/h", "2.4 GB for carbon",
                  "Black Marble", "Natural Earth", "EONET", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
@@ -329,12 +329,19 @@ private func blank(at file: URL) throws {
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Arrangement(in: settings) == Arrangement())
     let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle], text: .large, globe: .medium)
+    // Settings from before there were Dataset Details do not have them, whatever they hide.
+    settings.set(["chart", "method"], forKey: "hiddenPanels")
+    #expect(Arrangement(in: settings) == Arrangement(hidden: [.chart, .method]) && !Arrangement(in: settings).shows(.details))
     chosen.save(in: settings)
     #expect(Arrangement(in: settings) == chosen)
+    var detailed = chosen
+    detailed.toggle(.details)
+    detailed.save(in: settings)
+    #expect(Arrangement(in: settings) == detailed && detailed.shows(.details) && detailed.hidden == chosen.hidden)
     try withLayers([.salt: 240]) { stores in
         var contents = MenuContents(engine: Engine(stores: stores), arrangement: chosen)
         let panels = every(contents.items()).filter { $0.action == #selector(App.togglePanel) }
-        #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.chart, .method] && panels.count == Panel.allCases.count)
+        #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.details, .chart, .method] && panels.count == Panel.allCases.count)
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) && $0.state == .on }.map { Row.allCases[$0.tag] } == [.middle])
         #expect(every(contents.items()).filter { [#selector(App.setTextSize), #selector(App.setGlobeSize)].contains($0.action) && $0.state == .on }.map(\.title) == ["Large", "Medium"])
         contents.textSizes = [.small, .standard]
