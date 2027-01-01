@@ -1,0 +1,127 @@
+#!/bin/bash
+# goddard-geos-backgrounds omarchy on|off
+# Turns the plugin in this folder on or off, and adds its entries to a person's own Omarchy menu file or takes them out again.
+set -euo pipefail
+
+id=goddard-geos-backgrounds
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$HOME/.config/omarchy/plugins/$id
+menu=$HOME/.config/omarchy/extensions/omarchy-menu.jsonc
+first="  // >>> $id: added by \"$id omarchy on\", taken out by \"omarchy off\""
+last="  // <<< $id"
+
+fail() { echo "$id: $*" >&2; exit 1; }
+
+# The menu as Omarchy reads it: whole-line comments and trailing commas do not count.
+entries() { perl -0pe 's/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g' -- "$1" | jq -eS 'if type == "object" then . else error("not an object") end' 2>/dev/null; }
+
+without_ours() {
+  # Where we had to add the braces too, they go with ours, unless something else has come to be between them.
+  FIRST=$first LAST=$last perl -0pe 's/(?:\n(?=\{\n\Q$ENV{FIRST}\E, braces, noeol))?^\{\n\Q$ENV{FIRST}\E, braces[^\n]*\n.*?^\Q$ENV{LAST}\E\n\}\n//ms;
+    s/\n\Q$ENV{FIRST}\E, inline\n.*?\Q$ENV{LAST}\E\n//s; s/^\Q$ENV{FIRST}\E[^\n]*\n.*?\Q$ENV{LAST}\E\n//ms' "$1"
+}
+
+# The entries that are not ours, of what entries() gave.
+others() { jq -S 'with_entries(select(.key | startswith("appearance.background.geos") | not))' <<<"$1"; }
+# What a comment-only or empty file stands for.
+braced() {
+  ! grep -qv '^[[:space:]]*\(//.*\)\?$' "$1" || return 0
+  [[ -z $(tail -c 1 "$1") ]] || echo >>"$1"   # or the brace would be part of a last comment
+  printf '{\n}\n' >>"$1"
+}
+
+# Everything else in the file must read the same before and after, or the file stays as it is, and left says so.
+left=false
+leave() { echo "$menu $1. The entries are in $here/menu.jsonc" >&2; left=true; }
+write_menu() {
+  local action=$1 work begins ends before after ours target new how bare=false
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' RETURN
+  if [[ -e $menu ]]; then cp "$menu" "$work/read"; else [[ $action == on ]] || return 0; : >"$work/read"; fi
+  begins=$(grep -cF "$first" "$work/read" || true)
+  ends=$(grep -cxF "$last" "$work/read" || true)
+  [[ $action == on || $begins != 0 || $ends != 0 ]] || return 0
+  without_ours "$work/read" >"$work/plain"
+  # Our part is there once and whole, or not at all.
+  if [[ $begins != "$ends" ]] || ((begins > 1)) || grep -qF -e "$first" -e "$last" "$work/plain"; then
+    leave "has a damaged or repeated $id section, so it was left alone"
+    return 0
+  fi
+  grep -qv '^[[:space:]]*\(//.*\)\?$' "$work/plain" || bare=true
+  cp "$work/read" "$work/whole"
+  braced "$work/whole"
+  before=$(entries "$work/whole") && [[ $(jq -r '.items | type' <<<"$before") != object ]] ||
+    { leave "could not be read as a menu, so it was left alone"; return 0; }
+  if [[ $action == off ]]; then
+    cp "$work/plain" "$work/new"
+  elif $bare; then
+    # No object to add to: the braces are ours too, and the start line says so, for "off".
+    how=", braces"
+    if [[ ! -e $menu ]] || grep -qF "$first, braces, new" "$work/read"; then
+      how+=", new"
+    elif [[ -s $work/plain && -n $(tail -c 1 "$work/plain") ]]; then
+      how+=", noeol"
+    fi
+    { cat "$work/plain"; [[ $how != *noeol ]] || echo; printf '{\n%s%s\n' "$first" "$how"; cat "$here/menu.jsonc"; printf '%s\n}\n' "$last"; } >"$work/new"
+  else
+    # Right after the opening brace, where a comma before them is never missing.
+    FIRST=$first LAST=$last perl -0pe 'BEGIN { local $/; open my $f, "<", shift @ARGV or die; $ours = <$f> }
+      s/\A((?:\s*\/\/[^\n]*\n|\s)*\{)(\n?)/"$1\n$ENV{FIRST}" . ($2 ? "" : ", inline") . "\n$ours$ENV{LAST}\n"/e' "$here/menu.jsonc" "$work/plain" >"$work/new"
+  fi
+  cp "$work/new" "$work/after"
+  braced "$work/after"
+  after=$(entries "$work/after") || after=
+  # The right side is quoted, or [ and \ in a person's own entries would be read as a pattern.
+  [[ -n $after && $(others "$after") == "$(others "$before")" ]] ||
+    { leave "was left alone, as other entries would have changed"; return 0; }
+  if [[ $action == on ]]; then
+    { printf '{\n'; cat "$here/menu.jsonc"; printf '}\n'; } >"$work/ours"
+    ours=$(entries "$work/ours")
+    jq -ne --argjson after "$after" --argjson ours "$ours" '($ours | keys) - ($after | keys) == []' >/dev/null ||
+      { leave "did not take the entries, so it was left alone"; return 0; }
+  elif [[ ! -s $work/new ]] && grep -qF "$first, braces, new" "$work/read"; then
+    rm -f "$menu"   # there was none before
+    return 0
+  fi
+  cmp -s "$work/new" "$menu" && return 0
+  mkdir -p "$(dirname "$menu")"
+  # The file itself, so that a link into someone's dotfiles stays a link. Replaced in one step, with its permissions.
+  target=$(readlink -f "$menu")
+  mkdir -p "$(dirname "$target")"
+  new=$(mktemp "$target.XXXXXX")
+  if [[ -e $target ]]; then cp -p "$target" "$new"; else chmod =rw "$new"; fi
+  cat "$work/new" >"$new" || { rm -f "$new"; fail "$menu could not be written, and is as it was"; }
+  cmp -s "$work/read" "$target" || [[ ! -e $target && ! -s $work/read ]] || { rm -f "$new"; fail "$menu changed while it was being edited. Try again"; }
+  mv -f "$new" "$target"
+}
+
+# A link to this folder, or one that leads nowhere any more.
+is_ours() { [[ -L $plugin ]] && [[ ! -e $plugin || $(readlink -f "$plugin") == $(readlink -f "$here") ]]; }
+
+command -v omarchy >/dev/null && command -v jq >/dev/null || fail "Omarchy is not here"
+command -v perl >/dev/null || fail "perl is needed"
+case ${1:-} in
+on)
+  [[ ! -e $plugin ]] || is_ours || fail "$plugin is already there, from another way of installing"
+  mkdir -p "$(dirname "$plugin")"
+  ln -sfn "$here" "$plugin"
+  omarchy-shell shell rescanPlugins >/dev/null
+  # The shell answers before it has looked.
+  for _ in {1..50}; do
+    omarchy-shell shell listPlugins | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null && break
+    sleep 0.1
+  done
+  omarchy plugin enable "$id"
+  write_menu on
+  if $left; then echo "The plugin is enabled, but its menu entries are not there"; else echo "On. Its menu is under Appearance, Background, Goddard GEOS"; fi
+  ;;
+off)
+  omarchy plugin disable "$id" || true
+  ! is_ours || rm -f "$plugin"
+  # No shell runs over ssh or on a console, and the menu entries still have to go.
+  omarchy-shell -q shell rescanPlugins || true
+  write_menu off
+  echo "Off. Omarchy's own background is back"
+  ;;
+*) fail "omarchy on, or omarchy off" ;;
+esac
