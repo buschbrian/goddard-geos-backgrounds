@@ -22,7 +22,7 @@ enum GlassStrength: String, CaseIterable, Sendable {
 ///
 /// Nothing in that program is changed. The sheet is this app's own window: it lets every click through, follows the other
 /// window about and lies just above it, so whatever covers that window covers the glass too. macOS tells any app where
-/// windows are, and this asks for nothing more: not their titles, and not what is in them.
+/// windows are and how long ago a key was pressed, and this asks for nothing more: not their titles, not what is in them, and not which key.
 @MainActor
 final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     static let program = "com.microsoft.VSCode"
@@ -31,9 +31,16 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     var painter: Painter { didSet { if painter !== oldValue { prepared = nil } } }
     /// Each screen's frame, and where its globe is.
     var screens: [(frame: CGRect, layout: Layout)] = [] { didSet { redraw() } }
-    var strength = GlassStrength.off { didSet { redraw() } }
+    var strength = GlassStrength.off { didSet { chosenAt = .now; redraw() } }
     /// On battery, unless the smoothest motion is chosen.
     var saving = false { didSet { pace() } }
+    /// Steps back while that program is in use, so that words are easy to read, and is clear again after a pause.
+    var fades = true { didSet { redraw() } }
+    /// Seconds since a key, a click or a scroll in that program.
+    var idle: () -> Double = {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == program else { return .infinity }
+        return [.keyDown, .leftMouseDown, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
+    }
     /// The processes whose front window gets the glass.
     var owners: () -> Set<Int> = { Set(NSRunningApplication.runningApplications(withBundleIdentifier: program).map { Int($0.processIdentifier) }) }
 
@@ -42,7 +49,12 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     private var link: CAMetalDisplayLink?, timer: Timer?
     private(set) var over: CGWindowID = 0
     var isMoving: Bool { link != nil }
-    private var movedAt = Date.distantPast, lamp: CGPoint?
+    private var movedAt = Date.distantPast, chosenAt = Date.distantPast, lamp: CGPoint?
+    private var isInUse = false { didSet { if isInUse != oldValue { pace() } } }
+    /// The share of the chosen strength that shows now, and when it was last brought nearer to where it is going.
+    private(set) var share: Float = 1
+    private var sharedAt: CFTimeInterval?
+    private var goal: Float { isInUse ? 0.4 : 1 }
     /// What a still glass shows now, to draw it again only when that changes.
     private var drawn: Painter.Pane?
     private var prepared: Style?
@@ -87,6 +99,15 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         return nil
     }
 
+    /// The click that chose a strength does not count, so that the choice can be seen.
+    nonisolated static func isInUse(idle: Double, sinceChosen: Double) -> Bool { idle < min(10, sinceChosen) }
+
+    /// A share of the strength, some seconds nearer to its goal: back quickly, and clear again slowly. It gets there, so that a still glass can rest.
+    nonisolated static func fade(_ share: Float, to goal: Float, after seconds: Double) -> Float {
+        let next = goal + (share - goal) * Float(exp(-max(seconds, 0) / (goal < share ? 0.25 : 0.8)))
+        return abs(next - goal) < 0.004 ? goal : next
+    }
+
     /// Looks for the window and lies down on it: often while it moves, and seldom otherwise.
     @objc func follow() {
         timer?.invalidate()
@@ -110,6 +131,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         fit()
         if over != found.id || !found.isCovered { window.order(.above, relativeTo: Int(found.id)) }
         over = found.id
+        isInUse = fades && Self.isInUse(idle: idle(), sinceChosen: -chosenAt.timeIntervalSinceNow)
         let seen = painter.styleBehindGlass(isLight: isLight)
         if seen != prepared { (prepared, _) = (seen, painter.prepare(seen)) }
         pace()
@@ -142,12 +164,12 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
 
     /// It moves only while it can be seen, and not while paused.
     @objc private func pace() {
-        guard over != 0, !engine.isStill, window.occlusionState.contains(.visible) else {
+        guard over != 0, !engine.isStill || share != goal, window.occlusionState.contains(.visible) else {
             link?.invalidate()
-            link = nil
+            (link, sharedAt) = (nil, nil)
             return
         }
-        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15 : saving || engine.secondsPerDay > 20 && engine.flight == nil ? 30 : 60
+        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15 : saving || isInUse || engine.secondsPerDay > 20 && engine.flight == nil ? 30 : 60
         if link == nil {
             let link = CAMetalDisplayLink(metalLayer: metal)
             link.delegate = self
@@ -159,6 +181,8 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
 
     nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         MainActor.assumeIsolated {
+            share = Self.fade(share, to: goal, after: update.targetPresentationTimestamp - (sharedAt ?? update.targetPresentationTimestamp))
+            sharedAt = update.targetPresentationTimestamp
             guard var pane = pane() else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { (lamp, pane.lamp) = (nil, Painter.Pane.unlit) } else {
                 // The light follows the pointer, a little behind the hand.
@@ -183,7 +207,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     private func pane() -> Painter.Pane? {
         guard let screen else { return nil }
         return Painter.Pane(box: CGRect(x: window.frame.minX - screen.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: window.frame.width, height: window.frame.height),
-                            screen: screen.frame.size, scale: window.backingScaleFactor, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: lamp ?? Painter.Pane.unlit)
+                            screen: screen.frame.size, scale: window.backingScaleFactor, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight) * share, isLight: isLight, lamp: lamp ?? Painter.Pane.unlit)
     }
 
     private func draw(_ pane: Painter.Pane, on drawable: CAMetalDrawable, at time: CFTimeInterval) {

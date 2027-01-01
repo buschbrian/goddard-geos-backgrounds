@@ -396,7 +396,8 @@ private func blank(at file: URL) throws {
         #expect(!contents.items().contains { $0.title == "Glass over VS Code" })
         contents.glass = .medium
         let choices = contents.items().first { $0.title == "Glass over VS Code" }?.submenu?.items ?? []
-        #expect(choices.map(\.title) == ["Off", "Faint", "Medium", "Strong"] && choices.map(\.state) == [.off, .off, .on, .off])
-        #expect(choices.allSatisfy { $0.action == #selector(App.setGlass) } && choices.map(\.tag) == [0, 1, 2, 3])
+        #expect(choices.prefix(4).map(\.title) == ["Off", "Faint", "Medium", "Strong"] && choices.prefix(4).map(\.state) == [.off, .off, .on, .off])
+        #expect(choices.prefix(4).allSatisfy { $0.action == #selector(App.setGlass) } && choices.prefix(4).map(\.tag) == [0, 1, 2, 3])
+        #expect(choices.count == 6 && choices.last?.title == "Fade While You Work" && choices.last?.action == #selector(App.toggleGlassFades) && choices.last?.state == .on)
     }
 }

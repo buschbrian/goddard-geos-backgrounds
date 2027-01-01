@@ -86,7 +86,7 @@ struct MenuContents {
     /// The person's own switches, and the overlays with nothing to show now.
     var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
     /// Nil on a Mac without Visual Studio Code.
-    var glass: GlassStrength?
+    var glass: GlassStrength?, glassFades = true
 
     func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
@@ -229,7 +229,8 @@ struct MenuContents {
                 submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
                     + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name))]
-            + (glass.map { now in [submenu("Glass over VS Code", GlassStrength.allCases.enumerated().map { item($1.name, #selector(App.setGlass), on: $1 == now, tag: $0) })] } ?? [])
+            + (glass.map { now in [submenu("Glass over VS Code", GlassStrength.allCases.enumerated().map { item($1.name, #selector(App.setGlass), on: $1 == now, tag: $0) }
+                + [line(), item("Fade While You Work", #selector(App.toggleGlassFades), on: glassFades)])] } ?? [])
             + [
                 submenu("Playback", [
                     item("Back to the First Day", #selector(App.jumpToStart), key: "b"),

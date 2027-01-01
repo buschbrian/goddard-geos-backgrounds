@@ -402,8 +402,9 @@ fragment float4 pane(Varying in [[stage_in]], constant Glass &u [[buffer(0)]], t
     float2 at = u.origin + p;
     float3 c;
     for (int j = 0; j < 3; j++) c[j] = scene.sample(soft, (at - out * bend * (1.0 + 0.3 * float(j - 1))) / u.screen, level(0.0))[j];
-    // Words over the storms hide their shapes, so they stand out from what is around them, near and far, more than they do on the desktop.
-    float3 near = scene.sample(soft, at / u.screen, level(3.0)).rgb, far = scene.sample(soft, at / u.screen, level(6.0)).rgb;
+    // Words over the storms hide their shapes, so they stand out from what is around them, 4 and 32 points wide, more than they do on the desktop.
+    float sharp = log2(u.pixels);
+    float3 near = scene.sample(soft, at / u.screen, level(2.0 + sharp)).rgb, far = scene.sample(soft, at / u.screen, level(5.0 + sharp)).rgb;
     c = max(c + (1.0 - k) * (0.25 * (c - near) + 0.6 * (c - far)), 0.0);
 
     float lamp = exp(-length(p - u.lamp) / 170.0), facing = 0.5 + 0.5 * dot(out, normalize(float2(-0.55, -0.83)));

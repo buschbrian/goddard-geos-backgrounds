@@ -21,6 +21,22 @@ private func row(_ id: CGWindowID, _ owner: Int, _ box: CGRect, layer: Int = 0) 
     #expect(Glass.find(in: rows, owners: [9], glass: 99) == nil && Glass.find(in: [], owners: [7], glass: 99) == nil)
 }
 
+@Test func theGlassFadesAndArrives() {
+    // Back within a second, and clear again within four, without a jump or going too far.
+    for (from, goal, seconds) in [(Float(1), Float(0.4), 1.3), (0.4, 1, 4.1)] {
+        var share = from, frames = 0
+        while share != goal, frames < 1000 {
+            let next = Glass.fade(share, to: goal, after: 1 / 30)
+            #expect(abs(next - share) < 0.09 && abs(next - goal) < abs(share - goal))
+            (share, frames) = (next, frames + 1)
+        }
+        #expect(share == goal && Double(frames) / 30 < seconds)
+    }
+    #expect(Glass.isInUse(idle: 9, sinceChosen: 60) && !Glass.isInUse(idle: 11, sinceChosen: 60) && !Glass.isInUse(idle: .infinity, sinceChosen: 60))
+    #expect(!Glass.isInUse(idle: 3.1, sinceChosen: 3) && Glass.isInUse(idle: 1, sinceChosen: 3))
+    #expect(Glass.fade(0.7, to: 0.4, after: 0) == 0.7 && Glass.fade(0.7, to: 1, after: -1) == 0.7 && Glass.fade(1, to: 1, after: 1) == 1)
+}
+
 /// The glass as macOS lays it over another window.
 private struct Sheet {
     let bytes: [UInt8], width: Int
@@ -145,6 +161,8 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     let glass = Glass(engine: engine, painter: painter)
     defer { glass.strength = .off; target.close() }
     glass.owners = { [Int(getpid())] }
+    var idle = Double.infinity
+    glass.idle = { idle }
     glass.screens = NSScreen.screens.map { ($0.frame, Layout(size: $0.frame.size, free: $0.visibleFrame.offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY))) }
     // macOS says what can be seen in an event, which a bare run loop leaves waiting.
     func wait(_ seconds: Double) {
@@ -173,11 +191,23 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     func seconds(_ u: rusage) -> Double { Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
     print("The glass took \((seconds(after) - seconds(before)) / 3 * 100)% of a core")
     #expect(engine.phase != phase)
-    // Paused, it is still, and it follows all the same.
+    // In use, it steps back, unless that is turned off.
+    idle = 0
+    wait(1.8)
+    #expect(glass.share == 0.4)
+    glass.fades = false
+    wait(0.5)
+    #expect(glass.share > 0.5)
+    glass.fades = true
+    wait(1.5)
+    // Paused, it is still, and it follows all the same. It clears first, and then rests.
     engine.paused = true
+    idle = 11
     glass.redraw()
-    wait(0.3)
-    #expect(!glass.isMoving && glass.window.isVisible)
+    wait(0.5)
+    #expect(glass.isMoving && glass.share > 0.4 && glass.share < 1)
+    wait(4)
+    #expect(!glass.isMoving && glass.share == 1 && glass.window.isVisible)
     target.setFrameOrigin(CGPoint(x: free.minX + 20, y: free.minY + 20))
     wait(0.3)
     #expect(glass.window.frame == target.frame && !glass.isMoving)

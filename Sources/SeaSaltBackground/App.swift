@@ -53,7 +53,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "glassFades": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
@@ -84,6 +84,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         glass = Glass(engine: engine, painter: painter)
         rebuild()
+        glass.fades = settings.bool(forKey: "glassFades")
         glass.strength = chosen("glass", .off)
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.applyStyle() }
@@ -213,7 +214,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
                      fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
                      overlays: Overlay.chosen(in: settings), empty: overlays.empty,
-                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength)
+                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength, glassFades: glass.fades)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -268,6 +269,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func setGlass(_ item: NSMenuItem) {
         glass.strength = GlassStrength.allCases[item.tag]
         settings.set(glass.strength.rawValue, forKey: "glass")
+    }
+    @objc func toggleGlassFades() {
+        glass.fades.toggle()
+        settings.set(glass.fades, forKey: "glassFades")
     }
     private func choose(_ value: String, _ key: String) {
         settings.set(value, forKey: key)
