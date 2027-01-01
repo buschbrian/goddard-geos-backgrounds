@@ -2,6 +2,7 @@
 // What one screen draws this frame. The window sets it once a frame, and every QML item on the screen reads it.
 #include "Engine.h"
 #include "Look.h"
+#include "Place.h"
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -17,4 +18,5 @@ struct ScreenState {
     double radius = 0;        // logical pixels. From Layout
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     std::optional<QString> status;
+    std::vector<Place> ownCities;
 };
