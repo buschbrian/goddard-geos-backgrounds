@@ -8,11 +8,18 @@
 #include <tuple>
 #include <vector>
 
+// No step of the loop after this needs another's result.
+#ifdef __clang__
+#define INDEPENDENT _Pragma("clang loop vectorize(assume_safety)")
+#else
+#define INDEPENDENT _Pragma("GCC ivdep")
+#endif
+
 // Estimates how salt moved between two neighboring fields, from the fields alone.
 // Coarse-to-fine Lucas-Kanade on the square-root scale, so faint and bright salt count alike.
 namespace {
 
-// Work space goes back to the Mac when an estimate ends. The usual allocator keeps it: tens of MB while two layers play.
+// Work space goes back to the system when an estimate ends. The usual allocator keeps it: tens of MB while two layers play.
 template <class T> struct Pages {
     using value_type = T;
     T *allocate(size_t n) {
@@ -129,7 +136,7 @@ public:
 Grid load(const uint16_t *half, float top) {
     Grid g(SALT_COLUMNS, SALT_ROWS);
     for (size_t i = 0; i < SALT_CELLS; ++i) {
-        __fp16 value;
+        SaltHalf value;
         std::memcpy(&value, half + i, 2);
         g.v[i] = std::sqrt(std::min(float(value), top) * 2.0f / top);
     }
@@ -231,7 +238,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
                     xt[x] = gx * gt; yt[x] = gy * gt;
                 };
                 cell(w - 1, 0, 1);
-#pragma clang loop vectorize(assume_safety)
+                INDEPENDENT
                 for (int x = 1; x < w - 1; ++x) cell(x - 1, x, x + 1);
                 cell(w - 2, w - 1, 0);
             };
@@ -239,7 +246,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
             const auto take = [&](int y, const float *sums) {
                 const float *xx = sums, *xy = sums + w, *yy = sums + 2 * w, *xt = sums + 3 * w, *yt = sums + 4 * w;
                 float *pu = u.row(y), *pv = v.row(y);
-#pragma clang loop vectorize(assume_safety)
+                INDEPENDENT
                 for (int x = 0; x < w; ++x) {
                     // The added constant holds motion near zero where there is no texture to follow.
                     const float p = xx[x] + 5e-6f, q = yy[x] + 5e-6f, det = p * q - xy[x] * xy[x];
@@ -264,7 +271,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
         const float latitude = std::abs(y * 0.5f - 90.0f);
         const float keep = std::clamp((86.0f - latitude) / 8.0f, 0.0f, 1.0f);
         for (int x = 0; x < u.w; ++x) {
-            const __fp16 out[2] = {__fp16(2 * keep * u.row(y)[x]), __fp16(2 * keep * v.row(y)[x])};
+            const SaltHalf out[2] = {SaltHalf(2 * keep * u.row(y)[x]), SaltHalf(2 * keep * v.row(y)[x])};
             std::memcpy(motionOut + 2 * (size_t(y) * u.w + x), out, 4);
         }
     }

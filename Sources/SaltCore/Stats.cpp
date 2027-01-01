@@ -1,4 +1,4 @@
-#include "SaltCore.h"
+#include "Layers.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -14,7 +14,7 @@ void salt_stats_above(const uint16_t *field, float level, SaltStats *out) {
         double rowSum = 0;
         size_t rowAbove = 0;
         for (size_t i = row * SALT_COLUMNS; i < (row + 1) * SALT_COLUMNS; ++i) {
-            __fp16 half;
+            SaltHalf half;
             std::memcpy(&half, field + i, 2);
             const float value = half;
             rowSum += value;

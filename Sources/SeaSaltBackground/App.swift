@@ -30,7 +30,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
-    private let events = EventStore()
     private var wallpapers: [Wallpaper] = []
     private var glass: Glass!
     private var statusItem: NSStatusItem!
@@ -57,7 +56,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
-                            show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
+                            choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
             painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe, style: style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
@@ -102,8 +101,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
-        events.onChange = { [weak self] in self?.showEvents() }
-        events.run(settings.bool(forKey: "showEvents"))
+        overlays.match()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -179,7 +177,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
-        showEvents()
+        overlays.draw()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
@@ -211,9 +209,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.choice.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
+                     fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
+                     overlays: Overlay.chosen(in: settings), empty: overlays.empty,
                      glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength)
     }
 
@@ -247,8 +246,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func setShow(_ item: NSMenuItem) {
         engine.show = Show.allCases[item.tag]
-        settings.set(engine.show.rawValue, forKey: "show")
-        updater.checkNow()
+        showChoice()
+    }
+    @objc func setSubject(_ item: NSMenuItem) { enter(Subject.allCases[item.tag]) }
+    @objc func nextSubject() { contents.nextSubject.map(enter) }
+    private func enter(_ subject: Subject) {
+        engine.choice = engine.choice(in: subject)
+        showChoice()
+        overlays.match()
+    }
+    private func showChoice() {
+        engine.choice.save(in: settings)
+        updater.choiceChanged()
         redrawIfPaused()
     }
 
@@ -370,13 +379,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func flyBack() { engine.flyBack() }
 
-    @objc func toggleEvents() {
-        settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
-        events.run(settings.bool(forKey: "showEvents"))
-        showEvents()
+    @objc func toggleOverlay(_ item: NSMenuItem) {
+        Overlay.allCases[item.tag].toggle(in: settings)
+        overlays.match()
     }
+    private lazy var overlays = OverlayRunner(isOn: { [unowned self] in engine.choice.subject.draws($0, chosen: Overlay.chosen(in: settings)) }, source: { [unowned self] in source(of: $0) })
 
-    private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }
+    /// All the app knows about each overlay: where it comes from, how it is drawn and when it has nothing to show.
+    private let events = EventStore()
+    private func source(of overlay: Overlay) -> OverlayRunner.Source {
+        switch overlay {
+        case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
+                            isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
+        }
+    }
 
     @objc func toggleLogin() {
         // Turned off in System Settings, only that page can turn it on again.

@@ -13,6 +13,7 @@ enum About {
                 "This app is not made or endorsed by NASA.",
             ]),
             ("The layers", [
+                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
                 "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
@@ -27,7 +28,7 @@ enum About {
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a one-line credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
@@ -44,7 +45,7 @@ enum About {
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
-                "Storms and Wildfires in the menu adds names of storms and large wildfires from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
+                "The Events subject always shows names of storms and large wildfires, and Storms and Wildfires in the menu adds them to any other subject. They come from NASA's Earth Observatory Natural Event Tracker (EONET). They are reports, not part of the model, and most come from the Joint Typhoon Warning Center and the Global Disaster Alert and Coordination System. Volcanoes are left out, because GEOS-FP does not include single eruptions. EONET calls its places and times approximate, and for general information only.",
                 "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
@@ -70,11 +71,21 @@ enum About {
             ]),
             ("Credit and sources", [
                 "The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.",
-                "Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
+                "Lights: NASA's Black Marble, NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
+                "City names, coastlines and country borders: made with Natural Earth, public domain.",
+                "Storms and wildfires: NASA's Earth Observatory Natural Event Tracker (EONET), which lists reports from others. Most are from the Global Disaster Alert and Coordination System (GDACS). Others are from the Joint Typhoon Warning Center (JTWC) and Integrated Reporting of Wildfire Information (IRWIN). The line on screen names the sources of the events for the layer shown.",
+                "Places you type: found by Apple's map service.",
+                "Drawing: Apple's metal-cpp, Apache License 2.0.",
                 "[NASA Global Modeling and Assimilation Office](https://gmao.gsfc.nasa.gov/)",
                 "[GEOS near-real-time data and NASA's notes on its use](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/)",
                 "[NASA Center for Climate Simulation](https://www.nccs.nasa.gov/)",
                 "[NASA Earth Observatory: the night lights picture](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/)",
+                "[Natural Earth](https://www.naturalearthdata.com/)",
+                "[NASA EONET](https://eonet.gsfc.nasa.gov/)",
+                "[GDACS](https://www.gdacs.org/)",
+                "[JTWC](https://www.metoc.navy.mil/jtwc/jtwc.html)",
+                "[IRWIN](https://irwin.doi.gov/observer/)",
+                "[metal-cpp](https://developer.apple.com/metal/cpp/)",
             ]),
         ]
     }

@@ -12,9 +12,9 @@ private func moment(_ species: Species, _ at: String, longitude: Double, opacity
 }
 
 /// One entry as EONET sends it. Reports are a date, a longitude and a latitude.
-private func entry(_ id: String, _ title: String, _ category: String, _ reports: [(String, Double, Double)], hectares: Double = 6_000, source: String = "https://example.org/") -> String {
+private func entry(_ id: String, _ title: String, _ category: String, _ reports: [(String, Double, Double)], hectares: Double = 6_000, source: String = "https://example.org/", from: String = "x") -> String {
     let geometry = reports.map { #"{"magnitudeValue": \#(hectares), "magnitudeUnit": "hectare", "date": "\#($0.0)", "type": "Point", "coordinates": [\#($0.1), \#($0.2)]}"# }
-    return #"{"id": "\#(id)", "title": "\#(title)", "categories": [{"id": "\#(category)", "title": "x"}], "sources": [{"id": "x", "url": "\#(source)"}], "geometry": [\#(geometry.joined(separator: ","))]}"#
+    return #"{"id": "\#(id)", "title": "\#(title)", "categories": [{"id": "\#(category)", "title": "x"}], "sources": [{"id": "\#(from)", "url": "\#(source)"}], "geometry": [\#(geometry.joined(separator: ","))]}"#
 }
 private func read(_ entries: [String]) throws -> [NaturalEvent] {
     try EventFeed.decode(Data("{\"events\": [\(entries.joined(separator: ","))]}".utf8), now: ISO8601DateFormatter().date(from: "2026-12-31T20:00:00Z")!)
@@ -126,6 +126,17 @@ private let layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
     let two = try read([entry("two", "Wildfire in Central African Republic, Democratic Republic of the Congo", "wildfires", [(day, 0, 0)])])
     #expect(two[0].name == "Wildfire in Central African Republic…")
     #expect(events[2].name == "Wildfire in Côte d'Ivoire")
+}
+
+@Test func theCreditNamesWhoReported() throws {
+    func credit(_ sources: [String], room: Int = 100) throws -> String {
+        EventFeed.credit(try read(sources.enumerated().map { entry("\($0)", "Fire", "wildfires", [("2026-12-20T00:00:00Z", 0, 0)], from: $1) })) { $0.count <= room }
+    }
+    #expect(try credit(["IRWIN", "GDACS", "GDACS"]) == "Events: GDACS, IRWIN via NASA EONET, approximate")
+    #expect(try credit(["IRWIN", "GDACS", "GDACS"], room: 46) == "Events: GDACS, IRWIN, NASA EONET, approximate")
+    #expect(try credit(["IRWIN", "GDACS", "JTWC"], room: 46) == "Events: GDACS, IRWIN, JTWC via NASA EONET")
+    #expect(try credit(["A", "B", "C", "D", "E"]) == "Events: A, B, C and 2 more via NASA EONET, approximate")
+    #expect(try credit(["not an abbreviation"]) == "Events: NASA EONET reports, approximate")
 }
 
 private actor Server {
