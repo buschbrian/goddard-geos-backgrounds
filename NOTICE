@@ -38,6 +38,11 @@ parts below, which keep their own terms.
   Natural Event Tracker (EONET), which lists reports from the Global Disaster
   Alert and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
   Integrated Reporting of Wildfire Information (IRWIN) and others.
+- Positions of satellites, downloaded when chosen: provided by NASA's
+  Satellite Situation Center, a service of the Space Physics Data Facility,
+  which dedicates its data to the public domain (CC0) unless otherwise noted.
+- Resources/satellites.json: facts about satellites, from the pages of agencies
+  and laboratories that each entry names, gathered on January 1, 2027.
 - Places typed by name, looked up when asked for: Apple's map service.
 
 This project is not made or endorsed by NASA.

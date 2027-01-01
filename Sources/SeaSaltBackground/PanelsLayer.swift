@@ -22,6 +22,10 @@ final class PanelsLayer: CALayer {
     private let colors = CALayer()
     private var measureName, upName, acrossName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
+    /// The card of a satellite stands in the place of Dataset Details.
+    var makesRoom = false {
+        didSet { if makesRoom != oldValue { CATransaction.begin(); CATransaction.setDisableActions(true); arrange(max(arranged.count, 1)); CATransaction.commit() } }
+    }
     private var look = Style()
     private var theme: Theme { look.theme }
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
@@ -137,7 +141,7 @@ final class PanelsLayer: CALayer {
         func upper(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 2) }
         func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
 
-        let showsName = layout.shows(.dataset), showsDetails = layout.shows(.details)
+        let showsName = layout.shows(.dataset), showsDetails = layout.shows(.details) && !makesRoom
         // At the right edge of the screen the values end there, like the numbers.
         let isLeft = isOnLeft(layout.data)
         for (i, line) in [subject!, plain!, model!].enumerated() {

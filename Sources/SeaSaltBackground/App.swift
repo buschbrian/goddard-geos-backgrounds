@@ -450,14 +450,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Overlay.allCases[item.tag].toggle(in: settings)
         overlays.match()
     }
-    private lazy var overlays = OverlayRunner(isOn: { [unowned self] in engine.choice.subject.draws($0, chosen: Overlay.chosen(in: settings)) }, source: { [unowned self] in source(of: $0) })
+    private func shows(_ overlay: Overlay) -> Bool { engine.choice.subject.draws(overlay, chosen: Overlay.chosen(in: settings)) }
+    private lazy var overlays = OverlayRunner(isOn: { [unowned self] in shows($0) }, source: { [unowned self] in source(of: $0) })
 
     /// All the app knows about each overlay: where it comes from, how it is drawn and when it has nothing to show.
-    private let events = EventStore()
+    private let events = EventStore(), satellites = SatelliteStore()
     private func source(of overlay: Overlay) -> OverlayRunner.Source {
         switch overlay {
         case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
                             isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
+        case .satellites: .init(store: satellites, draw: { [unowned self] on in
+            wallpapers.forEach { $0.setSatellites(on ? satellites.tracks : nil, hasAnswer: satellites.hasAnswer) }
+        }, isEmpty: { [unowned self] in satellites.hasAnswer && !satellites.has(at: .now) })
         }
     }
 

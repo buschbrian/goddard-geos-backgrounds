@@ -3,11 +3,12 @@ import Foundation
 /// Drawn over any layer. A person can switch it on under On the Globe, and a subject can have it always on.
 /// A new one needs its case and line here, and its store and case at App.source(of:).
 enum Overlay: String, CaseIterable {
-    case events
+    case events, satellites
 
     private var facts: (name: String, key: String, setting: String) {
         switch self {
         case .events: ("Storms and Wildfires", "v", "showEvents")
+        case .satellites: ("Satellites", "o", "showSatellites")
         }
     }
     var name: String { facts.name }
@@ -63,13 +64,14 @@ final class OverlayRunner {
 /// A new one needs only its case and line here.
 enum Subject: String, CaseIterable {
     // In the order of the menu. The last has every layer in turn, as the app did before there were subjects.
-    case aerosols, weather, events, everything
+    case aerosols, weather, events, satellites, everything
 
     private var facts: (name: String, layers: [Show], overlays: Set<Overlay>) {
         switch self {
         case .aerosols: ("Aerosols", [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols], [])
         case .weather: ("Weather", [.vapor, .rain, .observedRain], [])
         case .events: ("Events", [.rain, .carbon, .allAerosols], [.events])
+        case .satellites: ("Satellites", [.allAerosols, .vapor], [.satellites])
         case .everything: ("All Layers", Show.allCases.filter { $0 != .turns }, [])
         }
     }

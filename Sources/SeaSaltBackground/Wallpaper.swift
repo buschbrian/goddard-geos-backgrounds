@@ -28,6 +28,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let panels: PanelsLayer
     private let events: EventsLayer
     private let places: PlacesLayer
+    private let satellites: SatellitesLayer
+    private let words: SatelliteWords
     private var showsPanels = true, showsHomeValue = true
     private let home: Place?
     private let forecast: ForecastWord
@@ -44,6 +46,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private var link: CAMetalDisplayLink?
     private(set) var frameRate = CAFrameRateRange.default
     private var saving = false, isPressed = false, isFlying = false
+    /// Satellites follow the real time, so they move on while everything else is paused.
+    private var satelliteTimer: Timer?, satelliteStep = 0.25, saysMissing = false, lastMoment: Engine.Moment?
     private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
@@ -61,6 +65,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, home: home)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
+        satellites = SatellitesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        words = SatelliteWords(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         credit = CreditLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         present = NowLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
@@ -85,6 +91,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         layout.cover(panels, size: size)
         layout.cover(events, size: size)
         layout.cover(places, size: size)
+        for layer in [satellites, satellites.trails, words] { layout.cover(layer, size: size) }
+        satellites.setTracks(nil)
+        satellites.place(layout)
         places.place(layout)
         events.isHidden = true
         events.place(layout)
@@ -93,8 +102,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         still.isHidden = true
         view.layer?.addSublayer(still)
         unpack()
+        view.layer?.addSublayer(satellites.trails)
         view.layer?.addSublayer(places)
         view.layer?.addSublayer(events)
+        view.layer?.addSublayer(satellites)
         view.layer?.addSublayer(labels)
         labels.place(layout)
         view.layer?.addSublayer(panels)
@@ -104,6 +115,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         view.layer?.addSublayer(credit)
         layout.cover(present, size: size)
         view.layer?.addSublayer(present)
+        view.layer?.addSublayer(words)
         panels.place(layout)
 
         window.contentView = view
@@ -168,6 +180,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
                                         saving: saving, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, isLighter: painter.isLighter, isPressed: isPressed)
         frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
         link?.preferredFrameRateRange = frameRate
+        satelliteStep = ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 0.25
     }
 
     /// Paused, nothing else would draw the values just read.
@@ -201,6 +214,35 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         draw()
     }
 
+    /// Nil hides them. Before the center's first answer, nothing is said about positions that are missing.
+    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool) {
+        satellites.setTracks(tracks)
+        saysMissing = hasAnswer
+        matchSatelliteTimer()
+        draw()
+    }
+
+    /// Only while the desktop shows and no frames follow one another.
+    private func matchSatelliteTimer() {
+        let runs = !satellites.isHidden && link == nil && !isClosed && window.occlusionState.contains(.visible)
+        guard runs != (satelliteTimer != nil) else { return }
+        satelliteTimer?.invalidate()
+        satelliteTimer = !runs ? nil : .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, let moment = self.lastMoment { self.updateNames(moment, at: nil) } }
+        }
+        satelliteTimer?.tolerance = 0.5
+    }
+
+    /// The names on the globe, and what is said about the satellites.
+    private func updateNames(_ moment: Engine.Moment, at time: CFTimeInterval?) {
+        let now = Date.now, knows = satellites.knows(now)
+        words.update(moment, at: now, knows: knows, isMissing: saysMissing && !knows && !satellites.isHidden, showsPanels: !labels.isHidden, hasEvents: !events.isHidden,
+                     describing: satellites.described) { satellites.card(at: now) }
+        panels.makesRoom = words.isCard
+        satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, words: words.taken,
+                           events: events, places: places)
+    }
+
     /// Names still fade for a moment after a visit ends.
     private var restsFrom: CFTimeInterval = 0
     private func isStill(at time: CFTimeInterval) -> Bool { engine.isStill && time >= restsFrom }
@@ -222,6 +264,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             link.add(to: .main, forMode: .common)
             self.link = link
         }
+        matchSatelliteTimer()
         if isStill || isHidden { draw() }
     }
 
@@ -356,13 +399,13 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         globe(moment)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving, isPressed: isPressed) }
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
-        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: moves)
         setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
+        updateNames(moment, at: moves)
         forecast.update(moment, showsPanels: !hidden)
+        lastMoment = moment
         credit.update(moment, showsPanels: !hidden)
         present.update(moment, showsPanels: !hidden)
         events.showsPanels = !hidden
@@ -385,6 +428,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         link = nil
         rest?.invalidate()
         swap?.invalidate()
+        matchSatelliteTimer()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         window.close()

@@ -11,13 +11,14 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
 }
 
 @Test func theSubjectsHaveTheirLayers() {
-    #expect(Subject.allCases.map(\.name) == ["Aerosols", "Weather", "Events", "All Layers"])
+    #expect(Subject.allCases.map(\.name) == ["Aerosols", "Weather", "Events", "Satellites", "All Layers"])
     #expect(Subject.aerosols.shows == [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols, .turns])
     #expect(Subject.weather.shows == [.vapor, .rain, .observedRain, .turns])
     #expect(Subject.events.shows == [.rain, .carbon, .allAerosols, .turns])
+    #expect(Subject.satellites.shows == [.allAerosols, .vapor, .turns] && Subject.satellites.overlays == [.satellites])
     #expect(Subject.everything.shows == Show.allCases)
     #expect(Subject.weather.species(of: .turns) == [.vapor, .rain, .observedRain] && Subject.everything.species(of: .turns) == Species.allCases)
-    #expect(Subject.allCases.filter { !$0.overlays.isEmpty } == [.events])
+    #expect(Subject.allCases.filter { !$0.overlays.isEmpty } == [.events, .satellites])
 }
 
 /// Before there were subjects only "show" was saved. Each of its values, and the layer added since, gives the same layers, in the same order for taking turns.
@@ -89,7 +90,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         #expect(engine.show == .dust && engine.choice(in: .events).show == .turns)
 
         let rows = every(contents.items()).filter { $0.action == #selector(App.setSubject) }
-        #expect(rows.map(\.title) == Subject.allCases.map(\.name) && rows.map(\.state) == [.on, .off, .off, .off])
+        #expect(rows.map(\.title) == Subject.allCases.map(\.name) && rows.map(\.state) == [.on, .off, .off, .off, .off])
         #expect(rows[1].badge?.stringValue == "800 MB" && rows[1].toolTip == "Water vapor. Not downloaded yet, about 800 MB")
         for subject in Subject.allCases {
             engine.choice = engine.choice(in: subject)

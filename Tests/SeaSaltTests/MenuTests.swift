@@ -228,7 +228,11 @@ private func blank(at file: URL) throws {
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
-    #expect(links.count == 13 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
+    // The tables of satellites link to a source for every row, and the center to its own pages.
+    let facts = Set(Satellite.table.flatMap { [$0.source, $0.launchSource].compactMap { $0 } })
+    #expect(facts.isSubset(of: links))
+    links.removeAll { facts.contains($0) }
+    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
@@ -239,7 +243,7 @@ private func blank(at file: URL) throws {
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let window = About.makeWindow()
         window.appearance = NSAppearance(named: appearance)
-        for (part, height) in [("window", 720.0), ("whole", 2400)] {
+        for (part, height) in [("window", 720.0), ("whole", 9000)] {
             window.setContentSize(NSSize(width: 680, height: height))
             let view = window.contentView!.superview!
             view.layoutSubtreeIfNeeded()

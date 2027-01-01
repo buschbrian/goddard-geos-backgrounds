@@ -13,7 +13,7 @@ enum About {
                 "This app is not made or endorsed by NASA.",
             ]),
             ("The layers", [
-                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
+                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events, Satellites or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
                 "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. It has no unit. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
@@ -56,6 +56,14 @@ enum About {
                 "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
+            ("Satellites", [
+                "The Satellites subject always shows scientific satellites, and Satellites in the menu adds them to any other subject. They are shown where they are now, by the real clock, not on the date of the globe. One line under the title says so, with the time in UTC and then the day of the colors on the globe. Under it is a card about one satellite in view, and every \(Int(Spotlight.seconds)) seconds about the next: its name and mission, who runs it, its launch, what it is for, its height and the place beneath it, and where its position is from. The card stands where Dataset Details would be. With every panel off the line stays and the card goes.",
+                "They are the \(Satellite.all.count) spacecraft in the first table below, while NASA's Satellite Situation Center lists positions of them for now. Commercial satellites are left out. Of a satellite the center stops listing, nothing is shown, and the last known place is not kept.",
+                "A diamond is a satellite in a low orbit, at its true height over the globe, with a trail of where it has just been. It is hidden while it is behind the Earth. A triangle is one much farther out, such as a weather satellite that stays over one place. At true scale it would be off the screen, so it is drawn at the place beneath it, without a trail. Satellites of one family that are close together share a mark and a count. Every mark is drawn, but a name only where there is room for it, and names of cities and events make room for the marks.",
+                "Positions are from [NASA's Satellite Situation Center](https://sscweb.gsfc.nasa.gov/), two minutes apart for low orbits and four for the others. They are asked for about every \(Int(SatelliteFeed.after - SatelliteStore.spare) / 3_600) hours, a little more than a day ahead. The center [marks those ahead as predictive](https://sscweb.gsfc.nasa.gov/sscweb_data_provenance.html). Between two points the app places a satellite on the arc between them, within about 3 km for low orbits, and never past the last point. The center is closed for maintenance on one Wednesday a month. Without positions for now there are no marks, and the line says that they are not available.",
+                "NASA names \(Satellite.all.filter(\.feeds).count) of them, by name, series or constellation, among the sources of observations for GEOS-FP, in its list for version 5.43.0: Metop-B, NOAA-20, NOAA-21 and the six COSMIC-2 satellites. It also names GOES-16, which has since gone into storage in orbit. A satellite seen near something in a field does not mean that it observed it, or that the model used it there.",
+                "The facts in the tables were gathered on 1 January 2027, and each row links to its source. A date links to the source of the launch. A satellite that is not simply at work has a note under its name. That the others work mostly rests on pages of their agencies that have no date. What could not be confirmed says so or is left out.",
+            ]),
             ("The globe", [
                 "City Lights is a fixed picture from 2016, and every place is shown at night unless day and night is on. In it the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
                 "Day and night lights the side of the Earth where the sun is up, at the time shown or now, and leaves the city lights to the other side. With Now a line on screen says that the sunlight is of this moment, and gives the time in UTC, because the date shown is that of the data. The app works out the sun's place from the date and time. The sun is that of one moment, although most layers are averages over three hours. The twilight band, from a sun 6 degrees above the horizon to 12 below, is this app's choice, and so are the brightness of the ground and of the blue rim. The blue air around the globe is bright where it is day. The colors of the data stay the same. The Day theme is sunlit all round.",
@@ -85,6 +93,7 @@ enum About {
                 "Lights: NASA's Black Marble, NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
                 "City names, coastlines and country borders: made with Natural Earth, public domain.",
                 "Storms and wildfires: NASA's Earth Observatory Natural Event Tracker (EONET), which lists reports from others. Most are from the Global Disaster Alert and Coordination System (GDACS). Others are from the Joint Typhoon Warning Center (JTWC) and Integrated Reporting of Wildfire Information (IRWIN). The line on screen names the sources of the events for the layer shown.",
+                "Satellites: positions from NASA's Satellite Situation Center, a service of NASA's Space Physics Data Facility. The facts about each are from the pages linked in the tables.",
                 "Places you type: found by Apple's map service.",
                 "Drawing: Apple's metal-cpp, Apache License 2.0.",
                 "[NASA Global Modeling and Assimilation Office](https://gmao.gsfc.nasa.gov/)",
@@ -116,19 +125,64 @@ enum About {
         for (i, section) in sections.enumerated() {
             add(NSAttributedString(string: section.heading, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.labelColor]),
                 before: i == 0 ? 0 : 16, after: 6)
-            for paragraph in section.paragraphs {
-                let markdown = try! AttributedString(markdown: paragraph, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                let line = NSMutableAttributedString()
-                for run in markdown.runs {
-                    let isBold = run.inlinePresentationIntent?.contains(.stronglyEmphasized) ?? false
-                    var look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: isBold ? .semibold : .regular), .foregroundColor: NSColor.labelColor]
-                    look[.link] = run.link
-                    line.append(NSAttributedString(string: String(markdown[run.range].characters), attributes: look))
-                }
-                add(line, before: 0, after: 8)
-            }
+            for paragraph in section.paragraphs { add(words(paragraph), before: 0, after: 8) }
+            if section.heading == "Satellites" { addSatellites(to: all) }
         }
         return all
+    }
+
+    private static func words(_ paragraph: String, size: CGFloat = 15) -> NSAttributedString {
+        let markdown = try! AttributedString(markdown: paragraph, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)), line = NSMutableAttributedString()
+        for run in markdown.runs {
+            let isBold = run.inlinePresentationIntent?.contains(.stronglyEmphasized) ?? false
+            var look: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: isBold ? .semibold : .regular), .foregroundColor: NSColor.labelColor]
+            look[.link] = run.link
+            line.append(NSAttributedString(string: String(markdown[run.range].characters), attributes: look))
+        }
+        return line
+    }
+
+    /// Those shown, those away from the Earth, and those the center has no positions of.
+    private static func addSatellites(to all: NSMutableAttributedString) {
+        func rows(_ list: [Satellite], _ last: (Satellite) -> String) -> [[String]] {
+            var out: [[String]] = [], before: [String] = []
+            for one in list {
+                let date = one.launchDay.map { day in one.launchSource.map { "[\(day)](\($0))" } ?? day } ?? "Not confirmed"
+                let facts = [one.operators.joined(separator: ", "), date, "\(last(one)) [Source](\(one.source))"], note = one.shortStatus.map { "\n\($0)" } ?? ""
+                // Satellites of one family that share every fact share a row.
+                if facts == before, note.isEmpty { out[out.count - 1][0] += ", **\(one.name)**" } else { out.append(["**\(one.name)**\(note)"] + facts) }
+                before = note.isEmpty ? facts : []
+            }
+            return out
+        }
+        addTable([["**Satellite**", "**Operators**", "**Launched**", "**What it is for**"]] + rows(Satellite.all, \.card), to: all)
+        all.append(words("The center also lists \(Satellite.away.count) spacecraft that are not around the Earth, so they are not on the globe.\n"))
+        addTable([["**Spacecraft**", "**Operators**", "**Launched**", "**Where it is**"]] + rows(Satellite.away) { "\($0.where ?? "")." }, to: all)
+        for paragraph in [
+            "Some well-known satellites are missing because the center had no positions of them on 1 January 2027. It did not list GPM, Terra, Sentinel-6, ICESat-2, SMAP, SWOT, PACE, NISAR, Hubble, CYGNSS, OCO-2, Swift, Fermi, TESS, NuSTAR or Webb.",
+            "Its positions had ended for Suomi NPP, DSCOVR, EZIE, Chandra, Parker Solar Probe, the Lunar Reconnaissance Orbiter and two of the Cluster satellites. That does not mean that these have stopped working.",
+        ] { all.append(words(paragraph + "\n")) }
+    }
+
+    private static func addTable(_ rows: [[String]], to all: NSMutableAttributedString) {
+        let table = NSTextTable()
+        table.numberOfColumns = 4
+        table.setContentWidth(100, type: .percentageValueType)
+        for (r, row) in rows.enumerated() {
+            for (c, cell) in row.enumerated() {
+                let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1), style = NSMutableParagraphStyle()
+                block.setContentWidth([24, 22, 16, 38][c], type: .percentageValueType)
+                block.setWidth(5, type: .absoluteValueType, for: .padding)
+                block.setWidth(r == 0 ? 1 : 0.5, type: .absoluteValueType, for: .border, edge: .maxY)
+                block.setBorderColor(.separatorColor)
+                style.textBlocks = [block]
+                let words = NSMutableAttributedString(attributedString: words(cell, size: 13))
+                words.append(NSAttributedString(string: "\n"))
+                words.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: words.length))
+                all.append(words)
+            }
+        }
+        all.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 8)]))
     }
 
     static func makeWindow() -> NSWindow {
@@ -137,6 +191,8 @@ enum About {
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 420, height: 300)
         let scroll = NSTextView.scrollableTextView(), words = scroll.documentView as! NSTextView
+        // Asking for it turns the view to the older TextKit, which is the one that draws tables.
+        _ = words.layoutManager
         words.isEditable = false
         words.isSelectable = true
         words.textContainerInset = NSSize(width: 26, height: 24)

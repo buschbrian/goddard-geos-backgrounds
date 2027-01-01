@@ -73,13 +73,14 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 }
 
 /// Everything written on a screen at one moment.
-@MainActor private func written(_ engine: Engine, _ layout: Layout, size: CGSize, look: Style = Style(), status: String? = nil, drawn: Bool = true) -> [Seen] {
+@MainActor private func written(_ engine: Engine, _ layout: Layout, size: CGSize, look: Style = Style(), status: String? = nil, drawn: Bool = true, makesRoom: Bool = false) -> [Seen] {
     let moment = engine.advance(to: 0), root = CALayer(), labels = LabelsLayer(pixelsPerPoint: 2 * layout.zoom, look: look), panels = PanelsLayer(pixelsPerPoint: 2 * layout.zoom, look: look)
     root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
     for layer in [labels, panels] { layer.frame = root.bounds; root.addSublayer(layer) }
     labels.place(layout)
     labels.update(moment, status: status ?? engine.status)
     panels.place(layout)
+    panels.makesRoom = makesRoom
     let statistics = moment.layers.map { engine[$0].statistics }
     // Once is enough for each engine.
     if let window = engine.window { statistics.filter { $0.values.isEmpty }.forEach { $0.computeNow(window) } }
@@ -381,6 +382,91 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                 #expect(found.isEmpty, "\(show) upright without \(hidden):\n\(found.joined(separator: "\n"))")
             }
         }
+    }
+}
+
+private let evening = ISO8601DateFormatter().date(from: "2027-01-01T17:40:00Z")!
+@MainActor private func card(_ name: String) -> SatelliteCard { SatelliteCard(Satellite.all.first { $0.name == name }!, at: NaturalEvent.point(latitude: -48.4, longitude: -148.8) * 24.9) }
+
+/// The card, the line that says now and the credit touch no other words, whatever the panels, the screen and the layer.
+@MainActor @Test func satelliteWordsTouchNothing() throws {
+    let report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS", "IRWIN", "JTWC"]), all = Set(Panel.allCases)
+    // The most lines, the longest place and the widest name.
+    let cards = ["Aqua", "AEPEX", "CASSIOPE", "COSMIC-2 A", "GOES-16"].map(card)
+    try inFolder { folder in
+        for (show, phase) in [(Show.allAerosols, 0.5), (.together, 0.95), (.observedRain, 0.5)] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: $0.hasForecast) }, show: show, includesForecast: true)
+            engine.seek(phase)
+            let moment = engine.advance(to: 0), day = moment.day!
+            for size in [screens[0], screens[1], screens[2], screens[3], screens[6]] + [(1080, 1920), (900, 1440), (1440, 2560), (800, 1280), (1024, 640)].map({ CGSize(width: $0.0, height: $0.1) }) {
+                let arrangements = [Arrangement(), Arrangement(showsDetails: true), Arrangement(hidden: all), Arrangement(hidden: [.dataset]), Arrangement(hidden: [.sources]), Arrangement(hidden: [.sources], swapped: [.bottom]), Arrangement(hidden: all.subtracting([.legend])),
+                                    Arrangement(swapped: Set(Row.allCases)), Arrangement(text: .large), Arrangement(text: .small)]
+                for (turn, arrangement) in arrangements.enumerated() {
+                    for (name, layout) in layouts(size, arrangement) {
+                        for (showsPanels, isMissing) in [(true, false), (false, false), (true, true), (false, true)] {
+                            let root = CALayer(), scale = 2 * layout.zoom, words = SatelliteWords(pixelsPerPoint: scale, look: Style(), layout: layout), credit = CreditLine(pixelsPerPoint: scale, look: Style(), layout: layout)
+                            let events = EventsLayer(pixelsPerPoint: scale), word = ForecastWord(pixelsPerPoint: scale, look: Style(), layout: layout), marks = SatellitesLayer(pixelsPerPoint: scale), cities = PlacesLayer(pixelsPerPoint: scale)
+                            root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                            for layer in [words, credit, events, word] { layer.frame = root.bounds; root.addSublayer(layer) }
+                            events.events = [report]
+                            events.place(layout)
+                            events.showsPanels = showsPanels
+                            events.update(moment, at: nil)
+                            credit.update(moment, showsPanels: showsPanels)
+                            word.update(moment, showsPanels: showsPanels)
+                            words.update(moment, at: evening, knows: !isMissing, isMissing: isMissing, showsPanels: showsPanels, hasEvents: true, describing: "one") { cards[turn % cards.count] }
+                            let mine = seen(in: words, drawn: true), beside = showsPanels ? written(engine, layout, size: size, makesRoom: words.isCard) : [], seen = seen(in: root, drawn: true) + beside
+                            let what = "\(show) \(name) \(arrangement) panels \(showsPanels) missing \(isMissing)"
+                            // On a small screen the credit of the events is not quite level with the word Forecast, with satellites or without.
+                            let found = problems(seen, layout, size: size).filter { !($0.contains("\"Events: ") && $0.contains("\"Forecast, ")) }
+                            #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                            // Once, with the time and the day of the globe. Without positions nothing says now, and nothing is credited.
+                            #expect(seen.count { $0.text == "Satellites now, 1 Jan 17:40 UTC. Colors: \(day)" } == (isMissing ? 0 : 1) && seen.count { $0.text.contains(" now") } == (isMissing ? 0 : 1), "\(what)")
+                            #expect(seen.count { $0.text == SatelliteWords.missing } == (isMissing ? 1 : 0), "\(what)")
+                            let isShort = !(showsPanels && layout.hasFullCredit)
+                            #expect(seen.count { $0.text == SatelliteWords.credit } == (isShort && !isMissing ? 1 : 0) && seen.contains { $0.text.contains("NASA SSCWeb") } == !isMissing, "\(what)")
+                            #expect(words.isCard == (showsPanels && layout.showsAny) && mine.count <= 8, "\(what): \(mine)")
+                            if layout.data != nil, words.isCard, !isMissing { #expect((6...7).contains(mine.count { $0.text != SatelliteWords.credit }) && mine.contains { $0.text.hasPrefix("High orbit, 1") || $0.text.hasPrefix("Low orbit, 1") }, "\(what): \(mine)") }
+                            // Satellites and their names keep clear of all of it.
+                            marks.setTracks([])
+                            marks.place(layout)
+                            cities.isHidden = true
+                            marks.arrange(moment, now: evening, at: nil, showsWords: showsPanels, words: words.taken, events: nil, places: cities)
+                            for a in mine where !marks.panels.contains(where: { $0.insetBy(dx: -2, dy: -4).contains(a.ink) }) { Issue.record("\(what): satellites may cover \(a)") }
+                            for b in beside where layout.sources != nil && !marks.panels.contains(where: { $0.insetBy(dx: -34, dy: -4).contains(b.ink) }) { Issue.record("\(what): satellites may cover \(b)") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every satellite's card has its name, what it is for, where it is and how that is known, in the room under the title. The screen stays short.
+@MainActor @Test func everyCardFits() throws {
+    func text(_ weight: NSFont.Weight) -> TextLine { TextLine(size: Layout.text, weight: weight, scale: 2, theme: .night) }
+    let name = text(.semibold), line = text(.regular)
+    for one in Satellite.all {
+        let lines = card(one.name).lines(name: name, text: line, width: Layout.labelWidth)
+        #expect(lines.count < Layout.cardLines && lines[0].hasPrefix(one.name) && lines.last!.hasSuffix("Position: NASA SSCWeb"), "\(lines)")
+        #expect(name.width(of: lines[0]) <= Layout.labelWidth && lines.dropFirst().allSatisfy { line.width(of: $0) <= Layout.labelWidth + 1 }, "\(lines)")
+        #expect(lines.joined(separator: " ").contains(one.card) && lines.contains { $0.contains("149° W") }, "\(lines)")
+        #expect(one.launchDay.map { day in lines.contains { $0.contains("Launched \(day)") } } ?? !lines.contains { $0.contains("Launched") }, "\(lines)")
+        #expect(one.shortStatus.map { lines.last!.hasPrefix($0) } ?? lines.last!.hasPrefix("Position"), "\(lines)")
+    }
+    for words in [SatelliteWords.now(ISO8601DateFormatter().date(from: "2027-12-28T20:08:00Z")!, day: "28 Nov"), SatelliteWords.missing] { #expect(line.width(of: words) <= Layout.labelWidth, "\(words)") }
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder)]), layout = layouts(screens[2])[0].layout, words = SatelliteWords(pixelsPerPoint: 2, look: Style(), layout: layout)
+        engine.seek(0.5)
+        let plain = written(engine, layout, size: screens[2], drawn: false).filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
+        func count(_ all: [Seen]) -> Int { all.map { $0.text.split(separator: " ").count }.reduce(0, +) }
+        let cards = Satellite.all.map { one in
+            words.update(engine.advance(to: 0), at: evening, knows: true, isMissing: false, showsPanels: true, hasEvents: false, describing: one.id) { card(one.name) }
+            return seen(in: words, drawn: false)
+        }
+        let most = cards.map(count).max()!, usual = cards.map(count).sorted()[cards.count / 2]
+        print("SATELLITES \(count(plain)) words without the card, \(usual) more with the middle one and \(most) with the longest, on \(cards.map(\.count).max()!) lines")
+        #expect(count(plain) + most <= 106 + 50 && cards.allSatisfy { $0.count <= 7 })
     }
 }
 
