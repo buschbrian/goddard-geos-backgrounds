@@ -5,7 +5,7 @@ import Testing
 @MainActor private func every(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + every($0.submenu?.items ?? []) } }
 
 private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
-    let name = "test-" + UUID().uuidString, settings = try #require(UserDefaults(suiteName: name))
+    let name = settingsName(), settings = try #require(UserDefaults(suiteName: name))
     defer { settings.removePersistentDomain(forName: name) }
     try body(settings)
 }

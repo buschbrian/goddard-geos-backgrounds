@@ -280,7 +280,7 @@ private let earth = URL(filePath: "Resources/black-marble-2016.jpg")
         _ = NSApplication.shared
         try await scene { engine, _, _ in
             // Registered only, so that nothing is saved.
-            let settings = try #require(UserDefaults(suiteName: "test-" + UUID().uuidString))
+            let settings = try #require(UserDefaults(suiteName: settingsName()))
             settings.register(defaults: ["lighter": "off", "fullRateOnBattery": false])
             let app = App(settings: settings), full = try Painter(earth: earth, widestGlobe: 400)
             (app.engine, app.painter, app.glass) = (engine, full, Glass(engine: engine, painter: full))

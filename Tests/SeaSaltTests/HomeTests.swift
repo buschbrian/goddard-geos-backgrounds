@@ -381,7 +381,7 @@ private func pieces(_ path: CGPath) -> Int {
         contents.showsHomeValue = false
         contents.arrangement = Arrangement(chart: .global)
         #expect(every(contents.items()).first { $0.action == #selector(App.toggleHomeValue) }?.state == .off && charts(contents).map(\.state) == [.on, .off])
-        let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+        let name = settingsName(), settings = UserDefaults(suiteName: name)!
         defer { settings.removePersistentDomain(forName: name) }
         #expect(Arrangement(in: settings).chart == .home)
         Arrangement(chart: .global).save(in: settings)

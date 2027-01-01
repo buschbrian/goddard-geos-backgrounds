@@ -354,7 +354,7 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor @Test func panelsAreChosenOneByOne() throws {
-    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    let name = settingsName(), settings = UserDefaults(suiteName: name)!
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Arrangement(in: settings) == Arrangement())
     let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle], text: .large, globe: .medium)
@@ -385,7 +385,7 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor @Test func aCityOfYourOwnIsKept() throws {
-    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    let name = settingsName(), settings = UserDefaults(suiteName: name)!
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Place.own(in: settings).isEmpty)
     Place.save([Place("Millcreek", 40.69, -111.88)], in: settings)

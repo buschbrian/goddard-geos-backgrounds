@@ -582,7 +582,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 
 /// A speed saved by the version with 17 days keeps its name in the menu.
 @MainActor @Test func aSavedSpeedSurvivesTheUpgrade() throws {
-    let name = UUID().uuidString, settings = try #require(UserDefaults(suiteName: name))
+    let name = settingsName(), settings = try #require(UserDefaults(suiteName: name))
     defer { settings.removePersistentDomain(forName: name) }
     App.keepSpeed(in: settings)
     #expect(settings.object(forKey: "secondsPerDay") == nil)
