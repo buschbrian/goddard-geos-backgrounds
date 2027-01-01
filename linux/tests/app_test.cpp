@@ -44,6 +44,7 @@ private slots:
 
     void settingsAreKept() {
         const QString file = home.filePath("kept.conf");
+        const std::vector<Place> own{{"Saint-Jérôme, \"QC\"", 45.78, -74}};
         {
             Settings s(file);
             QVERIFY(s.show == Show::Salt && s.secondsPerDay == 8 && s.showBorders && !s.showEvents && !s.turnsGlobe && !s.margins);
@@ -54,12 +55,12 @@ private slots:
             s.turnsGlobe = false;
             s.margins = QMargins(4, 1, 2, 3);
             s.arrangement = {{Panel::Chart, Panel::Legend}, {Row::Middle}};
-            s.ownCities = {{"Saint-Jérôme, \"QC\"", 45.78, -74}};
+            s.ownCities = own;
             s.save();
         }
         Settings s(file);
         QVERIFY(s.show == Show::SulfateNitrate && s.theme == ThemeChoice::Match && s.from == Tilt::Antarctic && s.turnsGlobe == false && s.margins == QMargins(4, 1, 2, 3));
-        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}) && (s.ownCities == std::vector{Place{"Saint-Jérôme, \"QC\"", 45.78, -74}}));
+        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}) && s.ownCities == own);
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
     }
 
