@@ -201,7 +201,6 @@ private slots:
         QVERIFY(engine.window()->newest == step && !engine[Species::Salt].pending() && nasa.asked.empty());
     }
 
-    /// Nothing can be saved: stop at once instead of downloading fields to throw away.
     /// A file named for a day that has not come must not hold up a first load.
     void aFileFromTheFutureDoesNotStopTheLoad() {
         for (const int ahead : {6, 8, 9, 9000}) {
@@ -213,6 +212,7 @@ private slots:
             Updater updater(engine, nasa.feed());
             QVERIFY(finish(updater.update()));
             QVERIFY(engine.window()->newest == step && store->missing({step, {}}).empty() && !engine[Species::Salt].isFilling());
+            QVERIFY(!store->available().contains(step.advanced(ahead)));
             QVERIFY2(QFile::exists(store->file({step.advanced(ahead), {}})), "left on disk");
         }
     }
@@ -250,6 +250,7 @@ private slots:
         }
     }
 
+    /// Nothing can be saved: stop at once instead of downloading fields to throw away.
     void aFailedSaveStopsTheDownload() {
         const QTemporaryDir folder;
         FakeNASA nasa;
