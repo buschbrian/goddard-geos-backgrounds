@@ -75,7 +75,7 @@ private func blank(at file: URL) throws {
         #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
         #expect(contents.items().first?.title == "Paused" && contents.items().first?.accessibilityLabel()?.hasPrefix("Paused. Sea salt and dust") == true)
-        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Aerosols"])
+        #expect(contents.items()[2].title == "Subject: Aerosols" && contents.items()[2].hasSubmenu)
     }
 }
 
@@ -87,7 +87,7 @@ private func blank(at file: URL) throws {
             #expect(Set(keys.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }).count == keys.count)
             #expect(keys.allSatisfy { $0.keyEquivalentModifierMask == .command && $0.keyEquivalent == $0.keyEquivalent.lowercased() })
             let layers = items.filter { $0.action == #selector(App.setShow) && $0.keyEquivalent != "n" }
-            #expect(layers.map(\.keyEquivalent) == (1...subject.shows.count).map(String.init) && layers.map { Show.allCases[$0.tag] } == subject.shows)
+            #expect(layers.map(\.keyEquivalent) == subject.shows.map(\.key) && layers.map { Show.allCases[$0.tag] } == subject.shows)
         }
     }
 }
@@ -270,6 +270,20 @@ private func blank(at file: URL) throws {
         #expect(every(items).contains { $0.title == "Data: Up to date" })
         #expect(every(items).contains { $0.action == #selector(App.checkForData) })
     }
+}
+
+/// The lines of the menu before there were subjects, counted at commit 2f7ea16. All Layers never has more, and the others have fewer.
+@MainActor @Test func subjectsAddNoLines() throws {
+    let all = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0, 240) })
+    let states: [(here: [Species: Int], show: Show, before: Int)] = [(all, .salt, 22), (all, .rain, 22), (all, .turns, 22), ([.salt: 240, .rain: 45], .rain, 23), ([:], .dust, 23), ([:], .together, 24), ([:], .turns, 29)]
+    for (here, show, before) in states { try withLayers(here) { stores in
+        // A layer added since has its own line, and another while it loads in its turn.
+        let most = before + Show.allCases.count - 9 + (show == .turns && here.isEmpty ? Species.allCases.count - 7 : 0)
+        for subject in Subject.allCases where subject.shows.contains(show) {
+            let count = MenuContents(engine: Engine(stores: stores, choice: Choice(show, in: subject))).items().count
+            #expect(subject == .everything ? count <= most : count < most, "\(subject), \(show): \(count), before \(before)")
+        }
+    } }
 }
 
 /// Short enough to take in at once: one switch for everything beside the globe, one for the names on it, and no line twice.
