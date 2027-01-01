@@ -106,7 +106,7 @@ SaltPictureResult salt_picture_add(const uint8_t *rgba, size_t columns, size_t r
 
 void salt_picture_mean(const float *sum, int count, uint16_t *halfOut) {
     for (size_t i = 0; i < SALT_CELLS; ++i) {
-        const __fp16 half = static_cast<__fp16>(sum[i] / float(count));
+        const SaltHalf half = static_cast<SaltHalf>(sum[i] / float(count));
         std::memcpy(halfOut + i, &half, 2);
     }
 }

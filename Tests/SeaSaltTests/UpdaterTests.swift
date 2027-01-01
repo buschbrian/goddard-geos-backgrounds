@@ -624,6 +624,17 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     }
 }
 
+/// A subject asks NASA only for the layer it opens on.
+@MainActor @Test func aSubjectLoadsOnlyItsLayer() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), stores = try Species.allCases.map { try stored($0, in: folder, $0 == .salt ? Array(-239...0) : []) }
+        let engine = Engine(stores: stores), updater = Updater(engine: engine, feed: nasa.feed)
+        engine.choice = engine.choice(in: .weather)
+        #expect(await updater.update())
+        #expect(engine[.vapor].store.available.count == 240 && Species.allCases.allSatisfy { [.salt, .vapor].contains($0) || engine[$0].store.available.isEmpty })
+    }
+}
+
 /// Chosen and left before its first field, it still loads. Removed while it loads, it stays away.
 @MainActor @Test func aLayerLeftEarlyLoadsAndARemovedOneStops() async throws {
     try await inFolder { folder in

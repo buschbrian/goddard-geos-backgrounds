@@ -14,6 +14,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private var showsPanels = true, showsHomeValue = true
     private let home: Place?
     private let forecast: ForecastWord
+    private let credit: CreditLine
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
@@ -41,6 +42,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
         forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
+        credit = CreditLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -78,6 +80,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         view.layer?.addSublayer(panels)
         layout.cover(forecast, size: size)
         view.layer?.addSublayer(forecast)
+        layout.cover(credit, size: size)
+        view.layer?.addSublayer(credit)
         panels.place(layout)
 
         window.contentView = view
@@ -161,7 +165,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         showsPanels = visible
         panels.isHidden = !visible
         labels.isHidden = !visible
-        events.showsCredit = visible && layout.shows(.sources)
+        events.showsPanels = visible
         draw()
     }
 
@@ -230,6 +234,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
         forecast.update(moment, showsPanels: !hidden)
+        credit.update(moment, showsPanels: !hidden)
+        events.showsPanels = !hidden
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
     }

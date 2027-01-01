@@ -206,7 +206,7 @@ private func wrapped(_ degrees: Double) -> Double { degrees.remainder(dividingBy
         let size = CGSize(width: 1800, height: 1169), layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104))
         let places = PlacesLayer(pixelsPerPoint: 1, own: [home]), names = EventsLayer(pixelsPerPoint: 1)
         let fixes = [0.0, 4e9].map { NaturalEvent.Fix(time: $0, place: NaturalEvent.point(latitude: 41, longitude: -111.5)) }
-        names.events = [NaturalEvent(id: "1", name: "A storm", kind: .storm, hectares: 0, spans: [.init(start: 0, end: 4e9, fixes: fixes)])]
+        names.events = [NaturalEvent(id: "1", name: "A storm", kind: .storm, hectares: 0, spans: [.init(start: 0, end: 4e9, fixes: fixes)], sources: [])]
         places.place(layout)
         names.place(layout)
         var moment = w.last
