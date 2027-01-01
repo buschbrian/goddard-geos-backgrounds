@@ -99,6 +99,7 @@ In containers, with software drawing and no GPU:
 - The program under a headless sway: size at scale 1 and 1.5, two outputs at once, outputs added and removed, no clicks or keys taken, every kind of command, one copy only, and no processor time while paused or covered.
 - Stills, compared by eye with the Mac app's.
 - The Omarchy plugin in a real Quickshell, with a stand-in for `omarchy-shell`. Omarchy's own plugin checks and menu reader accept it.
+- The package, built and installed in an Arch x86-64 container that an ARM computer emulates. Fedora on ARM for the rest.
 
 Not tested yet:
 
