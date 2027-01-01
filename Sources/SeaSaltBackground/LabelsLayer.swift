@@ -70,6 +70,17 @@ final class TextLine: CATextLayer {
     }
 }
 
+extension CALayer {
+    /// Where the lines of words on it are, at any depth, for layers without a transform inside.
+    var lineFrames: [CGRect] {
+        if isHidden || opacity == 0 { return [] }
+        return (sublayers ?? []).flatMap { layer -> [CGRect] in
+            guard let line = layer as? TextLine else { return layer.lineFrames.map { $0.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY) } }
+            return line.isHidden || line.opacity == 0 || (line.string as? NSString)?.length ?? 0 == 0 ? [] : [line.frame]
+        }
+    }
+}
+
 extension CGRect {
     /// Moved to a whole pixel, so that what is drawn in it stays sharp.
     func snapped(to pixels: CGFloat) -> CGRect { CGRect(origin: CGPoint(x: (minX * pixels).rounded() / pixels, y: (minY * pixels).rounded() / pixels), size: size) }

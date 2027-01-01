@@ -239,7 +239,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         words.update(moment, at: now, knows: knows, isMissing: saysMissing && !knows && !satellites.isHidden, showsPanels: !labels.isHidden, hasEvents: !events.isHidden,
                      describing: satellites.described) { satellites.card(at: now) }
         panels.makesRoom = words.isCard
-        satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, words: words.taken,
+        let taken = satellites.isHidden ? [] : words.taken + [labels, panels, forecast, credit, events].flatMap(\.lineFrames)
+        satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, words: taken,
                            events: events, places: places)
     }
 
