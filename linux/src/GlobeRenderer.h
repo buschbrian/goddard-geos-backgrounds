@@ -52,7 +52,7 @@ private:
     template <size_t N> QRhiTexture *upload(std::array<Slot, N> &, int64_t id, const Halves &);
     QRhiTexture *ramp(SaltStyle, SaltLayer);
     bool bind(Pool &, const GlobeLayer &, bool hasSalt, SaltStyle, std::vector<QRhiTexture *> &);
-    void preparePipelines(SaltLook, int globe, QRhiRenderTarget *);
+    void preparePipelines(SaltLook, int globe, bool hasSun, QRhiRenderTarget *);
     bool prepareLines(QSize);
 
     QRhi *rhi;

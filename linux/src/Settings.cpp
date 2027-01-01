@@ -43,6 +43,7 @@ Settings::Settings(const QString &path) : path(path) {
     colors = look::palette(word("colors")).value_or(colors);
     globe = look::globe(word("globe")).value_or(globe);
     from = look::tilt(word("from")).value_or(from);
+    daylight = daylightChoice::named(word("daylight")).value_or(daylight);
     if (double seconds = file.value("secondsPerDay").toDouble(); seconds > 0) secondsPerDay = std::max(seconds, 1.0);
     showPlaces = flag("showPlaces", showPlaces);
     showHomeValue = flag("homeValue", showHomeValue);
@@ -83,6 +84,7 @@ bool Settings::save() {
     file.setValue("colors", look::raw(colors));
     file.setValue("globe", look::raw(globe));
     file.setValue("from", look::raw(from));
+    file.setValue("daylight", daylightChoice::raw(daylight));
     file.setValue("secondsPerDay", secondsPerDay);
     file.setValue("showPlaces", showPlaces);
     file.setValue("homeValue", showHomeValue);

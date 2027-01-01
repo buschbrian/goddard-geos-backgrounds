@@ -69,6 +69,35 @@ private slots:
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
     }
 
+    void dayAndNightIsKept() {
+        const QString file = home.filePath("daylight.conf");
+        const auto stored = [&] { return QSettings(file, QSettings::IniFormat).value("daylight").toString(); };
+        { QVERIFY(Settings(file).daylight == Daylight::Off); }
+        QCOMPARE(stored(), "off");
+        for (const auto &[one, word] : {std::pair{Daylight::Shown, "shown"}, {Daylight::Now, "now"}, {Daylight::Off, "off"}}) {
+            Settings s(file);
+            s.daylight = one;
+            QVERIFY(s.save());
+            QCOMPARE(stored(), word);
+            QVERIFY(Settings(file).daylight == one);
+        }
+        QSettings(file, QSettings::IniFormat).setValue("daylight", "noon");
+        QVERIFY(Settings(file).daylight == Daylight::Off);
+
+        App app;
+        const auto run = [&](const QString &line) { return app.run(line.split(' ', Qt::SkipEmptyParts)); };
+        const auto now = [&] { return QJsonDocument::fromJson(run("status --json").text.toUtf8())["daylight"].toString(); };
+        QVERIFY(run("theme night").ok && run("daylight shown").ok && now() == "shown" && Settings().daylight == Daylight::Shown);
+        QCOMPARE(run("speed fast").text, "");
+        QCOMPARE(run("daylight shown").text, "Not drawn at the Fast speed");
+        // Paused, the time shown stands still, and its sun is drawn at any speed.
+        QVERIFY(run("pause").ok && run("daylight shown").text.isEmpty() && run("resume").ok);
+        QVERIFY(run("daylight now").text.isEmpty() && now() == "now");
+        QVERIFY(run("theme day").ok && run("daylight now").text.contains("Day theme"));
+        QVERIFY(!run("daylight noon").ok && !run("daylight").ok && !run("daylight now please").ok && now() == "now");
+        QVERIFY(run("daylight off").ok && run("theme night").ok && run("speed normal").ok && now() == "off");
+    }
+
     void aBrokenSettingFallsBack() {
         const QString path = home.filePath("broken.conf");
         QFile file(path);
@@ -472,6 +501,10 @@ private slots:
         for (const QStringList &more : {QStringList{"5"}, QStringList{"nan"}, QStringList{"-0.1"}, QStringList{"0.5", "--bogus"}}) {
             const auto [code, said] = started(still + more, environment);
             QVERIFY2(code == 1 && said.contains("WIDTHxHEIGHT"), qPrintable(more.join(' ') + ": " + said));
+        }
+        for (const auto &[more, word] : {std::pair{QStringList{"0.5", "--daylight", "noon"}, "--daylight"}, {QStringList{"0.5", "--now", "noon"}, "--now"}}) {
+            const auto [code, said] = started(still + more, environment);
+            QVERIFY2(code == 1 && said.contains(word), qPrintable(said));
         }
     }
 

@@ -5,6 +5,7 @@
 // Port of Shaders.hpp. Known when it is compiled, so each look and scale has a shader without the others' work in it:
 // DAY 0 or 1. GLOBE 0 city lights, 1 dark land, 2 outlines.
 // SCALE 0 square root, 1 linear, 2 logarithmic, 3 the cube root for layers side by side.
+// SUN 0 or 1, lit from one side. Only without DAY.
 #define IS_LIT (DAY == 0 && GLOBE == 0)
 #define IS_DRAWN (GLOBE == 2)
 
@@ -105,6 +106,34 @@ float saltDepth(sampler2D a, sampler2D b, sampler2D motion, sampler2D before, sa
     return sum / float(taps);
 }
 
+#if !DAY && !IS_DRAWN
+// Pixels from the shore, where the land map crosses one half. Read a texel or more apart, so the map's own steps do not show in the line.
+float shoreDistance(vec2 uv, vec2 dx, vec2 dy) {
+    vec2 size = vec2(textureSize(land, 0));
+    float reach = clamp(1.0 / max(max(length(dx * size), length(dy * size)), 1e-4), 1.0, 8.0);
+    vec2 x = dx * reach, y = dy * reach;
+    float left = textureGrad(land, uv - x, dx, dy).r, right = textureGrad(land, uv + x, dx, dy).r;
+    float below = textureGrad(land, uv - y, dx, dy).r, above = textureGrad(land, uv + y, dx, dy).r;
+    float middle = (2.0 * textureGrad(land, uv, dx, dy).r + left + right + below + above) / 6.0;
+    return abs(middle - 0.5) * 2.0 * reach / max(length(vec2(right - left, above - below)), 0.2);
+}
+#endif
+
+#if SUN
+// How strongly the air glows at the edge of the disc: bright where the sun is up over the ground there, almost gone where it is night.
+float sunOnEdge(vec2 toward) {
+    vec2 q = toward * 0.9999 / zoom;
+    vec3 ray = normalize(vec3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
+    float b = kDistance * ray.z, cl = cos(latitude), sl = sin(latitude);
+    vec3 n = vec3(0.0, 0.0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+    return mix(0.05, 1.0, smoothstep(-0.25, 0.30, dot(vec3(n.x, n.y * cl + n.z * sl, n.z * cl - n.y * sl), sun.xyz)));
+}
+
+// The blue light of Black Marble's ground with the city lights taken out. Its land is blue and its lights are warm, so red tells how
+// much of the blue is theirs. In the middle of a city nothing of the ground is left, and it is filled in from the country around.
+float groundUnderLights(vec3 texel) { return (texel.b - 0.7 * texel.r) / 0.75; }
+#endif
+
 // The color as the screen takes it, with the borders over the globe. A fixed half-step of noise hides banding in the dark gradients.
 vec4 encodeColor(vec3 color, float noise, float covered) {
     vec3 encoded = mix(1.055 * pow(max(color, 0.0), vec3(1.0 / 2.4)) - 0.055, color * 12.92, lessThanEqual(color, vec3(0.0031308)));
@@ -117,7 +146,12 @@ void main() {
     float r = length(p);
 
     // Rim light favors the upper left, like a sun just behind that edge.
-    float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(vec2(-0.6, 0.8)));
+    float usual = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(vec2(-0.6, 0.8)));
+#if SUN
+    float side = sunOnEdge(p / max(r, 1e-4));
+#else
+    float side = usual;
+#endif
     vec3 air = vec3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
     // The glow ends inside the drawn square, so the square's edge never shows.
@@ -125,6 +159,11 @@ void main() {
 #if DAY
     // On a light page the air is a soft blue shade, not a light.
     vec3 color = mix(page.rgb, vec3(0.30, 0.52, 0.78), 0.55 * exp(-above * 45.0) * fades);
+#elif SUN
+    // Where the sun is up the air is wider and brighter, which tells day from night when a layer covers the whole globe.
+    vec3 glow = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0))
+        + vec3(0.16, 0.42, 0.95) * side * side * 0.32 * exp(-above * 28.0) * (1.0 - smoothstep(1.01, 1.07, r));
+    vec3 color = page.rgb + glow * fades;
 #else
     vec3 color = page.rgb + air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0)) * fades;
 #endif
@@ -163,11 +202,17 @@ void main() {
 #if IS_LIT
     // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
     vec3 lights = vec3(0.0);
+#if SUN
+    vec3 plain = vec3(0.0);
+#endif
     for (int i = 0; i < 4; ++i) {
         vec2 o = vec2(i & 1, i >> 1) * 0.5 - 0.25;
         // Where a texel covers several pixels the taps also spread across it, or its square would show.
         vec2 at = uv + dx * o.x + dy * o.y + o * 1.4 * closer / vec2(textureSize(earth, 0));
         vec3 texel = sampleWide(earth, at, dx * 0.5, dy * 0.5);
+#if SUN
+        plain += 0.25 * texel;
+#endif
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
         float bright = dot(texel, vec3(0.2126, 0.7152, 0.0722));
         float lit = smoothstep(0.035, 0.16, bright);
@@ -188,6 +233,29 @@ void main() {
     surface = mix(vec3(0.0014, 0.0046, 0.0112), IS_DRAWN ? vec3(0.0018, 0.0056, 0.0130) : vec3(0.0150, 0.0200, 0.0340), ground);
     surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 #endif
+#endif
+
+#if SUN
+    // Twilight runs from a sun 12 degrees below the horizon to 6 above. Both sides are the same ground, without the city lights by day
+    // and darker by night, which leaves the day side about as dark as the globe without a sun. Any brighter, and faint data would fade into it.
+    float daylight = smoothstep(-0.21, 0.10, dot(g, sun.xyz));
+    {
+        float onLand = smoothstep(0.35, 0.65, sampleWide(land, uv, dx, dy).r);
+        float height = IS_DRAWN ? 0.0 : 0.019, lamps = 0.0;   // the land's luminance by day
+#if IS_LIT
+        float warmth = plain.r - plain.b / 2.8;
+        float around = clamp(groundUnderLights(textureLod(earth, uv, log2(float(textureSize(earth, 0).x)) - 8.0).rgb), 0.0, 0.05);
+        float blue = mix(clamp(groundUnderLights(plain), 0.0, 0.05), around, smoothstep(0.01, 0.06, warmth));
+        height = clamp(0.0019 + 0.6 * blue, 0.0105, 0.019);
+        // The picture's Antarctica is flat and pale, and is dimmed here as it is above.
+        height = mix(0.0105, height, smoothstep(-1.12, -1.02, lat));
+        lamps = smoothstep(0.0, 0.012, warmth);
+#endif
+        float rounding = mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
+        vec3 day = mix(vec3(0.0026, 0.0054, 0.0114), IS_DRAWN ? vec3(0.0032, 0.0066, 0.0136) : height * vec3(1.05, 1.00, 0.86), onLand) * rounding;
+        vec3 night = mix(vec3(0.0007, 0.0021, 0.0060), IS_DRAWN ? vec3(0.0009, 0.0026, 0.0070) : height * vec3(0.21, 0.31, 0.60), onLand) * rounding;
+        surface = mix(mix(night, surface, lamps), day, daylight);
+    }
 #endif
 
     float haze = 0.0;
@@ -227,14 +295,10 @@ void main() {
         surface = mix(surface, body, cover);
         haze = cover;
 #if !DAY && !IS_DRAWN
-        if (coast > 0.0) {
-            // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
-#if IS_LIT
-            float shore = sampleWide(land, uv, dx, dy).r, shoreWidth = max(fwidth(shore), 1e-4);
-#endif
-            float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / shoreWidth);
-            surface *= 1.0 - coast * cover * line * smoothstep(0.1, 0.4, facing);
-        }
+        // Only under color, and nearly whole from where that starts to hide the land. About two pixels wide on a 1200-pixel globe.
+        float width = max(radius * 0.0016, 0.8);
+        float coast = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(uv, dx, dy));
+        surface *= 1.0 - 0.88 * (1.0 - exp(-40.0 * cover * cover)) * coast * smoothstep(0.1, 0.4, facing);
 #endif
     }
 
@@ -255,9 +319,16 @@ void main() {
     // As wide on the screen as on the whole globe, but never as sharp as the lights themselves.
     vec3 near = textureLod(earth, uv, max(2.0 - log2(zoom), 1.0)).rgb, wide = textureLod(earth, uv, max(3.5 - log2(zoom), 1.5)).rgb;
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
+#if SUN
+    warm *= 1.0 - daylight;
+#endif
     surface += vec3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
 #endif
     float rim = pow(1.0 - facing, 5.0);
+#if SUN
+    // Over color it stays as it is without a sun, but for the outermost edge.
+    side = mix(side, usual, smoothstep(0.0, 0.4, haze) * (1.0 - smoothstep(0.985, 1.0, r)));
+#endif
     surface += air * side * rim * 0.34;
 #endif
     result = encodeColor(mix(color, surface, coverage), noise, covered);

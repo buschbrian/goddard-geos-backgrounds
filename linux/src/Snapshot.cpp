@@ -16,7 +16,7 @@
 #include <stdexcept>
 
 static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
-                           "[--forecast] [--events FILE] [--no-places] [--no-borders] "
+                           "[--daylight shown|now] [--now 2027-01-01T15:00:00Z] [--forecast] [--events FILE] [--no-places] [--no-borders] "
                            "[--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
 
 static void draw(QStringList arguments) {
@@ -45,6 +45,12 @@ static void draw(QStringList arguments) {
                   pick("--colors", Settings::palettes(), [](Palette p) { return look::raw(p); }, Palette::ByLayer),
                   pick("--globe", Settings::globes(), [](Globe g) { return look::raw(g); }, Globe::Lights),
                   pick("--from", Settings::tilts(), [](Tilt t) { return look::raw(t); }, Tilt::South)};
+    const Daylight daylight = pick("--daylight", daylightChoice::all(), daylightChoice::raw, Daylight::Off);
+    std::optional<QDateTime> now;
+    if (const auto word = option("--now")) {
+        now = QDateTime::fromString(*word, Qt::ISODate);
+        if (!now->isValid()) throw std::runtime_error("--now needs a time such as 2027-01-01T15:00:00Z");
+    }
     std::optional<std::vector<NaturalEvent>> events;
     if (const auto name = option("--events")) {
         QFile file(*name);
@@ -101,6 +107,8 @@ static void draw(QStringList arguments) {
     Engine engine(stores, show, forecast);
     if (forecast && !(engine.window() && engine.window()->run)) throw std::runtime_error("No forecast run in that folder meets the analysis");
     engine.seek(phase);
+    engine.daylight = daylight;
+    if (now) engine.clock = [time = *now] { return time; };
     if (visited) engine.flyTo(*visited, *along);
     state.engine = &engine;
     state.moment = engine.advance(0);

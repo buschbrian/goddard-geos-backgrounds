@@ -14,10 +14,10 @@ struct Uniforms {
     float drawn[4], page[4], beyond[4], lineColor[4];
     float center[2];
     float radius, longitude, latitude, saltOpacity, between, hasSalt;
-    float hasMotion, hasSecond, secondHasMotion, coast;
+    float hasMotion, hasSecond, secondHasMotion, zoom;
     float scaleTop, scaleBottom, colorStep, lineWidth;
     float linesFrom[2], linesSize[2];
-    float zoom, none[3];
+    float sun[4];   // toward it, in the frame where the globe's middle longitude faces the camera
 };
 static_assert(sizeof(Uniforms) == 224);
 
@@ -254,8 +254,8 @@ bool GlobeRenderer::bind(Pool &pool, const GlobeLayer &layer, bool hasSalt, Salt
 }
 
 // All four scales of a look at once, so that no later frame waits for one.
-void GlobeRenderer::preparePipelines(SaltLook look, int globe, QRhiRenderTarget *target) {
-    std::vector<quint32> key = {quint32(look), quint32(globe), quint32(target->sampleCount())};
+void GlobeRenderer::preparePipelines(SaltLook look, int globe, bool hasSun, QRhiRenderTarget *target) {
+    std::vector<quint32> key = {quint32(look), quint32(globe), quint32(hasSun), quint32(target->sampleCount())};
     for (quint32 part : target->renderPassDescriptor()->serializedFormat()) key.push_back(part);
     if (key == pipelineKey) return;
     const QShader vertex = shader("globe.vert");
@@ -264,7 +264,7 @@ void GlobeRenderer::preparePipelines(SaltLook look, int globe, QRhiRenderTarget 
         pipeline.reset(rhi->newGraphicsPipeline());
         pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
         pipeline->setShaderStages({{QRhiShaderStage::Vertex, vertex},
-                                   {QRhiShaderStage::Fragment, shader(QString("globe_%1%2%3.frag").arg(int(look)).arg(globe).arg(scale))}});
+                                   {QRhiShaderStage::Fragment, shader(QString("globe_%1%2%3%4.frag").arg(int(look)).arg(globe).arg(scale).arg(hasSun ? "_sun" : ""))}});
         QRhiGraphicsPipeline::TargetBlend blend;   // over what is there, with the color already multiplied
         blend.enable = true;
         pipeline->setTargetBlends({blend});
@@ -364,7 +364,6 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     u.saltOpacity = f.saltOpacity;
     u.between = f.mix;
     u.hasSalt = hasSalt;
-    u.coast = isShared ? 0.8f : layer.coast;
     u.scaleTop = isShared ? f.top : layer.scaleTop;
     u.scaleBottom = layer.scaleBottom;
     u.colorStep = 1.0f / 255;
@@ -372,6 +371,11 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     u.linesFrom[0] = float(linesFrom.x()); u.linesFrom[1] = float(linesFrom.y());
     u.linesSize[0] = float(linesSize.width()); u.linesSize[1] = float(linesSize.height());
     u.zoom = f.zoom;
+    const bool hasSun = f.sun && !isDay;
+    if (hasSun) {
+        const float east = (float(f.sun->longitude) - f.longitude) * rad, north = float(f.sun->latitude) * rad;
+        u.sun[0] = std::cos(north) * std::sin(east); u.sun[1] = std::sin(north); u.sun[2] = std::cos(north) * std::cos(east);
+    }
 
     std::vector<QRhiTexture *> textures = {globe == SALT_GLOBE_LIGHTS ? lights.get() : blank.get(), land ? land.get() : blank.get(),
                                            hasLines ? lines.get() : blank.get()};
@@ -410,7 +414,7 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     } else {
         commands->resourceUpdate(std::exchange(updates, nullptr));
     }
-    preparePipelines(style.look, globe, target);
+    preparePipelines(style.look, globe, hasSun, target);
     current = pipelines[isShared ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0].get();
     isRefused = !current;
 }

@@ -191,6 +191,72 @@ private slots:
         QVERIFY2(d.worst() < 0.25 && d.far < 0.001, qPrintable(QString("%1 %2 %3").arg(d.worst()).arg(d.far).arg(d.most)));
     }
 
+    // With a sun, every look that has a night and every scale, on both backends, which must agree.
+    void litFromOneSide_data() {
+        QTest::addColumn<int>("globe"); QTest::addColumn<int>("kind"); QTest::addColumn<bool>("shared");
+        for (int globe : {0, 1, 2}) {
+            for (int kind : {SALT_LAYER_SEA_SALT, SALT_LAYER_WATER_VAPOR, SALT_LAYER_RAIN})
+                QTest::addRow("%d %d", globe, kind) << globe << kind << false;
+            QTest::addRow("%d shared", globe) << globe << int(SALT_LAYER_SEA_SALT) << true;
+        }
+    }
+    void litFromOneSide() {
+        QFETCH(int, globe); QFETCH(int, kind); QFETCH(bool, shared);
+        const auto s = screen({400, 300}, 1, {200, 150}, 130, Look{Theme::Night, Palette::ByLayer, Globe(globe), Tilt::North});
+        GlobeFrame f = GlobeFrame::of(s);
+        f.first = made(SaltLayer(kind), salt_layer_top(SaltLayer(kind)));
+        f.saltOpacity = 1;
+        f.mix = 0.4f;
+        f.longitude = 20;
+        if (shared) { f.top = 1; f.second = made(SALT_LAYER_DUST, 0.8f); }
+        GlobeFrame lit = f;
+        lit.sun = Sun{10, 100};
+        for (auto &still : stills) if (still) QVERIFY(draw(*still, lit) != draw(*still, f));
+        if (!stills[0] || !stills[1]) return;
+        const QImage a = draw(*stills[0], lit), b = draw(*stills[1], lit);
+        const Difference d = compare(a, b, s);
+        QVERIFY2(d.worst() < 0.25 && d.far < 0.001, qPrintable(QString("%1 %2 %3").arg(d.worst()).arg(d.far).arg(d.most)));
+    }
+
+    // City lights are left to the night, the air around the globe tells which side is day, and the Day theme has no night.
+    void dayAndNight() {
+        const auto s = screen({600, 600}, 1, {300, 300}, 240, Look{Theme::Night, Palette::ByLayer, Globe::Lights, Tilt::North});
+        GlobeFrame f = GlobeFrame::of(s);
+        f.longitude = 20;
+        GlobeFrame noon = f, midnight = f, dawn = f;
+        noon.sun = Sun{30, 20};
+        midnight.sun = Sun{-30, -160};
+        dawn.sun = Sun{0, 110};   // overhead to the east, on the right
+        // Warm pixels well inside the disc: only city lights are.
+        const auto lamps = [](const QImage &image) {
+            int count = 0;
+            for (int y = 0; y < 600; ++y) for (int x = 0; x < 600; ++x) {
+                const QRgb p = image.pixel(x, y);
+                count += std::hypot(x + 0.5 - 300, y + 0.5 - 300) < 0.8 * 240 && qRed(p) > qBlue(p) + 20;
+            }
+            return count;
+        };
+        for (auto &still : stills) {
+            if (!still) continue;
+            const int before = lamps(draw(*still, f)), byDay = lamps(draw(*still, noon)), byNight = lamps(draw(*still, midnight));
+            QVERIFY2(before > 500 && byDay == 0 && byNight > before / 2, qPrintable(QString("%1 %2 %3").arg(before).arg(byDay).arg(byNight)));
+            const QImage side = draw(*still, dawn);
+            const int east = qBlue(side.pixel(300 + 247, 300)), west = qBlue(side.pixel(300 - 248, 300));
+            QVERIFY2(east >= 4 * std::max(west, 1), qPrintable(QString("%1 %2").arg(east).arg(west)));
+            // One renderer goes between them, as when the speed changes under a running globe.
+            GlobeRenderer renderer(still->rhi.get());
+            const QImage unlit = still->draw(renderer, f), lit = still->draw(renderer, dawn);
+            QVERIFY(unlit != lit);
+            QCOMPARE(still->draw(renderer, f), unlit);
+            QCOMPARE(still->draw(renderer, dawn), lit);
+            GlobeFrame day = f;
+            day.look.theme = Theme::Day;
+            GlobeFrame dayLit = day;
+            dayLit.sun = dawn.sun;
+            QCOMPARE(draw(*still, dayLit), draw(*still, day));
+        }
+    }
+
     // At a field's own time the picture does not depend on the next field or on the movement.
     void fieldIsExact() {
         const auto s = screen({300, 300}, 1, {150, 150}, 130, Look{Theme::Night, Palette::ByLayer, Globe::Dark, Tilt::South});

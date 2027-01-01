@@ -21,7 +21,12 @@ foreach(variant IN ITEMS "0;0" "0;1" "0;2" "1;1" "1;2")
   foreach(scale RANGE 3)
     set(name globe_${day}${globe}${scale})
     qt_add_shaders(geosglobe ${name} ${globe_targets} FILES shaders/globe.frag
-      OUTPUTS shaders/${name}.frag.qsb DEFINES "DAY=${day}" "GLOBE=${globe}" "SCALE=${scale}")
+      OUTPUTS shaders/${name}.frag.qsb DEFINES "DAY=${day}" "GLOBE=${globe}" "SCALE=${scale}" "SUN=0")
+    # The Day look has no night.
+    if(NOT day)
+      qt_add_shaders(geosglobe ${name}_sun ${globe_targets} FILES shaders/globe.frag
+        OUTPUTS shaders/${name}_sun.frag.qsb DEFINES "DAY=${day}" "GLOBE=${globe}" "SCALE=${scale}" "SUN=1")
+    endif()
   endforeach()
 endforeach()
 

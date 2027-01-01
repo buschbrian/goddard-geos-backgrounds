@@ -59,6 +59,7 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `next`, `layers` | the next layer already downloaded, and what each layer has |
 | `forecast on` | NASA's 5-day forecast, experimental and for research |
 | `theme day`, `colors neon`, `globe outlines`, `from north` | the look |
+| `daylight shown`, `daylight now`, `daylight off` | [day and night](#day-and-night) |
 | `places`, `borders`, `events`, `panels` | each takes `on`, `off` or `toggle` |
 | `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back with its usual sizes |
 | `text large`, `globe-size small` | the size of the words (small, standard, large) and of the globe (small, medium, full) |
@@ -86,11 +87,23 @@ Large words take their room from the globe. Where a choice would look no differe
 
 Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
 
+### Day and night
+
+Every place is shown at night unless you turn this on, as in [the Mac app](../README.md#what-it-shows).
+
+| Command | |
+|---|---|
+| `daylight off` | the usual, chosen at the start |
+| `daylight shown` | lights the side of the Earth where the sun is up at the time on screen |
+| `daylight now` | lights the side where it is up at this moment, whatever day the data is from, also while paused |
+
+City lights show on the night side only, and the blue air around the globe is bright where it is day and nearly gone where it is night. The app works out the sun's place from the date and time and downloads nothing for it. `daylight shown` is not drawn at the Fast speed or with reduced motion, and the command says so. The Day theme is sunlit all round, so there neither changes anything. In the Omarchy menu, Day and Night is under On the Globe. The choice is kept as `daylight` in `settings.conf`, and `status --json` tells it.
+
 To draw a still without a desktop, which needs Vulkan, if only in software:
 
     goddard-geos-backgrounds --snapshot out.png 1920x1080@2 0.5
 
-The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still).
+The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still), `--daylight` and `--now` among them.
 
 ## Downloads and space
 
@@ -103,7 +116,7 @@ The last number is the point in the loop, from 0 to 1. The options are those of 
 
 It draws 60 frames a second, and every frame of a 120 Hz or faster screen on power. On battery it keeps to 60, or to every frame after `full-rate on`. The power-saver profile gets 30 or 15, and the slowest speed 30.
 
-It draws nothing while paused or while nobody can see it. On Hyprland that is when windows cover nearly all of the room between the bars. Other desktops tell it themselves, usually when one opaque window covers the screen.
+It draws nothing while paused, except a picture every 10 seconds with `daylight now`, or while nobody can see it. On Hyprland that is when windows cover nearly all of the room between the bars. Other desktops tell it themselves, usually when one opaque window covers the screen.
 
 It needs a GPU with Vulkan or OpenGL. In software it works, but takes several processor cores.
 

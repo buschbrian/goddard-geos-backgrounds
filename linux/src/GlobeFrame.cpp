@@ -41,6 +41,7 @@ GlobeFrame GlobeFrame::of(const ScreenState &state) {
     f.borderWidth = state.showsBorders ? float(0.6 * state.scale) : 0;
     f.top = moment.top.value_or(0);
     f.saltOpacity = float(moment.saltOpacity);
+    f.sun = moment.sun;
     if (moment.pair) f.mix = float(moment.pair->mix);
     if (!state.engine) return f;
     f.first = layerOf(moment, state.engine->store(moment.species), moment.path);

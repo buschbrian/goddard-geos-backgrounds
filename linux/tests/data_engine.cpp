@@ -329,6 +329,67 @@ private slots:
         QVERIFY(restart(engine, 10).window->run == run);
     }
 
+    // Day and night
+
+    /// Worked out from the formula in Daylight.swift, on its own. The first two are the March equinox and the June solstice of 2026.
+    void theSunIsWhereTheFormulaPutsIt() {
+        const std::pair<QString, Sun> known[] = {{u"2026-03-20T14:46:00Z"_s, {0.0021, -39.6429}}, {u"2026-06-21T08:25:00Z"_s, {23.4351, 54.1984}},
+                                                 {u"2026-12-19T19:30:00Z"_s, {-23.4184, -113.1938}}, {u"2027-01-01T15:00:00Z"_s, {-22.9830, -44.1227}},
+                                                 {u"2026-11-03T00:00:00Z"_s, {-14.9921, 175.8879}}};
+        for (const auto &[time, there] : known) {
+            const Sun sun = Sun::at(at(time));
+            QVERIFY2(std::abs(sun.latitude - there.latitude) < 0.001 && std::abs(sun.longitude - there.longitude) < 0.001,
+                     qPrintable(QString("%1: %2 %3").arg(time).arg(sun.latitude).arg(sun.longitude)));
+        }
+    }
+
+    void theSunOfTheTimeShownIsNotDrawnAtTheFastSpeed() {
+        const QTemporaryDir folder;
+        Engine engine({filled(Species::Salt, folder.path())});
+        const FieldWindow window = *engine.window();
+        QVERIFY(window.date(0) == window.oldest().date() && window.date(1) == window.newest.date());
+        engine.seek(100.25 / 239);
+        QVERIFY2(!engine.advance(0).sun, "off unless chosen");
+        engine.daylight = Daylight::Shown;
+        const Sun shown = Sun::at(window.oldest().advanced(100).date().addSecs(2700));
+        const auto sun = engine.advance(0).sun;
+        QVERIFY(sun && std::abs(sun->longitude - shown.longitude) < 0.01 && std::abs(sun->latitude - shown.latitude) < 0.01);
+        for (const auto &speed : {std::pair{2.0, false}, {8.0, true}, {40.0, true}}) {
+            engine.secondsPerDay = speed.first;
+            QCOMPARE(engine.advance(0).sun.has_value(), speed.second);
+        }
+        engine.secondsPerDay = 2;
+        engine.paused = true;
+        QVERIFY(engine.advance(0).sun);
+        engine.setCutsFlights(true);
+        QVERIFY(!engine.advance(0).sun);
+        // Now follows the clock, even at the Fast speed, with reduced motion and while paused.
+        const QDateTime now = at(u"2027-01-01T15:00:00Z"_s);
+        engine.clock = [&] { return now; };
+        engine.daylight = Daylight::Now;
+        QVERIFY(engine.advance(0).sun == Sun::at(now));
+        engine.paused = false;
+        QVERIFY(engine.advance(0).sun == Sun::at(now));
+    }
+
+    /// The loop's last field and its first are 3 hours short of a whole number of days apart. The sun glides across.
+    void theSunGlidesWhereTheTimeJumps() {
+        const QTemporaryDir folder;
+        Engine engine({filled(Species::Salt, folder.path())});
+        const FieldWindow window = *engine.window();
+        engine.daylight = Daylight::Shown;
+        engine.seek(0.9995);
+        Sun last = *engine.advance(1).sun, end;
+        for (int i = 1; i <= 240; ++i) {
+            const Moment moment = engine.advance(1 + i / 60.0);
+            QVERIFY(moment.sun);
+            QVERIFY(std::abs(std::remainder(moment.sun->longitude - last.longitude, 360.0)) < 6);
+            last = *moment.sun;
+            end = Sun::at(window.date(moment.phase));
+        }
+        QVERIFY(engine.phase() < 0.1 && std::abs(std::remainder(last.longitude - end.longitude, 360.0)) < 0.1);
+    }
+
     // Two layers
 
     /// Offline, a look at both layers must not cost the older one the days it has.

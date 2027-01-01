@@ -15,14 +15,14 @@ layout(std140, binding = 0) uniform Uniforms {
     float hasMotion;
     float hasSecond;     // both layers then share scaleTop
     float secondHasMotion;
-    float coast;
+    float zoom;          // 1 is the whole globe. Above that it reaches past the disc that shows it
     float scaleTop;
     float scaleBottom;
     float colorStep;     // 1/255, for the dither
     float lineWidth;
     vec2 linesFrom;      // the top left pixel of the borders' own texture
     vec2 linesSize;
-    float zoom;          // 1 is the whole globe. Above that it reaches past the disc that shows it
+    vec4 sun;            // toward it, in the frame where the globe's middle longitude faces the camera. Read with SUN only
 };
 
 const float kPi = 3.14159265358979;
