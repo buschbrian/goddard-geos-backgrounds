@@ -82,6 +82,7 @@ struct MenuContents {
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
     var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsHomeValue = true
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -174,12 +175,18 @@ struct MenuContents {
             + CityDensity.allCases.enumerated().map { item($1.name, $1 == .own && own.isEmpty ? nil : #selector(App.setCities), on: cities == $1, tag: $0) } + [heading("Your Cities")]
             + own.enumerated().map { i, place in
                 let name = place.name.count > 24 ? place.name.prefix(23) + "…" : place.name
-                return submenu(place.isHome ? "\(name) (Home)" : name, [item("Home City", #selector(App.changeHome), on: place.isHome, tag: i), item("Remove \(name)", #selector(App.removeCity), tag: i)])
+                return submenu(place.isHome ? "\(name) (Home)" : name, [item("Home City", #selector(App.changeHome), on: place.isHome, tag: i)]
+                    + (place.isHome ? [item("Value at Home", #selector(App.toggleHomeValue), on: showsHomeValue)] : [])
+                    + [item("Remove \(name)", #selector(App.removeCity), tag: i)])
             }
             + [item(own.contains(where: \.isHome) ? "Change Home City…" : "Set Home City…", #selector(App.setHome), key: "h"), item("Add a City…", #selector(App.addCity), key: "a")]
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
             + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
+            // Only a home gives the chart a second thing to show.
+            + (own.contains(where: \.isHome) ? [heading("Chart Shows")] + ChartSubject.allCases.enumerated().map {
+                item($1.name, showsPanels && !arrangement.hidden.contains(.chart) ? #selector(App.setChart) : nil, on: arrangement.chart == $1, tag: $0)
+            } : [])
             + [heading("Swap Left and Right")]
             // Without room beside the globe the legend and the numbers are parts of the other rows.
             + Row.allCases.enumerated().map { item($1.name, showsPanels && (hasSides || $1 != .middle) ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }

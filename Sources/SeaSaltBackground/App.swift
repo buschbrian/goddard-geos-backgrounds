@@ -53,7 +53,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
@@ -167,6 +167,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
         showEvents()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
@@ -197,7 +198,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"))
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -264,6 +265,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.set(!settings.bool(forKey: "showPlaces"), forKey: "showPlaces")
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
     }
+
+    @objc func toggleHomeValue() {
+        settings.set(!settings.bool(forKey: "homeValue"), forKey: "homeValue")
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
+    }
+
+    @objc func setChart(_ item: NSMenuItem) { arrange { $0.chart = ChartSubject.allCases[item.tag] } }
 
     @objc func setCities(_ item: NSMenuItem) {
         settings.set(CityDensity.allCases[item.tag].rawValue, forKey: "cities")

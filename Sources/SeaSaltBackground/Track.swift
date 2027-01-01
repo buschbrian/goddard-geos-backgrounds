@@ -5,6 +5,8 @@ import Foundation
 final class Track {
     let store: FieldStore
     let statistics: StatsCache
+    /// The home city's own values.
+    private(set) lazy var home = HomeCache(store: store)
     let motions: MotionCache
     private(set) var window: FieldWindow?
     private(set) var pending: FieldWindow?

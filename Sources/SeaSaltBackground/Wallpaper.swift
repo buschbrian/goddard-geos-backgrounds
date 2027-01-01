@@ -11,7 +11,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let panels: PanelsLayer
     private let events: EventsLayer
     private let places: PlacesLayer
-    private var showsPanels = true
+    private var showsPanels = true, showsHomeValue = true
+    private let home: Place?
     /// A forecast is never shown without the word, whatever else is hidden.
     private let forecast = CALayer()
     private let layout: Layout
@@ -30,11 +31,12 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
+        home = own.first(where: \.isHome)
         let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
         layout = Layout(size: size, free: free, arrangement: arrangement)
         (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
-        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, home: home)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -91,6 +93,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(homeValuesArrived), name: HomeCache.arrived, object: nil)
         start()
         if fadeIn { fade() }
     }
@@ -142,6 +145,15 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
                                         saving: saving, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
         link?.preferredFrameRateRange = frameRate
+    }
+
+    /// Paused, nothing else would draw the values just read.
+    @objc private func homeValuesArrived() { if engine.paused { draw() } }
+
+    /// The model's value under the home's name.
+    func setHomeValue(visible: Bool) {
+        showsHomeValue = visible
+        draw()
     }
 
     /// Names of cities on the globe.
@@ -202,6 +214,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
+        places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
         places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown, at: engine.paused ? nil : time)
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
@@ -209,7 +222,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let isSaid = !hidden && (layout.statistics == nil || layout.shows(.date))
         if forecast.isHidden != (isSaid || moment.run == nil) { forecast.isHidden.toggle() }
         labels.update(moment, status: engine.status)
-        panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
+        panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
     }
 
     func close() {
