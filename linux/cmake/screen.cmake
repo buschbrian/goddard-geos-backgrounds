@@ -1,4 +1,4 @@
-add_library(geosscreen STATIC src/Layout.cpp src/Panels.cpp src/PanelsItem.cpp)
+add_library(geosscreen STATIC src/Arrangement.cpp src/Layout.cpp src/Panels.cpp src/PanelsItem.cpp)
 set_target_properties(geosscreen PROPERTIES AUTOMOC ON)
 target_include_directories(geosscreen PUBLIC src)
 target_link_libraries(geosscreen PUBLIC geosdata saltcore Qt6::Quick)

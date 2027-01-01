@@ -12,7 +12,7 @@ QRectF taller(const QRectF &r, int bars) { return r.adjusted(0, -(bars - 1) * La
 
 QRectF Layout::scaleFor(int bars) const { return taller(scale, bars); }
 
-Layout::Layout(QSizeF, QRectF free) {
+Layout::Layout(QSizeF, QRectF free, const Arrangement &chosen) : arrangement(chosen) {
     QRectF area = free.adjusted(14, 14, -14, -14);
     const auto clears = [&](std::initializer_list<QRectF> rects, double zoom) {
         const double r = std::min(area.width(), area.height()) / 2 + 10;
@@ -64,17 +64,22 @@ Layout::Layout(QSizeF, QRectF free) {
     if (!best) area = whole;
     zoom = best.value_or(1);
     const Corners c = corners(zoom);
-    if (best) flanks = sides(zoom);
+    const std::optional<Flanks> beside = best ? sides(zoom) : std::nullopt;
+    const auto swapped = [&](Row row) { return arrangement.swapped.contains(row); };
+    flanks = beside;
+    if (flanks && swapped(Row::Middle)) std::swap(flanks->first, flanks->second);
     scale = c.scale;
-    timeline = flanks ? c.scale : c.timeline;
+    // The left and right of the lowest row.
+    const QRectF foot = swapped(Row::Bottom) ? c.scale : c.timeline, other = swapped(Row::Bottom) ? c.timeline : c.scale;
+    timeline = beside ? other : c.timeline;
     if (best) {
-        data = c.data;
-        statistics = c.statistics;
+        data = swapped(Row::Top) ? c.statistics : c.data;
+        statistics = swapped(Row::Top) ? c.data : c.statistics;
         // In place of the timeline, standing on the same line.
-        sources = flanks ? QRectF(QPointF(c.timeline.left(), c.timeline.bottom() - c.sources.height()), c.sources.size()) : c.sources;
-        method = flanks ? sources->translated(0, -106) : c.method;
+        sources = beside ? QRectF(QPointF(foot.left(), foot.bottom() - c.sources.height()), c.sources.size()) : c.sources;
+        method = beside ? sources->translated(0, -106) : c.method;
         // Its heading is level with the heading across the globe. The lines reach down to the timeline.
-        if (flanks) chart = QRectF(QPointF(c.scale.left(), method->top()), method->size());
+        if (beside) chart = QRectF(QPointF(other.left(), method->top()), method->size());
     } else if (!clears({c.timeline, taller(c.scale, 2)}, 1)) {
         // On screens too narrow for labels beside the globe, lift it above them.
         area.setHeight(area.height() - (labelHeight + 24));
