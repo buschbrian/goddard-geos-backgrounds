@@ -312,7 +312,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func add(isHome: Bool) {
         CityDialog.run(isHome: isHome, view: style.tilt) { [self] city in
             let new = Place.adding(city, to: Place.own(in: settings))
-            if isHome { return showCities(new) }
+            if new.last!.isHome { return showCities(new) }
             Place.save(new, in: settings)
             settings.set(true, forKey: "showPlaces")
             build()

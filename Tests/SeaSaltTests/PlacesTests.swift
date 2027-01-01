@@ -79,16 +79,16 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
     for theme in Theme.allCases { #expect(theme.contrast(theme.home.components!) >= 4.5, "\(theme)") }
 }
 
-/// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before.
+/// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before, also with a long name, large words and a small globe.
 @MainActor @Test func theViewShowsHome() {
     #expect(Tilt.south.showing(latitude: 40.69) == .north && Tilt.north.showing(latitude: 40.69) == .north && Tilt.south.showing(latitude: -33.9) == .south)
     for size in sizes + [CGSize(width: 1080, height: 1920), CGSize(width: 1920, height: 1080)] {
-        for latitude in stride(from: -90.0, through: 90, by: 10) {
-            for view in Set(Tilt.allCases.map { $0.showing(latitude: latitude) }) {
+        for latitude in stride(from: -90.0, through: 90, by: 5) {
+            for (view, arrangement) in Set(Tilt.allCases.map { $0.showing(latitude: latitude) }).flatMap({ view in [Arrangement(), Arrangement(text: .large), Arrangement(globe: .small)].map { (view, $0) } }) {
                 let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: view), own: [Place("San Fernando del Valle", latitude, 20, isHome: true)], cities: .own)
-                places.place(layout(size))
+                places.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement))
                 places.update(longitude: 20)
-                #expect(places.shown.first?.opacity == 1, "\(size) \(latitude) \(view): \(places.shown.first?.opacity ?? 0)")
+                #expect(places.shown.first?.opacity == 1, "\(size) \(latitude) \(view) \(arrangement): \(places.shown.first?.opacity ?? 0)")
             }
         }
     }
