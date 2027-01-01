@@ -636,14 +636,14 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
         const Species s = layers[i];
         const auto now = caches[i]->value(shown);
         const QString mean = now ? species::mean(s, now->mean) : none;
-        const QString share = now ? QString::asprintf("%.1f%%", now->shareAbove * 100) : none;
+        const QString share = now ? species::fixed(now->shareAbove * 100, 1) + u("%") : none;
         say(columns[i].mean, mean);
         say(large[i].second, mean);
         say(columns[i].peak, now ? species::peak(s, now->max) : none);
         // Two places side by side leave room for one decimal.
         const int decimals = isShared ? 1 : 2;
-        say(columns[i].place, now ? QString::asprintf("%.*f° %s, %.*f° %s", decimals, std::fabs(now->maxLatitude), now->maxLatitude < 0 ? "S" : "N",
-                                                      decimals, std::fabs(now->maxLongitude), now->maxLongitude < 0 ? "W" : "E")
+        say(columns[i].place, now ? species::fixed(std::fabs(now->maxLatitude), decimals) + u(now->maxLatitude < 0 ? "° S, " : "° N, ")
+                                        + species::fixed(std::fabs(now->maxLongitude), decimals) + u(now->maxLongitude < 0 ? "° W" : "° E")
                                   : none);
         say(columns[i].share, share);
         if (!isShared) say(large[1].second, share);

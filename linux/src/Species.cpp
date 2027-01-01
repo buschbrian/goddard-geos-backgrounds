@@ -1,5 +1,6 @@
 #include "Species.h"
 #include <algorithm>
+#include <charconv>
 
 using namespace Qt::StringLiterals;
 
@@ -105,8 +106,13 @@ QStringList method(Species s) {
 /// Statistics count the share of the globe above this.
 float shareLevel(Species s) { return s == Species::Vapor ? 40 : s == Species::Rain ? 1 : 0.1f; }
 QString shareUnit(Species s) { return s == Species::Vapor ? u" kg/m²"_s : s == Species::Rain ? u" mm/h"_s : QString(); }
-QString mean(Species s, float value) { return QString::number(value, 'f', s == Species::Vapor ? 2 : s == Species::Rain ? 3 : 4); }
-QString peak(Species s, float value) { return QString::number(value, 'f', s == Species::Vapor || s == Species::Rain ? 1 : 3); }
+QString fixed(double value, int decimals) {
+    char text[64];
+    const auto end = std::to_chars(text, text + sizeof text, value, std::chars_format::fixed, decimals).ptr;
+    return QString::fromLatin1(text, end - text);
+}
+QString mean(Species s, float value) { return fixed(value, s == Species::Vapor ? 2 : s == Species::Rain ? 3 : 4); }
+QString peak(Species s, float value) { return fixed(value, s == Species::Vapor || s == Species::Rain ? 1 : 3); }
 /// Where on its scale a layer takes the color of its name and numbers. Rain is seldom near its top, so those match the blue on the globe.
 float accent(Species s) { return s == Species::Rain ? 0.55f : 0.85f; }
 /// The layer's own scale color, for lines and marks.

@@ -33,6 +33,8 @@ QString cadence(Species);
 QStringList method(Species);
 float shareLevel(Species);
 QString shareUnit(Species);
+/// Rounded as the Mac app and C do, an exact half to the even digit. Qt's own rounds it up.
+QString fixed(double, int decimals);
 QString mean(Species, float);
 QString peak(Species, float);
 float accent(Species);

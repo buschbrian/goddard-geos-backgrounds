@@ -130,7 +130,7 @@ private slots:
         QCOMPARE(species::variableNote(Species::Carbon), u"OCEXTTAU + BCEXTTAU + BREXTTAU"_s);
         QCOMPARE(species::variableNote(Species::Salt), u"SSEXTTAU, sea salt optical depth"_s);
         QVERIFY(species::mean(Species::Salt, 0.02345f) == u"0.0234" || species::mean(Species::Salt, 0.02345f) == u"0.0235");
-        QCOMPARE(species::peak(Species::Rain, 45.25f), QString::asprintf("%.1f", 45.25));
+        QCOMPARE(species::peak(Species::Rain, 45.25f), u"45.2"_s);
         QVERIFY(species::method(Species::SulfateNitrate).last() == u"Only total aerosol optical depth is assimilated");
         QVERIFY(species::method(Species::AllAerosols).last() == u"Assimilates observations of this total");
         const QString v = QStringList{species::title(Species::Vapor), species::scaleNote(Species::Vapor), species::variableNote(Species::Vapor), species::cadence(Species::Vapor),
