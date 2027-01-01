@@ -312,7 +312,10 @@ fragment float4 globe(Varying in [[stage_in]],
         if (!kIsDay && !kIsDrawn) {
             // Only under color, and nearly whole from where that starts to hide the land. About two pixels wide on a 1200-pixel globe.
             float width = max(u.radius * 0.0016, 0.8);
-            float line = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(land, uv, dx, dy));
+            // Meridians meet at the poles, where a pixel spans so many of them that the map would be read at a size that mixes in land or sea
+            // a long way off. Past 86 degrees there is no shore, only sea in the north and land in the south, so there it is read closer.
+            float2 closer = float2(pow(min(cos(lat) / 0.069756, 1.0), 2.0), 1.0);
+            float line = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(land, uv, dx * closer, dy * closer));
             surface *= 1.0 - 0.88 * (1.0 - exp(-40.0 * cover * cover)) * line * smoothstep(0.1, 0.4, facing);
         }
     }

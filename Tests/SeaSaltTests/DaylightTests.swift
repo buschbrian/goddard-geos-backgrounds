@@ -44,6 +44,8 @@ private func apart(_ a: Double, _ b: Double) -> Double { abs((a - b).remainder(d
         engine.secondsPerDay = 2
         #expect(engine.advance(to: 0).sun == nil)
         engine.paused = true
+        #expect(engine.advance(to: 0).sun == nil, "a pause at the Fast speed does not turn the day on")
+        engine.secondsPerDay = 8
         #expect(engine.advance(to: 0).sun != nil)
         engine.cutsFlights = true
         #expect(engine.advance(to: 0).sun == nil)

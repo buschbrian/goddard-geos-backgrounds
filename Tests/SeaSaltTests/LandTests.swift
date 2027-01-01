@@ -183,3 +183,31 @@ private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> In
         }
     }
 }
+
+/// The meridians meet at the poles and a pixel there spans many. There is only sea at one and land at the other, so no shore is drawn.
+@MainActor @Test func noShoreIsDrawnAtThePoles() throws {
+    let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let painter = try Painter(earth: earth, widestGlobe: 2400, format: .bgra8Unorm), bare = try Painter(earth: earth, land: folder, widestGlobe: 2400, format: .bgra8Unorm)
+    for species in [Species.allAerosols, .salt] {
+        let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName)), time = ModelStep(index: 10_000, offset: species.timeOffset)
+        try store.save([Float16](repeating: Float16(species.top), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        for (tilt, pole) in [(Tilt.arctic, 90.0), (.antarctic, -90)] {
+            painter.style = Style(tilt: tilt)
+            bare.style = painter.style
+            for (scale, longitude) in [(1, 0.0), (1, 77), (2, 0), (2, 45), (2, 163.3)] {
+                func picture(_ painter: Painter) throws -> [UInt8] {
+                    let moment = Engine.Moment(species: species, phase: 0, longitude: longitude, saltOpacity: 1, pair: (time, time, 0))
+                    return [UInt8](try #require(painter.snapshot(moment, store: store, layout: layout, size: size, scale: CGFloat(scale), labels: nil)).dataProvider!.data! as Data)
+                }
+                let with = try picture(painter), without = try picture(bare), wide = 1200 * scale
+                let at = Sight(center: layout.center, radius: layout.radius, longitude: longitude, latitude: Double(tilt.latitude), zoom: 1).see(NaturalEvent.point(latitude: pole, longitude: 0))!.point
+                let x = Int(at.x) * scale, y = Int(size.height - at.y) * scale, reach = 20 * scale
+                let most = (y - reach...y + reach).flatMap { row in (x - reach...x + reach).flatMap { column in (0..<3).map { (row * wide + column) * 4 + $0 } } }
+                    .map { abs(Int(with[$0]) - Int(without[$0])) }.max()!
+                #expect(most <= 2, "\(species) \(tilt) at \(longitude), scale \(scale): \(most)")
+            }
+        }
+    }
+}

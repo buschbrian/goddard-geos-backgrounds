@@ -316,7 +316,7 @@ private func blank(at file: URL) throws {
         engine.secondsPerDay = 2
         #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
         engine.paused = true
-        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel()?.contains("Not drawn") != true)
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
         (engine.paused, engine.secondsPerDay, engine.cutsFlights) = (false, 8, true)
         #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn with Reduce Motion")
         #expect(try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu).size.width <= 320)

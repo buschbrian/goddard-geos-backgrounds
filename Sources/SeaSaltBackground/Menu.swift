@@ -135,7 +135,7 @@ struct MenuContents {
 
     /// Why the sun of the time shown is not drawn now, to stand under its line.
     private var sunNote: String? {
-        let isDrawn = Daylight.shown.time(shown: .now, now: .now, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, reducesMotion: engine.cutsFlights) != nil
+        let isDrawn = Daylight.shown.time(shown: .now, now: .now, secondsPerDay: engine.secondsPerDay, reducesMotion: engine.cutsFlights) != nil
         return isDrawn ? nil : engine.cutsFlights ? "Not drawn with Reduce Motion" : "Not drawn at the Fast speed"
     }
 

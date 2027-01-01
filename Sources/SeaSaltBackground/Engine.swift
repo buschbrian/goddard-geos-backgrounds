@@ -70,6 +70,8 @@ final class Engine {
     /// The present time. A still may give another.
     var now: () -> Date = { .now }
     private var sunPath = SunPath()
+    /// The last time shown. The sun stays there while the loop waits for a field.
+    private var lit: Date?
     /// Nothing changes until something is chosen.
     var isStill: Bool { paused && flight == nil }
     /// Off keeps the globe still while the data goes on.
@@ -451,7 +453,8 @@ final class Engine {
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
         if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
-        let time = daylight.time(shown: isWaiting ? nil : window?.date(at: phase), now: self.now(), secondsPerDay: paused ? .infinity : secondsPerDay, reducesMotion: cutsFlights)
+        if !isWaiting { lit = window?.date(at: phase) }
+        let time = daylight.time(shown: lit, now: self.now(), secondsPerDay: secondsPerDay, reducesMotion: cutsFlights)
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
                       saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade), sun: sunPath.follow(time.map(Sun.init), elapsed: paused ? nil : elapsed),

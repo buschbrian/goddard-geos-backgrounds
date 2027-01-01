@@ -211,6 +211,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func matchReduceMotion() {
         engine.cutsFlights = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         engine.turnsGlobe = Self.turnsGlobe(chosen: settings.object(forKey: "turnsGlobe") as? Bool, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        redrawIfPaused()
     }
 
     @objc func toggleTurning() {

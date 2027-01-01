@@ -1875,6 +1875,26 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
 }
 
+/// In a first download the loop waits for a field again and again. The globe does not go back to all night each time.
+@MainActor @Test func theSunWaitsWithTheLoop() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.salt, in: folder), try FieldStore(species: .dust, folder: folder.appending(path: "none"))], show: .salt)
+        engine.daylight = .shown
+        engine.seek(0.4)
+        #expect(engine.advance(to: 0).sun != nil)
+        engine.show = .dust
+        var last = engine.advance(to: 1.0 / 60), first: Sun?
+        for i in 2...180 {
+            let moment = engine.advance(to: Double(i) / 60), sun = try #require(moment.sun)
+            #expect(abs((sun.longitude - last.sun!.longitude).remainder(dividingBy: 360)) < 6)
+            if moment.isWaiting, first == nil { first = sun }
+            last = moment
+        }
+        let held = try #require(first).longitude
+        #expect(last.isWaiting && last.label == nil && abs((last.sun!.longitude - held).remainder(dividingBy: 360)) < 1)
+    }
+}
+
 /// Everything here: no status, no marks on the timeline, and one missing field still only fades.
 @MainActor @Test func aWholeLayerSaysNothingAboutLoading() throws {
     try withFolder { folder in
