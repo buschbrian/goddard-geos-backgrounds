@@ -1,5 +1,6 @@
 #pragma once
 // What one screen draws this frame. The window sets it once a frame, and every QML item on the screen reads it.
+#include "Arrangement.h"
 #include "Engine.h"
 #include "Look.h"
 #include "Place.h"
@@ -11,6 +12,7 @@ struct ScreenState {
     Engine *engine = nullptr;
     Moment moment;
     Look look;
+    Arrangement arrangement;  // Layout takes it too
     QSizeF size;              // of the screen, in logical pixels
     QRectF free;              // not covered by bars, in logical pixels from the top left
     double scale = 1;         // device pixels to a logical one
