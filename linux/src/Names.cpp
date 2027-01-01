@@ -24,7 +24,7 @@ std::optional<Sight::Seen> Sight::see(const NaturalEvent::Point &p) const
 
 /// Mostly capitals, spread so that every side of the globe has some. Where two come close, the first one stays.
 /// Places are from Natural Earth's populated places, 1:10 million.
-const std::vector<Place> &Place::all()
+static const std::vector<Place> &builtIn()
 {
     static const auto places = [] {
         struct Row { const char *name; double latitude, longitude; };
@@ -41,13 +41,23 @@ const std::vector<Place> &Place::all()
             {"Punta Arenas", -53.16, -70.94}, {"McMurdo Station", -77.73, 166.87},
         };
         std::vector<Place> all;
-        for (const Row &r : rows) all.push_back({QString::fromUtf8(r.name), NaturalEvent::point(r.latitude, r.longitude), r.latitude < 0});
+        for (const Row &r : rows) all.push_back({QString::fromUtf8(r.name), r.latitude, r.longitude});
         return all;
     }();
     return places;
 }
 
-std::vector<Shown> placeCities(const Sight &sight, QPointF center, double radius, const std::vector<double> &widths, double height,
+std::vector<City> citiesWith(const std::vector<Place> &own)
+{
+    std::vector<Place> all = own;
+    for (const Place &place : builtIn())
+        if (std::none_of(own.begin(), own.end(), [&](const Place &p) { return p.name == place.name; })) all.push_back(place);
+    std::vector<City> cities;
+    for (const Place &p : all) cities.push_back({p.name, NaturalEvent::point(p.latitude, p.longitude), p.latitude < 0});
+    return cities;
+}
+
+std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sight, QPointF center, double radius, const std::vector<double> &widths, double height,
                                const std::vector<Shown> &events)
 {
     constexpr double reach = 2.5 + 3;   // from the dot's radius
@@ -56,7 +66,6 @@ std::vector<Shown> placeCities(const Sight &sight, QPointF center, double radius
     for (const Shown &e : events)
         held.push_back({e.box.united({e.anchor.x() - 8, e.anchor.y() - 8, 16, 16}), e.opacity});
     std::vector<Shown> shown;
-    const auto &places = Place::all();
     for (size_t i = 0; i < places.size(); ++i) {
         const auto seen = sight.see(places[i].point);
         if (!seen) continue;
@@ -77,7 +86,7 @@ std::vector<Shown> placeCities(const Sight &sight, QPointF center, double radius
         }
         if (strength <= 0) continue;
         held.push_back({whole, strength});
-        shown.push_back({places[i].name, anchor, box, strength});
+        shown.push_back({places[i].name, anchor, box, strength, int(i)});
     }
     return shown;
 }

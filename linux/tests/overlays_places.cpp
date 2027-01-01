@@ -22,14 +22,15 @@ struct Cities {
     Frame globe;
     double latitude;
     NameArt art{13, QFont::Medium};
+    std::vector<City> list;
     std::vector<double> widths;
-    Cities(const Frame &globe, Tilt tilt) : globe(globe), latitude(Look{.tilt = tilt}.latitude())
+    Cities(const Frame &globe, Tilt tilt, const std::vector<Place> &own = {}) : globe(globe), latitude(Look{.tilt = tilt}.latitude()), list(citiesWith(own))
     {
-        for (const Place &place : Place::all()) widths.push_back(art.width(place.name));
+        for (const City &city : list) widths.push_back(art.width(city.name));
     }
     std::vector<Shown> at(double longitude, const std::vector<Shown> &events = {}) const
     {
-        return placeCities(Sight(globe.center, globe.radius, longitude, latitude), globe.center, globe.radius, widths, art.height(), events);
+        return placeCities(list, Sight(globe.center, globe.radius, longitude, latitude), globe.center, globe.radius, widths, art.height(), events);
     }
 };
 const Shown *find(const std::vector<Shown> &all, const QString &name)
@@ -98,8 +99,39 @@ private slots:
         QVERIFY(std::abs(nairobi->anchor.x() - cities.globe.center.x()) < 0.1 && nairobi->opacity == 1);
         QVERIFY(!find(cities.at(36.81, {*nairobi}), "Nairobi"));
         QSet<QString> names;
-        for (const Place &place : Place::all()) names.insert(place.name);
-        QCOMPARE(names.size(), qsizetype(Place::all().size()));
+        for (const City &city : citiesWith()) names.insert(city.name);
+        QCOMPARE(names.size(), qsizetype(citiesWith().size()));
+    }
+
+    /// Millcreek is beside Salt Lake City, which gives way to it.
+    void yourOwnCityComesFirst()
+    {
+        for (const std::vector<Place> &own : {std::vector<Place>{}, std::vector<Place>{{"Millcreek", 40.69, -111.88}}}) {
+            const auto shown = Cities(Frame(sizes[1]), Tilt::North, own).at(-111);
+            auto isNamed = [&](const QString &name) {
+                const Shown *city = find(shown, name);
+                return city && city->opacity > 0.9;
+            };
+            QCOMPARE(isNamed("Millcreek"), !own.empty());
+            QCOMPARE(isNamed("Salt Lake City"), own.empty());
+        }
+        QCOMPARE(citiesWith({{"London", 51, 0}}).size(), citiesWith().size());
+    }
+
+    void aCityOfYourOwnIsKeptAndRead()
+    {
+        const std::vector<Place> own{{"Millcreek", 40.69, -111.88}};
+        QCOMPARE(places::read(places::saved(own)), own);
+        const std::vector<std::tuple<QString, double, double>> good{
+            {"40.69, -111.88", 40.69, -111.88}, {" -33.9 18.4 ", -33.9, 18.4}, {QString::fromUtf8("40.69°, −111.88°"), 40.69, -111.88}};
+        for (const auto &[text, latitude, longitude] : good) {
+            const auto at = places::coordinates(text);
+            QVERIFY2(at && at->first == latitude && at->second == longitude, qPrintable(text));
+        }
+        for (const char *text : {"Millcreek, Utah", "91, 0", "0, 181", "40.69", ""}) QVERIFY2(!places::coordinates(text), text);
+        const QVariantList damaged{QVariantMap{{"name", ""}, {"latitude", 1.0}, {"longitude", 1.0}}, QVariantMap{{"name", "Nowhere"}, {"latitude", 95.0}, {"longitude", 1.0}},
+                                   QVariantMap{{"name", "Nowhere"}, {"latitude", 5.0}}};
+        QVERIFY(places::read(damaged).empty());
     }
 
     /// Text and rim must be far apart in lightness in every theme, since either may match the field behind them.
