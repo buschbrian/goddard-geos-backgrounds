@@ -12,8 +12,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let events: EventsLayer
     private let places: PlacesLayer
     private var showsPanels = true
-    /// A forecast is never shown without the word, whatever else is hidden.
-    private let forecast = CALayer()
+    private let forecast: ForecastWord
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
@@ -37,6 +36,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
+        forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -73,14 +73,6 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         labels.place(layout)
         view.layer?.addSublayer(panels)
         layout.cover(forecast, size: size)
-        let word = TextLine(size: 17, weight: .medium, alpha: 1, scale: screen.backingScaleFactor * layout.zoom, theme: painter.style.theme)
-        word.say("Forecast, experimental")
-        // Where the date would be.
-        if let r = layout.statistics {
-            word.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.minY + Layout.upperLine(0, ruleAfter: 2), edge: layout.isOnLeft(r) ? .left : .right)
-        } else { word.put(x: layout.isOnLeft(layout.scale) ? layout.scale.minX : layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: layout.isOnLeft(layout.scale) ? .left : .right) }
-        forecast.addSublayer(word)
-        forecast.isHidden = true
         view.layer?.addSublayer(forecast)
         panels.place(layout)
 
@@ -206,8 +198,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
-        let isSaid = !hidden && (layout.statistics == nil || layout.shows(.date))
-        if forecast.isHidden != (isSaid || moment.run == nil) { forecast.isHidden.toggle() }
+        forecast.update(moment, showsPanels: !hidden)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

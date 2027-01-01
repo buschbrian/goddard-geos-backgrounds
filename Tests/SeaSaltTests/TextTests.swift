@@ -214,6 +214,8 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1)
                     check("waiting", written(loading, layout, size: size), says: ["Loading \(of)", "13%", "33 of 240 fields", "Waiting for NASA data"])
+                    // A blank globe moves to the fields that are here with its next frame.
+                    loading.seek(0.1)
                     check("waiting with a problem", written(loading, layout, size: size, status: error), says: ["13%", "33 of 240 fields", "NASA's server sent"])
                     // Then beside the date.
                     loading.seek(0.9)

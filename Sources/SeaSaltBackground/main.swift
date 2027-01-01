@@ -62,7 +62,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
-        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species))
+        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species), isReadOnly: true)
     }
     let engine = Engine(stores: stores, show: show, includesForecast: forecast)
     if forecast, engine.window?.run == nil { throw SetupError(description: "No forecast run in that folder meets the analysis") }
@@ -101,6 +101,10 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     cities.update(longitude: moment.longitude, events: reported)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
+    let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(word, size: size)
+    word.update(moment, showsPanels: true)
+    overlay.addSublayer(word)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)
     painter.style = style
     painter.showsBorders = showsBorders

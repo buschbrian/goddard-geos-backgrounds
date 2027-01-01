@@ -99,7 +99,7 @@ final class Track {
 
     /// Enough fields on disk to take a turn.
     var isReady: Bool { (pending ?? window).map(isNearlyWhole) ?? false }
-    private func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
+    func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn. True if it is shown at once.
     func offer(_ next: FieldWindow) -> Bool {

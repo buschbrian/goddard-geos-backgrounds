@@ -97,6 +97,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             redrawIfPaused()
             if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
         }
+        engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
         events.onChange = { [weak self] in self?.showEvents() }
         events.run(settings.bool(forKey: "showEvents"))

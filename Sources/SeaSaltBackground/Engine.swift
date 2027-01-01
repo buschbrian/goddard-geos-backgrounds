@@ -32,6 +32,8 @@ final class Engine {
     struct Path { let before: NSData?, across: NSData?, after: NSData? }
 
     private var tracks: [Species: Track]
+    /// Called when the numbers of a layer are worked out.
+    var onStatistics: () -> Void = {} { didSet { tracks.values.forEach { $0.statistics.onFinish = onStatistics } } }
     /// On screen now: one layer, or two at the same time.
     private(set) var layers: [Species]
     var species: Species { layers[0] }
@@ -122,7 +124,7 @@ final class Engine {
 
     /// With this many intervals ahead the date moves at full speed. NASA sends fields slower than they play.
     private static let ease = 8
-    private var loaded: (window: FieldWindow, stored: [Int], ranges: [ClosedRange<Int>])?
+    private var loaded: (layers: [Species], window: FieldWindow, stored: [Int], ranges: [ClosedRange<Int>])?
     private var shownTracks: [Track] { layers.map { tracks[$0]! } }
     private var isFilling: Bool { shownTracks.contains(where: \.isFilling) }
 
@@ -169,12 +171,12 @@ final class Engine {
     private func loadedRanges() -> [ClosedRange<Int>]? {
         guard isFilling, let window else { return nil }
         let stored = shownTracks.map(\.store.available.count)
-        if let loaded, loaded.window == window, loaded.stored == stored { return loaded.ranges }
+        if let loaded, loaded.layers == layers, loaded.window == window, loaded.stored == stored { return loaded.ranges }
         var ranges: [ClosedRange<Int>] = []
         for i in 0...window.intervals where shownTracks.allSatisfy({ $0.store.has(window.id(window.oldest.advanced(by: i))) }) {
             if let last = ranges.last, last.upperBound == i - 1 { ranges[ranges.count - 1] = last.lowerBound...i } else { ranges.append(i...i) }
         }
-        loaded = (window, stored, ranges)
+        loaded = (layers, window, stored, ranges)
         // New fields may be the next to play, so their movement is worked out before then.
         prepareMotion(of: layers, at: phase)
         return ranges
@@ -193,7 +195,11 @@ final class Engine {
             let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
             return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
         }
-        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
+        // One may be a few fields ahead of what the other offers and still have every field the other offers.
+        func shows(_ layer: Species, _ window: FieldWindow) -> Bool {
+            tracks[layer]!.offered.contains(window) || tracks[layer]!.store.has(window.id(window.newest)) && tracks[layer]!.isNearlyWhole(window)
+        }
+        if let shared = all.first(where: { window in layers.allSatisfy { shows($0, window) } }) { return forecast(shared) }
         func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
         return all.min { holes($0) < holes($1) }.map(forecast)
     }
@@ -266,6 +272,7 @@ final class Engine {
         let result = Result { try FileManager.default.removeItem(at: folder) }
         // Reads the folder again, whatever is left in it.
         tracks[species] = Track(store: try FieldStore(species: species, folder: folder), includesForecast: includesForecast)
+        tracks[species]!.statistics.onFinish = onStatistics
         try result.get()
     }
 
@@ -315,7 +322,8 @@ final class Engine {
         paths = shownTracks.map(\.motions).map { motions in
             Path(before: a > window.oldest ? motions.now(window.pair(a.advanced(by: -1))) : nil,
                  across: motions.now(window.pair(a)),
-                 after: a.advanced(by: 1) < window.last ? motions.now(window.pair(a.advanced(by: 1))) : nil)
+                 // A forecast must not bend the path between two analyses.
+                 after: a.advanced(by: 1) < window.last && a.advanced(by: 1) != window.newest ? motions.now(window.pair(a.advanced(by: 1))) : nil)
         }
         // Ready well before they are needed, including across the restart of the loop.
         let ahead = (2...4).map(a.advanced(by:))
@@ -324,6 +332,16 @@ final class Engine {
         // The date moves on while the old layer fades out.
         if let wanted { prepareMotion(of: wanted, at: phase) }
         return true
+    }
+
+    /// The two fields to draw, if every layer on screen has both. In a still, a field exactly at its own time needs no other.
+    private func drawable(at phase: Double, in window: FieldWindow, still: Bool) -> (a: ModelStep, b: ModelStep, mix: Double)? {
+        func isHere(_ step: ModelStep) -> Bool { shownTracks.allSatisfy { $0.window == window && $0.store.has(window.id(step)) } }
+        let pair = window.bracket(at: phase)
+        if isHere(pair.a), isHere(pair.b) { return pair }
+        guard still else { return nil }
+        for (step, distance) in [(pair.a, pair.mix), (pair.b, 1 - pair.mix)] where distance < 1e-6 && isHere(step) { return (step, step, 0) }
+        return nil
     }
 
     func advance(to now: CFTimeInterval) -> Moment {
@@ -358,13 +376,18 @@ final class Engine {
         }
 
         var target = 0.0, isWaiting = isFilling
-        let shownTracks = shownTracks
         // With two layers, a field missing from one hides both.
-        if let window, case let pair = window.bracket(at: phase),
-           shownTracks.allSatisfy({ $0.window == window && $0.store.has(window.id(pair.a)) && $0.store.has(window.id(pair.b)) }) {
+        var gapFade = 1.0
+        if let window, let pair = drawable(at: phase, in: window, still: paused || isFirst) {
             isWaiting = false
             if shown?.a == pair.a && !paths.isEmpty || takeMotion(from: pair.a, in: window, elapsed: elapsed, isFirst: isFirst) { target = wanted == nil && !leaving ? 1 : 0 }
             shown = pair
+            // Before a field that is missing the picture is gone by the time of the last one, so it never stands under another date.
+            // During a first load the loop waits there instead.
+            let i = window.oldest.distance(to: pair.a) + 1
+            if !paused, pair.b > pair.a, i < window.intervals, !isHere(i, in: window), !isFilling || isPassable(i, in: window) { gapFade = min((1 - pair.mix) * 2, 1) }
+        } else {
+            (shown, paths, opacity) = (nil, [], 0)
         }
         // While paused there is one picture and no later frame to finish a fade.
         opacity = paused ? target : opacity + (target - opacity) * (1 - exp(-max(elapsed, 0) * (wanted == nil ? 2.5 : 8)))
@@ -375,7 +398,7 @@ final class Engine {
         return Moment(species: species, phase: phase, window: window,
                       label: isWaiting ? nil : window?.shown(at: phase).step.label,
                       longitude: -150 - 360 * (phase * span + turned),
-                      saltOpacity: opacity * loopFade * loopFade * (3 - 2 * loopFade),
+                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,
                       run: isWaiting ? nil : window?.shown(at: phase).run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())

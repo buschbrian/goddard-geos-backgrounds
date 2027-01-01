@@ -7,15 +7,20 @@ mkdir -p "$folder"
 folder=${folder:A}
 cd "${0:A:h}"
 name="Goddard GEOS Backgrounds.app"
-./make-app.sh
 target="$folder/$name"
+id() { /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$1" 2>/dev/null || true; }
+if [[ $folder == "$PWD/build" ]]; then echo "The app is built in that folder. Choose another" >&2; exit 1; fi
+if [[ -e $target && $(id "$target/Contents/Info.plist") != $(id Resources/Info.plist) ]]; then
+  echo "$target is something else, so it was left alone" >&2
+  exit 1
+fi
+./make-app.sh
 # Copied in full before the old one goes, so a full disk leaves the old one alone.
-new="$folder/.$name.new"
-trap 'rm -rf "$new"' EXIT
-rm -rf "$new"
-ditto "build/$name" "$new"
+work=$(mktemp -d "$folder/.goddard-geos.XXXXXX")
+trap '[[ -e $target || ! -e $work/old ]] || mv "$work/old" "$target"; rm -rf "$work"' EXIT
+ditto "build/$name" "$work/new"
 state=$("build/$name/Contents/MacOS/SeaSaltBackground" --quit "$target")
-rm -rf "$target"
-mv "$new" "$target"
+[[ ! -e $target ]] || mv "$target" "$work/old"
+mv "$work/new" "$target"
 echo "Installed $target"
 if [[ $state == quit ]]; then open "$target"; else echo "Open it from Spotlight or Finder."; fi

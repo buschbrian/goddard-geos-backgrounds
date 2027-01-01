@@ -96,7 +96,8 @@ enum Species: String, CaseIterable, Sendable {
     var shareLevel: Float { self == .vapor ? 40 : self == .rain ? 1 : 0.1 }
     var shareUnit: String { self == .vapor ? " kg/m²" : self == .rain ? " mm/h" : "" }
     func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : self == .rain ? "%.3f" : "%.4f", value) }
-    func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? "%.1f" : "%.3f", value) }
+    /// Not finer than half precision, in which the fields are kept: steps of 0.001 from 1, and of an eighth from 128.
+    func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? (value < 100 ? "%.1f" : "%.0f") : value < 1 ? "%.3f" : "%.2f", value) }
     /// Where on its scale a layer takes the color of its name and numbers. Rain is seldom near its top, so those match the blue on the globe.
     var accent: Float { self == .rain ? 0.55 : 0.85 }
     /// The layer's own scale color, for lines and marks.

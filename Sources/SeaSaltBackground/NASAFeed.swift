@@ -70,7 +70,8 @@ struct NASAFeed {
     /// An address and a time limit in seconds. Tests put a server of their own here.
     var get: @Sendable (String, TimeInterval) async throws -> Data = { address, timeout in
         let (data, response) = try await session.data(for: URLRequest(url: URL(string: address)!, timeoutInterval: timeout))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        // NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
+        guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 404 else {
             throw FeedError.badReply("NASA's server returned an error")
         }
         return data
@@ -107,13 +108,21 @@ struct NASAFeed {
         let variable = String(species.variable.prefix { $0 != "," }), t = catalog.first.distance(to: step)
         async let strip = get(Self.base(species) + ".dods?\(variable)[\(t):\(t)][\(Self.row):\(Self.row)][0:\(SALT_COLUMNS.rawInt - 1)]", 90)
         let reply = try await get(query, 90), field = try Self.decode(reply, of: species, expecting: step)
-        guard let mine = Self.values(of: variable, in: reply, row: Self.row), let theirs = Self.values(of: variable, in: try await strip, row: 0), mine == theirs else {
+        guard let mine = Self.values(of: variable, in: reply, row: Self.row), let theirs = Self.row(of: variable, at: step, in: try await strip), mine == theirs else {
             throw FeedError.badReply("\(step.label) is not the analysis yet in NASA's combined series")
         }
         return field
     }
     /// The equator.
     private static let row = 360
+    /// The same row asked for alone. It must be one row, at its own time.
+    private static func row(of variable: String, at step: ModelStep, in reply: Data) -> Data? {
+        let size = SALT_COLUMNS.rawInt * 4
+        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound, reply.endIndex >= start + 8 + size + 16,
+              String(decoding: reply[..<start], as: UTF8.self).contains(" \(variable)[time = 1][lat = 1][lon = \(SALT_COLUMNS.rawInt)]") else { return nil }
+        let days = Double(bitPattern: reply[(start + 8 + size + 8)..<(start + 8 + size + 16)].reduce(0) { $0 << 8 | UInt64($1) })
+        return abs(days - step.serverDays) < 0.001 ? reply[(start + 8)..<(start + 8 + size)] : nil
+    }
     /// One row of a whole field in a reply. NASA sends the parts of a sum in an order of its own.
     private static func values(of variable: String, in reply: Data, row: Int) -> Data? {
         guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound,

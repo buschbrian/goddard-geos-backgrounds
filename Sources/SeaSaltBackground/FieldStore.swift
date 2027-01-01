@@ -10,15 +10,21 @@ final class FieldStore {
     private(set) var available: Set<ModelStep> = []
     private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
+    /// Fields whose values have been looked at since the app started.
+    private var checked: Set<ModelStep> = []
+    /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
+    private let isReadOnly: Bool
 
-    init(species: Species = .salt, folder: URL) throws {
+    init(species: Species = .salt, folder: URL, isReadOnly: Bool = false) throws {
         self.species = species
         self.folder = folder
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        self.isReadOnly = isReadOnly
+        if !isReadOnly { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
             // What was being saved when the app was stopped. Another copy of the app may be saving one from just now.
-            if url.lastPathComponent.contains(".f16.sb-"),
-               let date = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.modificationDate] as? Date, date.timeIntervalSinceNow < -3600 {
+            if !isReadOnly, url.lastPathComponent.contains(/^\d{8}_\d{4}\.f16\.sb-/),
+               let about = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)), about[.type] as? FileAttributeType == .typeRegular,
+               let date = about[.modificationDate] as? Date, date.timeIntervalSinceNow < -3600 {
                 try? FileManager.default.removeItem(at: url)
             }
             guard let step = Self.step(for: url, offset: species.timeOffset),
@@ -34,7 +40,7 @@ final class FieldStore {
     /// Each run is a store of its own, in its own folder, so a forecast can never replace an analysis.
     func forecast(_ run: ForecastRun) -> FieldStore? {
         if let known = forecasts[run] { return known }
-        let store = try? FieldStore(species: species, folder: runsFolder.appending(path: run.name))
+        let store = try? FieldStore(species: species, folder: runsFolder.appending(path: run.name), isReadOnly: isReadOnly)
         forecasts[run] = store
         return store
     }
@@ -67,6 +73,7 @@ final class FieldStore {
 
     /// Clears runs older than the one shown, runs that end too soon to be shown again, and hours that have an analysis.
     func pruneForecasts(for window: FieldWindow) {
+        guard !isReadOnly else { return }
         for run in runs {
             if run < window.run ?? run || run.first < window.newest.advanced(by: -FieldWindow.forecastCount) {
                 try? FileManager.default.removeItem(at: runsFolder.appending(path: run.name))
@@ -79,6 +86,7 @@ final class FieldStore {
 
     /// While the loop cannot restart, only the runs in use and the two newest stay. Two, because a layer shown beside this one may be a run behind.
     func pruneForecasts(keeping used: [ForecastRun]) {
+        guard !isReadOnly else { return }
         for run in runs.sorted(by: >).dropFirst(2) where !used.contains(run) {
             try? FileManager.default.removeItem(at: runsFolder.appending(path: run.name))
             forecasts[run] = nil
@@ -98,18 +106,29 @@ final class FieldStore {
         precondition(field.count == Self.fileSize)
         try field.write(to: folder.appending(path: step.fileName), options: .atomic)
         available.insert(step)
+        checked.insert(step)
+        open.removeAll { $0.step == step }
     }
 
-    /// Memory-mapped, and kept open while it is one of the last few used.
+    /// Memory-mapped, and kept open while it is one of the last few used. One that is gone or damaged is given up here, so that it is downloaded again.
     func field(_ step: ModelStep) -> NSData? {
         if let known = open.first(where: { $0.step == step }) { return known.data }
-        guard available.contains(step),
-              let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
-              data.length == Self.fileSize else { return nil }
+        guard available.contains(step) else { return nil }
+        guard let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
+              data.length == Self.fileSize, checked.contains(step) || Self.isValid(data) else {
+            available.remove(step)
+            return nil
+        }
+        checked.insert(step)
         open.append((step, data))
         if open.count > 6 { open.removeFirst() }
         return data
     }
+
+    nonisolated static func isValid(_ data: NSData) -> Bool { salt_field_is_valid(data.bytes.assumingMemoryBound(to: UInt16.self)) }
+
+    /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.
+    func ignore(after newest: ModelStep) { available = available.filter { $0 <= newest } }
 
     /// When this layer was last on screen. One without the mark yet counts from now.
     var lastShown: Date {
@@ -120,7 +139,7 @@ final class FieldStore {
     }
     /// Chosen at some time, even if nothing of it is here yet.
     var wasShown: Bool { FileManager.default.fileExists(atPath: folder.appending(path: Self.shownMark).path(percentEncoded: false)) }
-    func markShown() { try? Data().write(to: folder.appending(path: Self.shownMark)) }
+    func markShown() { if !isReadOnly { try? Data().write(to: folder.appending(path: Self.shownMark)) } }
     private static let shownMark = "last-shown"
 
     func missing(in window: FieldWindow) -> [ModelStep] {
@@ -128,6 +147,7 @@ final class FieldStore {
     }
 
     func prune(before step: ModelStep, except shown: FieldWindow? = nil) {
+        guard !isReadOnly else { return }
         for old in available where old < step && !(shown.map { ($0.oldest...$0.newest).contains(old) } ?? false) {
             try? FileManager.default.removeItem(at: folder.appending(path: old.fileName))
             available.remove(old)

@@ -60,10 +60,10 @@ extension Place {
     /// Whether a text may go to the map service. Anything that could be someone's position, even one that cannot be read, stays here.
     static func isName(_ text: String) -> Bool {
         // A name has one number at most, as a postal code. Grid references and plus codes are positions too.
-        if text.contains(/[°º′″]|\d[.,]\d|\w\+\w/) || text.matches(of: /\d+/).count > 1 { return false }
+        if text.contains(/[°º′″]|\d[.,]\d|\w\+\w|[0-9]{6}/) || text.matches(of: /\d+/).count > 1 || text.unicodeScalars.contains { !$0.isASCII && [.decimalNumber, .letterNumber, .otherNumber].contains($0.properties.generalCategory) } { return false }
         let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND"]
         let words = text.uppercased().split { !$0.isLetter }.map(String.init)
-        return text.contains(where: \.isNumber) ? words.contains { $0.count > 1 && !directions.contains($0) } : !words.isEmpty
+        return text.contains(/[0-9]/) ? words.contains { $0.count > 2 && !directions.contains($0) } : !words.isEmpty
     }
 
     var position: String { String(format: "%.2f° %@, %.2f° %@", abs(latitude), latitude < 0 ? "S" : "N", abs(longitude), longitude < 0 ? "W" : "E") }
@@ -80,7 +80,7 @@ enum CityDialog {
             let better = view.showing(latitude: place.latitude)
             return better == view ? "" : isHome ? "\nThe view changes to \(better.name), so that it shows." : "\nIt hardly shows in the view \(view.name). \(better.name), under Appearance, shows it."
         }
-        guard let text = ask(isHome ? "Set your home city" : "Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
+        guard let text = ask(isHome ? "Set your home city" : "Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find"), !text.isEmpty else { return }
         if let at = Place.coordinates(text) { return confirm(Place("", at.latitude, at.longitude), "", advice, add) }
         guard Place.isName(text) else {
             return tell("“\(text)” could not be read", "Type a latitude and longitude like 40.69, -111.88 or 40.69° N, 111.88° W, or the name of a city. Nothing was sent.")
@@ -100,7 +100,7 @@ enum CityDialog {
 
     private static func confirm(_ place: Place, _ words: String, _ view: (Place) -> String, _ add: @MainActor (Place) -> Void) {
         guard let name = ask("Add this city?", words + place.position + view(place) + "\n\nName on the globe:", button: "Add", text: place.name) else { return }
-        add(Place(String(name.prefix(40)), place.latitude, place.longitude))
+        add(Place(name.isEmpty ? place.position : String(name.prefix(40)), place.latitude, place.longitude))
     }
 
     private static func tell(_ title: String, _ words: String) {
@@ -110,6 +110,7 @@ enum CityDialog {
         alert.runModal()
     }
 
+    /// Nil if it was canceled.
     private static func ask(_ title: String, _ words: String, button: String, text: String = "") -> String? {
         let alert = NSAlert(), field = NSTextField(string: text)
         field.frame = NSRect(x: 0, y: 0, width: 230, height: 24)
@@ -122,7 +123,6 @@ enum CityDialog {
         alert.window.initialFirstResponder = field
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let answer = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return answer.isEmpty ? nil : answer
+        return field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
