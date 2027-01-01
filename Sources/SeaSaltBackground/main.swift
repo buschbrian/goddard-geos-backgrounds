@@ -111,8 +111,8 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         names.events = events
         layout.cover(names, size: size)
         names.place(layout)
-        names.update(moment, at: nil, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
-        overlay.addSublayer(names)
+        names.update(moment, at: nil, kept: showsPlaces ? cities.kept(for: moment.view, longitude: moment.longitude) : nil)
+        overlay.insertSublayer(names, below: cities)
         reported = names.shown
     }
     cities.update(longitude: moment.longitude, view: moment.view, events: reported)

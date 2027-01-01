@@ -73,8 +73,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         events.isHidden = true
         events.place(layout)
         view.layer?.addSublayer(metal)
-        view.layer?.addSublayer(places)
+        // The home's name and dot stay on top of a storm that passes over them.
         view.layer?.addSublayer(events)
+        view.layer?.addSublayer(places)
         view.layer?.addSublayer(labels)
         labels.place(layout)
         view.layer?.addSublayer(panels)
@@ -227,7 +228,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
+        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view, longitude: moment.longitude))
         places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: moves)
         setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.

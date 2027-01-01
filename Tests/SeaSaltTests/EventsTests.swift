@@ -213,6 +213,7 @@ private actor Server {
                 #expect(hypot(corner.x - center.x, corner.y - center.y) < radius)
             }
             for b in shown[..<i] { #expect(!a.box.intersects(b.box)) }
+            for mark in a.marks { #expect(!mark.intersects(a.box), "\(a.name) is over its own mark or track") }
             if let last = before[a.name] {
                 #expect(abs(a.opacity - last.opacity) < 0.08 && hypot(a.box.minX - last.box.minX, a.box.minY - last.box.minY) < 1.5)
             } else {
@@ -248,7 +249,7 @@ private actor Server {
         }
         if counts.last != shown.count { counts.append(shown.count) }
     }
-    #expect(counts.prefix(3) == [0, 2, 1] && counts.count <= 4, "\(counts): one leaves once and does not come back")
+    #expect(counts.prefix(3) == [0, 2, 1] && counts.count <= 5 && counts.last! <= 1, "\(counts): one moves its name once at most, then goes on without it")
 }
 
 /// Text and rim must be far apart in lightness in every theme, since either may match the field behind them.
@@ -261,7 +262,7 @@ private actor Server {
         let a = light(theme.ink(1)), b = light(theme.pageColor)
         #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) > 7)
     }
-    for zoom in [0.85, 1.6] { #expect(EventsLayer.textSize * zoom > 11) }
+    for zoom in [0.85, 1.6] { #expect(MapClass.storm.font.pointSize * zoom > 11) }
 }
 
 /// The work added to each frame, with a real reply: EVENTS_FILE=reply.json

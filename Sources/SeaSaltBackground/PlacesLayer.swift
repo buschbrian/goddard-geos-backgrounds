@@ -72,7 +72,6 @@ enum CityDensity: String, CaseIterable {
 
 /// Names of cities at their places on the globe. They belong to the globe, so they stay while the data changes.
 final class PlacesLayer: CALayer {
-    static let textSize: CGFloat = 13
     private let art: NameArt, homeArt: NameArt, look: Style
     private var center = CGPoint.zero, radius = 0.0
     private let marks: [(place: Place, dot: CALayer, text: CALayer)], pixelsPerPoint: CGFloat
@@ -86,16 +85,17 @@ final class PlacesLayer: CALayer {
     private let isCrowded: Bool
     private var fades: [(value: Double, isOn: Bool, box: CGRect)], last: Double?
     private static let fadeTime = 0.35
+    private static let apart: CGFloat = 8
     /// Seconds after a visit in which names still take their time.
     private var settling = 0.0
 
     /// A person's own cities come first, so a name too close to one gives way.
     init(pixelsPerPoint: CGFloat, look: Style = Style(), own: [Place] = [], cities: CityDensity = .standard) {
         (self.look, self.pixelsPerPoint) = (look, pixelsPerPoint)
-        let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
-        self.art = art
-        homeArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize + 2, weight: .semibold), ink: look.theme.home, dotRadius: 4)
-        noteArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .monospacedDigitSystemFont(ofSize: Self.textSize, weight: .medium), ink: look.theme.home)
+        func named(_ kind: MapClass) -> NameArt { NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: kind.font, ink: kind.inks(in: look.theme)[0], dotRadius: kind.mark.reach) }
+        let (art, homeArt) = (named(.place), named(.home))
+        (self.art, self.homeArt) = (art, homeArt)
+        noteArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .monospacedDigitSystemFont(ofSize: MapClass.place.font.pointSize, weight: .medium), ink: look.theme.home)
         let own = own.filter(\.isHome) + own.filter { !$0.isHome }
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
         (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
@@ -145,16 +145,34 @@ final class PlacesLayer: CALayer {
         return fits(place, from: isNear ? place.latitude : Double(look.tilt.latitude), width: width, height: height, reach: art.dotRadius + 3) ? (width, height, true) : (named, art.height, false)
     }
 
+    /// The name, which slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside. And both together.
+    private func room(of place: Place, at anchor: CGPoint, _ view: Flight.View?) -> (box: CGRect, whole: CGRect, hasNote: Bool) {
+        let reach = (place.isHome ? homeArt : art).dotRadius + 3, (width, height, hasNote) = box(of: place, view), along = (anchor.x - center.x) / radius
+        let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - height : anchor.y + reach, width: width, height: height)
+        return (box, box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8)), hasNote)
+    }
+    /// Names fade near the edge of the globe.
+    private func strength(of box: CGRect, _ facing: Double) -> Double {
+        let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
+        return min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
+    }
+
     private func visited(_ view: Flight.View?) -> Int? { view.flatMap { view in view.isLeaving ? nil : marks.firstIndex { $0.place.isSame(view.place) } } }
 
-    /// Where the city visited has its name, in the middle of the globe, from shortly before it gets there.
-    func kept(for view: Flight.View?) -> CGRect? {
+    /// What events make room for. On a visit, where the city visited has its name, in the middle of the globe, from shortly before it
+    /// gets there. Else, with the longitude the globe is seen from, the name of the home.
+    func kept(for view: Flight.View?, longitude: Double? = nil) -> CGRect? {
+        if view == nil, !isHidden, let longitude, let home = marks.first?.place, home.isHome,
+           let (anchor, facing) = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(look.tilt.latitude)).see(home.point) {
+            let room = room(of: home, at: anchor, nil)
+            return strength(of: room.box, facing) > 0 ? room.whole : nil
+        }
         guard !isHidden, let view, view.showsPlace, let i = visited(view) else { return nil }
         let place = marks[i].place, art = place.isHome ? homeArt : art, reach = art.dotRadius + 3, (width, height, _) = box(of: place, view)
         return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - height : center.y - 8, width: width, height: reach + height + 8)
     }
 
-    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
+    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Home comes first, then events, then cities.
     /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
     /// During a visit names take turns as in a crowded list, and the city visited comes first.
     func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
@@ -163,7 +181,9 @@ final class PlacesLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: view?.zoom ?? 1)
-        var held = events.map { (box: $0.box.union(CGRect(x: $0.anchor.x - 8, y: $0.anchor.y - 8, width: 16, height: 16)), strength: $0.opacity) }
+        // An event's name, its mark and its track each need their own room, and more than a city does, or its name and a city's read as one.
+        var held = events.flatMap { event in (event.opacity > 0 ? [(box: event.box, strength: event.opacity)] : []) + event.marks.map { (box: $0, strength: event.markOpacity) } }
+            .map { (box: $0.box.insetBy(dx: -Self.apart, dy: -Self.apart), strength: $0.strength) }
         shown.removeAll(keepingCapacity: true)
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, step = passed < 0 || passed > 1 ? 1 : passed / Self.fadeTime
         last = time
@@ -176,27 +196,25 @@ final class PlacesLayer: CALayer {
                 if place.isHome { noteLayer.isHidden = true }
                 continue
             }
-            let art = place.isHome ? homeArt : art, named = art.width(place.name), reach = art.dotRadius + 3
-            let (width, height, hasNote) = box(of: place, view), note = hasNote ? note : nil
+            let art = place.isHome ? homeArt : art, named = art.width(place.name)
+            let (box, whole, hasNote) = room(of: place, at: anchor, view), note = hasNote ? note : nil
             if place.isHome, note == nil { noteLayer.isHidden = true }
-            // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
-            let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - height : anchor.y + reach, width: width, height: height)
-            let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
-            let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
-            var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
+            var strength = strength(of: box, facing)
+            // Events have made room for the home, which is the first of the marks. On a visit they make room for the city visited instead, which is then the first.
+            let before = place.isHome && view == nil || i == first && n == 0 ? [] : held
             let most = strength
             if takesTurns {
                 // A name needs more room to come than to stay, so it does not come and go at the edge of another.
                 let room: CGFloat = fades[i].isOn ? 6 : 12
-                fades[i].isOn = strength > 0 && (view?.isMoving != true || i == first && view!.showsPlace) && !held.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
+                fades[i].isOn = strength > 0 && (view?.isMoving != true || i == first && view!.showsPlace) && !before.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
                 fades[i].box = whole
                 // It waits for a name that is leaving the same spot.
                 let waits = step < 1 && fades[i].value < 1 && fades.indices.contains { $0 != i && fades[$0].value > 0 && fades[$0].box.intersects(whole) }
                 fades[i].value = !fades[i].isOn ? max(fades[i].value - step, 0) : waits ? fades[i].value : min(fades[i].value + step, 1)
                 if fades[i].isOn { held.append((whole, 1)) }
                 strength = min(strength, fades[i].value)
-            } else { for other in held where strength > 0 {
+            } else { for other in before where strength > 0 {
                 let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
@@ -236,18 +254,21 @@ final class PlacesLayer: CALayer {
 /// Pictures of words for the globe. Each is drawn once, and then only moved.
 final class NameArt {
     static let halo: CGFloat = 2
-    let theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, height: CGFloat, ink: CGColor, dotRadius: CGFloat
+    let theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, height: CGFloat, ink: CGColor, dotRadius: CGFloat, spacing: CGFloat
+    /// The strokes of the rim, the widest first. Words in a color have a softer one, which weighs less around small letters.
+    let rims: [(width: CGFloat, alpha: CGFloat)]
     private var widths: [String: CGFloat] = [:]
 
-    init(theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, ink: CGColor? = nil, dotRadius: CGFloat = 2.5) {
-        (self.theme, self.pixelsPerPoint, self.font, self.ink, self.dotRadius) = (theme, pixelsPerPoint, font, ink ?? theme.ink(1), dotRadius)
+    init(theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, ink: CGColor? = nil, dotRadius: CGFloat = 2.5, spacing: CGFloat = 0, isSoft: Bool = false) {
+        rims = isSoft ? [(Self.halo, 0.3), (1.5, 0.35), (1, 0.65)] : [(Self.halo, 0.8)]
+        (self.theme, self.pixelsPerPoint, self.font, self.ink, self.dotRadius, self.spacing) = (theme, pixelsPerPoint, font, ink ?? theme.ink(1), dotRadius, spacing)
         height = ceil(font.ascender - font.descender)
     }
 
     private func line(_ name: String) -> CTLine {
-        CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: [
-            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-        ]))
+        var look: [NSAttributedString.Key: Any] = [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true]
+        if spacing != 0 { look[.kern] = spacing }
+        return CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: look))
     }
 
     func width(_ name: String) -> CGFloat {
@@ -271,11 +292,13 @@ final class NameArt {
         return picture(CGSize(width: width(name) + 2 * halo, height: height + 2 * halo)) { c in
             let start = CGPoint(x: halo, y: halo - font.descender)
             c.setLineJoin(.round)
-            c.setLineWidth(2 * halo)
-            c.setStrokeColor(theme.pageColor.copy(alpha: 0.8)!)
             c.setTextDrawingMode(.stroke)
-            c.textPosition = start
-            CTLineDraw(line, c)
+            for rim in rims {
+                c.setLineWidth(2 * rim.width)
+                c.setStrokeColor(theme.pageColor.copy(alpha: rim.alpha)!)
+                c.textPosition = start
+                CTLineDraw(line, c)
+            }
             c.setFillColor(ink)
             c.setTextDrawingMode(.fill)
             c.textPosition = start
