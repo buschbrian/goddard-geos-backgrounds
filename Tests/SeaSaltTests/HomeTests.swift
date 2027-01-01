@@ -113,7 +113,7 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         #expect(note.text == "0.100" && note.widest == "0.250" && note.strength == 1, "\(note)")
         engine.seek(0.95)
         moment = engine.advance(to: 0)
-        #expect(moment.run != nil && engine.homeNote(moment, at: home)?.text == "5.000", "a forecast, with the word on screen")
+        #expect(moment.run != nil && engine.homeNote(moment, at: home)?.text == "5.00", "a forecast, with the word on screen")
 
         let gap = folder.appending(path: "gap")
         let both = Engine(stores: [try store(.salt, in: gap), try store(.dust, in: gap, fields: Array(0..<50) + Array(52..<240))], show: .together), shared = try #require(both.window)
@@ -166,6 +166,18 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
 
 /// With two layers, the widest value, large words, small globes and upright screens: the value never costs the name its place. Usual
 /// city names always have room for both, and one of 40 characters has at the usual sizes.
+/// Seen from the south the value has no room under a northern home. On a visit the city is in the middle, so it has.
+@MainActor @Test func aVisitShowsTheValueFromAnyView() {
+    for tilt in Tilt.allCases {
+        let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: tilt), own: [home], cities: .standard)
+        places.place(Layout(size: CGSize(width: 1800, height: 1169), free: CGRect(x: 0, y: 70, width: 1800, height: 1065)))
+        places.note = .init(text: "0.001", widest: "0.250", strength: 1)
+        places.update(longitude: home.longitude, view: Flight.View(place: home))
+        #expect(city(places).contains { $0.contents != nil && abs($0.position.y - places.shown[0].box.minY) < 14 && $0.opacity == 1 } && places.shown[0].name == home.name, "\(tilt)")
+        #expect(places.shown[0].box.height > 30, "the name and the value")
+    }
+}
+
 @MainActor @Test func theValueNeverHidesTheName() {
     #expect(long.count == 40)
     let sizes = [CGSize(width: 1280, height: 800), CGSize(width: 1800, height: 1169), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920), CGSize(width: 1440, height: 2560)]
@@ -258,7 +270,7 @@ private func pieces(_ path: CGPath) -> Int {
         #expect(charts(contents).map(\.title) == ["Global Mean", "Home City"] && charts(contents).map(\.state) == [.off, .on])
         let values = every(contents.items()).filter { $0.action == #selector(App.toggleHomeValue) }
         #expect(values.map(\.title) == ["Value at Home"] && values[0].state == .on)
-        #expect(values[0].menu?.items.map(\.title) == ["Home City", "Value at Home", "Remove Millcreek"])
+        #expect(values[0].menu?.items.map(\.title) == ["Fly Here", "Home City", "Value at Home", "Remove Millcreek"])
         contents.showsHomeValue = false
         contents.arrangement = Arrangement(chart: .global)
         #expect(every(contents.items()).first { $0.action == #selector(App.toggleHomeValue) }?.state == .off && charts(contents).map(\.state) == [.on, .off])

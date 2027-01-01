@@ -114,6 +114,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         reported = names.shown
     }
     cities.isHidden = !showsPlaces
+    cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
     cities.update(longitude: moment.longitude, view: moment.view, events: reported)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)

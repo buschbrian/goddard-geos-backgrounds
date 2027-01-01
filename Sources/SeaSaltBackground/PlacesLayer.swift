@@ -128,19 +128,21 @@ final class PlacesLayer: CALayer {
     }
 
     /// Whether a box this size is ever fully on the globe, which it is most nearly with its city straight ahead.
-    private func fits(_ place: Place, width: CGFloat, height: CGFloat, reach: CGFloat) -> Bool {
-        guard let (anchor, _) = Sight(center: center, radius: radius, longitude: place.longitude, latitude: Double(look.tilt.latitude)).see(place.point) else { return false }
+    private func fits(_ place: Place, from latitude: Double, width: CGFloat, height: CGFloat, reach: CGFloat) -> Bool {
+        guard let (anchor, _) = Sight(center: center, radius: radius, longitude: place.longitude, latitude: latitude).see(place.point) else { return false }
         let bottom = place.isSouth ? anchor.y - reach - height : anchor.y + reach
         return hypot(width / 2, max(abs(bottom - center.y), abs(bottom + height - center.y))) <= radius - 20
     }
 
     /// The room a name takes. With a value under it, the name and the value are one box for every rule here.
     /// Where that box could never show, even with its city in the middle, the name stays and the value goes. It must not take the name with it.
-    private func box(of place: Place) -> (width: CGFloat, height: CGFloat, hasNote: Bool) {
+    private func box(of place: Place, _ view: Flight.View?) -> (width: CGFloat, height: CGFloat, hasNote: Bool) {
         let art = place.isHome ? homeArt : art, named = art.width(place.name)
         guard place.isHome, let note else { return (named, art.height, false) }
         let width = max(named, noteArt.width(note.widest), noteArt.width(note.text)), height = art.height + noteArt.height
-        return fits(place, width: width, height: height, reach: art.dotRadius + 3) ? (width, height, true) : (named, art.height, false)
+        // A visit brings its city to the middle, whatever the view was.
+        let isNear = view.map { $0.showsPlace && !$0.isLeaving && place.isSame($0.place) } ?? false
+        return fits(place, from: isNear ? place.latitude : Double(look.tilt.latitude), width: width, height: height, reach: art.dotRadius + 3) ? (width, height, true) : (named, art.height, false)
     }
 
     private func visited(_ view: Flight.View?) -> Int? { view.flatMap { view in view.isLeaving ? nil : marks.firstIndex { $0.place.isSame(view.place) } } }
@@ -148,7 +150,7 @@ final class PlacesLayer: CALayer {
     /// Where the city visited has its name, in the middle of the globe, from shortly before it gets there.
     func kept(for view: Flight.View?) -> CGRect? {
         guard !isHidden, let view, view.showsPlace, let i = visited(view) else { return nil }
-        let place = marks[i].place, art = place.isHome ? homeArt : art, reach = art.dotRadius + 3, (width, height, _) = box(of: place)
+        let place = marks[i].place, art = place.isHome ? homeArt : art, reach = art.dotRadius + 3, (width, height, _) = box(of: place, view)
         return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - height : center.y - 8, width: width, height: reach + height + 8)
     }
 
@@ -170,7 +172,7 @@ final class PlacesLayer: CALayer {
         for n in marks.indices {
             let i = first.map { n == 0 ? $0 : n <= $0 ? n - 1 : n } ?? n, (place, dot, text) = marks[i]
             let art = place.isHome ? homeArt : art, named = art.width(place.name), reach = art.dotRadius + 3
-            let (width, height, hasNote) = box(of: place), note = hasNote ? note : nil
+            let (width, height, hasNote) = box(of: place, view), note = hasNote ? note : nil
             if place.isHome, note == nil { noteLayer.isHidden = true }
             guard let (anchor, facing) = sight.see(place.point) else {
                 (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null))
