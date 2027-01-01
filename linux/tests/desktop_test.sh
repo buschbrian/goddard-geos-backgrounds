@@ -35,7 +35,6 @@ if grep -qE 'set_keyboard_interactivity\([12]\)' "$work/wire.log"; then fail "it
 wire 'set_input_region\(wl_region' "it takes clicks"
 pass "asks for the background layer, the whole screen, no keys and no clicks"
 
-
 if geos status 2>/dev/null; then fail "a command without a program must fail"; fi
 geos watch >"$work/watch.log" &
 run
@@ -61,6 +60,8 @@ pass "fills it at scale 1.5"
 swaymsg -q create_output
 until_true '[[ $(status ".screens | length") == 2 ]]' || fail "a new output has no background"
 until_true '(( $(status ".screens[1].frames") > 2 ))' || fail "the new output stays empty"
+pause 2
+grim "$pictures/two.png"
 swaymsg -q output HEADLESS-2 unplug
 until_true '[[ $(status ".screens | length") == 1 ]]' || fail "a removed output is still there"
 before=$(status '.screens[0].frames')
@@ -72,8 +73,8 @@ swaymsg -q output HEADLESS-1 enable
 until_true '[[ $(status ".screens | length") == 1 ]] && (( $(status ".screens[0].frames") > 5 ))' || fail "nothing after all outputs were gone"
 pass "survives having no output at all"
 
-geos layer dust; geos theme day; geos colors neon; geos globe outlines; geos from north; geos places off; geos borders off; geos speed fast
-[[ $(status '"\(.layer) \(.theme) \(.colors) \(.globe) \(.from) \(.places) \(.borders) \(.secondsPerDay)"') == "dust day neon outlines north false false 2" ]] || fail "commands"
+geos layer dust; geos theme day; geos colors neon; geos globe outlines; geos from north; geos places off; geos borders off; geos speed fast; geos panel legend off; geos swap top; geos city add "Null Island" 0 0
+[[ $(status '"\(.layer) \(.theme) \(.colors) \(.globe) \(.from) \(.places) \(.borders) \(.secondsPerDay) \(.hiddenPanels[0]) \(.swappedPanels[0]) \(.ownCities[0].name)"') == "dust day neon outlines north true false 2 legend top Null Island" ]] || fail "commands"
 pause 3
 grim "$pictures/day.png"
 if geos layer cheese 2>/dev/null; then fail "a wrong name must fail"; fi

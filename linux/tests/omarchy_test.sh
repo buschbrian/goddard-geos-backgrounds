@@ -6,7 +6,7 @@ program=$(realpath "$1")
 source=$(cd "$(dirname "$0")/../omarchy" && pwd)
 for tool in jq perl awk; do command -v $tool >/dev/null || { echo "needs $tool"; exit 77; }; done
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'pkill -f "qs -p $work/shell"; kill $(jobs -p) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
 source "$(dirname "$0")/headless.sh"
 export HOME=$work/home XDG_DATA_HOME=$work/data CALLS=$work/calls ENABLED=$work/enabled
 export PATH=$work/bin:$PATH
@@ -96,14 +96,15 @@ ShellRoot {
 }
 Q
 told() { grep '^background setSuspended' "$CALLS" | tail -n 1; }
-shell() { : >"$CALLS"; qs -p "$work/shell" >"$work/qs.log" 2>&1 & shell=$!; }
+shell() { : >"$CALLS"; qs -p "$work/shell" >"$work/qs.log" 2>&1 & }
 touch "$ENABLED"
 setup on
 shell
 until_true '[[ $(told) == "background setSuspended true" ]]' 20 || fail "Omarchy's background was not hidden"
 [[ $(grep -c setSuspended "$CALLS") == 1 ]] || fail "it was told more than once"
 pass "starts the program and hides Omarchy's background"
-pkill -9 -f 'goddard-geos-backgrounds$'
+# The one that draws, not its watcher, which has the same name.
+for one in $(pgrep -x goddard-geos-ba); do grep -qz '^watch$' "/proc/$one/cmdline" || kill -9 "$one"; done
 until_true '[[ $(told) == "background setSuspended false" ]]' || fail "a crash did not give the background back"
 pass "gives it back after a crash"
 "$program" >"$work/program.log" 2>&1 &
@@ -113,7 +114,7 @@ until_true '[[ $(told) == "background setSuspended false" ]]' || fail "quitting 
 pass "gives it back after quitting, and notices the next start"
 "$program" >"$work/program.log" 2>&1 &
 until_true '[[ $(told) == "background setSuspended true" ]]' || fail "the next start was not noticed"
-kill -9 $shell
+pkill -9 -f "qs -p $work/shell"   # it has a process of its own
 until_true '! pgrep -f "goddard-geos-backgrounds watch" >/dev/null' || fail "a watcher outlived its shell"
 "$program" status >/dev/null || fail "the program must outlive the shell"
 shell

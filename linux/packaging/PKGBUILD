@@ -12,7 +12,8 @@ optdepends=(
   'inter-font: the typeface it is designed with'
   'upower: fewer frames on battery'
   'power-profiles-daemon: fewer frames in the power-saver profile'
-  'jq: adding its entries to the Omarchy menu'
+  'jq: the Omarchy plugin'
+  'perl: the Omarchy plugin'
 )
 provides=(goddard-geos-backgrounds)
 conflicts=(goddard-geos-backgrounds)
