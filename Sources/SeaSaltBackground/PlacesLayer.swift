@@ -73,6 +73,11 @@ final class PlacesLayer: CALayer {
     private let art: NameArt, homeArt: NameArt, look: Style
     private var center = CGPoint.zero, radius = 0.0
     private let marks: [(place: Place, dot: CALayer, text: CALayer)], pixelsPerPoint: CGFloat
+    /// What stands under the home's name: the words, and the longest they get for these layers, so that its room does not change with every field.
+    struct Note: Equatable { let text: String, widest: String, strength: Double }
+    var note: Note?
+    private let noteArt: NameArt, noteLayer = CALayer()
+    private var noteText = ""
     private(set) var shown: [EventsLayer.Shown] = []
     /// For a crowded list: how far each name has faded in, and whether it has its place.
     private let isCrowded: Bool
@@ -85,6 +90,7 @@ final class PlacesLayer: CALayer {
         let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
         self.art = art
         homeArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize + 2, weight: .semibold), ink: look.theme.home, dotRadius: 4)
+        noteArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .monospacedDigitSystemFont(ofSize: Self.textSize, weight: .medium), ink: look.theme.home)
         let own = own.filter(\.isHome) + own.filter { !$0.isHome }
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
         (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
@@ -98,11 +104,15 @@ final class PlacesLayer: CALayer {
                 part.isHidden = true
                 addSublayer(part)
             }
+            if place.isHome {
+                noteLayer.isHidden = true
+                addSublayer(noteLayer)
+            }
         }
     }
     override init(layer: Any) {
         let other = layer as! PlacesLayer
-        (art, homeArt, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.homeArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
+        (art, homeArt, noteArt, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.homeArt, other.noteArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -110,6 +120,13 @@ final class PlacesLayer: CALayer {
     func place(_ layout: Layout) {
         center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
         radius = layout.radius / layout.zoom
+    }
+
+    /// Whether a box this size is ever fully on the globe, which it is most nearly with its city straight ahead.
+    private func fits(_ place: Place, width: CGFloat, height: CGFloat, reach: CGFloat) -> Bool {
+        guard let (anchor, _) = Sight(center: center, radius: radius, longitude: place.longitude, latitude: Double(look.tilt.latitude)).see(place.point) else { return false }
+        let bottom = place.isSouth ? anchor.y - reach - height : anchor.y + reach
+        return hypot(width / 2, max(abs(bottom - center.y), abs(bottom + height - center.y))) <= radius - 20
     }
 
     /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
@@ -125,11 +142,21 @@ final class PlacesLayer: CALayer {
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, step = passed < 0 || passed > 1 ? 1 : passed / Self.fadeTime
         last = time
         for (i, (place, dot, text)) in marks.enumerated() {
-            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null)); continue }
-            let art = place.isHome ? homeArt : art, width = art.width(place.name), reach = art.dotRadius + 3
+            var note = place.isHome ? note : nil
+            let art = place.isHome ? homeArt : art, named = art.width(place.name), reach = art.dotRadius + 3
+            // With a value under it, the name and the value are one box for every rule here.
+            var width = note.map { max(named, noteArt.width($0.widest), noteArt.width($0.text)) } ?? named, height = art.height + (note == nil ? 0 : noteArt.height)
+            // Where that box could never show, even with its city in the middle, the name stays and the value goes. It must not take the name with it.
+            if note != nil, !fits(place, width: width, height: height, reach: reach) { (note, width, height) = (nil, named, art.height) }
+            if place.isHome, note == nil { noteLayer.isHidden = true }
+            guard let (anchor, facing) = sight.see(place.point) else {
+                (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null))
+                if place.isHome { noteLayer.isHidden = true }
+                continue
+            }
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
-            let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - art.height : anchor.y + reach, width: width, height: art.height)
+            let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - height : anchor.y + reach, width: width, height: height)
             let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
             let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
@@ -149,6 +176,7 @@ final class PlacesLayer: CALayer {
             } }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }
+            if note != nil, noteLayer.isHidden != hidden { noteLayer.isHidden = hidden }
             guard !hidden else { continue }
             // Drawn when it first shows, because most of a long list is on the far side or gives way.
             if text.contents == nil, let picture = art.name(place.name) {
@@ -159,7 +187,17 @@ final class PlacesLayer: CALayer {
             shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: strength))
             (dot.opacity, text.opacity) = (Float(strength), Float(strength))
             dot.position = anchor
-            text.position = CGPoint(x: box.midX, y: box.midY)
+            guard let note else { text.position = CGPoint(x: box.midX, y: box.midY); continue }
+            // Each line slides across its dot as one alone would.
+            func middle(_ line: CGFloat) -> CGFloat { anchor.x - line * (along + 1) / 2 + line / 2 }
+            text.position = CGPoint(x: middle(named), y: box.maxY - art.height / 2)
+            if noteText != note.text || noteLayer.contents == nil, let picture = noteArt.name(note.text) {
+                noteText = note.text
+                noteLayer.contents = picture
+                noteLayer.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
+            }
+            noteLayer.opacity = Float(strength * note.strength)
+            noteLayer.position = CGPoint(x: middle(noteArt.width(note.text)), y: box.minY + noteArt.height / 2)
         }
     }
 }
