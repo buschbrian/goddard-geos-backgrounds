@@ -83,6 +83,6 @@ std::optional<Tilt> tilt(const QString &name) { return find<Tilt>(tilts, name); 
 
 Tilt look::showing(Tilt now, double latitude) {
     const auto away = [&](Tilt t) { return std::abs(Look{.tilt = t}.latitude() - latitude); };
-    if (away(now) <= 45) return now;
+    if (away(now) <= 35) return now;
     return std::ranges::min({Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic}, {}, away);
 }

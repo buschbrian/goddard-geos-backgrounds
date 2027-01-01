@@ -195,6 +195,8 @@ private slots:
         const Reply home = run({"home", "Millcreek"});
         QVERIFY2(home.ok && home.text.contains("from the north") && now("from") == "north", qPrintable(home.text));
         QVERIFY(run({"city", "list"}).text.endsWith("(home)"));
+        // Added again under its name it may have moved, and the view goes with it.
+        QVERIFY(run({"city", "add", "Millcreek", "-33.9", "18.4"}).text.contains("from the south") && run({"city", "add", "Millcreek", "40.69", "-111.88"}).text.contains("from the north"));
         QVERIFY(run({"home", "set", "There", "-33.9,", "18.4"}).text.contains("from the south") && now("from") == "south");
         QCOMPARE(run({"city", "list"}).text, "Millcreek  40.69, -111.88\nThere  -33.9, 18.4  (home)");
         QVERIFY(run({"home", "off"}).ok && !run({"city", "list"}).text.contains("(home)"));

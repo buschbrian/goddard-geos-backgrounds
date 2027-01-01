@@ -14,7 +14,7 @@ struct Frame {
     Layout layout;
     QPointF center;
     double radius;
-    explicit Frame(QSizeF size) : layout(size, {0, 34, size.width(), size.height() - 104}), center(layout.center / layout.zoom), radius(layout.radius / layout.zoom) {}
+    explicit Frame(QSizeF size, const Arrangement &arrangement = {}) : layout(size, {0, 34, size.width(), size.height() - 104}, arrangement), center(layout.center / layout.zoom), radius(layout.radius / layout.zoom) {}
 };
 const QSizeF sizes[] = {{1280, 800}, {1800, 1169}, {3440, 1440}};
 
@@ -146,7 +146,7 @@ private slots:
         }
     }
 
-    /// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before.
+    /// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before, also with a long name, large words and a small globe.
     void theViewShowsHome()
     {
         QCOMPARE(look::showing(Tilt::South, 40.69), Tilt::North);
@@ -155,12 +155,14 @@ private slots:
         auto all = std::vector<QSizeF>(std::begin(sizes), std::end(sizes));
         all.insert(all.end(), {{1080, 1920}, {1920, 1080}});
         for (const QSizeF &size : all)
-            for (int latitude = -90; latitude <= 90; latitude += 10)
-                for (Tilt before : {Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic}) {
-                    const Tilt view = look::showing(before, latitude);
-                    const auto shown = Cities(Frame(size), view, {{"San Fernando del Valle", double(latitude), 20, true}}, CityDensity::Own).at(20);
-                    QVERIFY2(!shown.empty() && shown[0].opacity == 1, qPrintable(QString("%1 %2 %3").arg(size.width()).arg(latitude).arg(int(view))));
-                }
+            for (int latitude = -90; latitude <= 90; latitude += 5)
+                for (Tilt before : {Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic})
+                    for (const Arrangement &arrangement : {Arrangement{}, Arrangement{{}, {}, TextSize::Large}, Arrangement{{}, {}, TextSize::Standard, GlobeSize::Small}}) {
+                        const Tilt view = look::showing(before, latitude);
+                        const auto shown = Cities(Frame(size, arrangement), view, {{"San Fernando del Valle", double(latitude), 20, true}}, CityDensity::Own).at(20);
+                        QVERIFY2(!shown.empty() && shown[0].opacity == 1, qPrintable(QString("%1 %2 %3 %4 %5").arg(size.width()).arg(latitude).arg(int(view))
+                                 .arg(int(arrangement.text)).arg(int(arrangement.globe))));
+                    }
     }
 
     /// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.
