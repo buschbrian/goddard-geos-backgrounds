@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Tools
         run: |
-          pacman -Syu --noconfirm --needed cmake foot git grim inter-font jq layer-shell-qt mesa ninja perl \
+          pacman -Syu --noconfirm --needed cmake foot git grim inter-font jq layer-shell-qt mesa ninja perl procps-ng \
             qt6-base qt6-declarative qt6-shadertools quickshell sway vulkan-swrast
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,9 +28,7 @@ jobs:
         run: cmake -G Ninja -S linux -B linux/build && cmake --build linux/build
       # The desktop test runs the program under a headless sway and leaves its pictures in PICTURES.
       - name: Test
-        env:
-          PICTURES: ${{ github.workspace }}/pictures
-        run: ctest --test-dir linux/build --output-on-failure
+        run: PICTURES=$GITHUB_WORKSPACE/pictures ctest --test-dir linux/build --output-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
