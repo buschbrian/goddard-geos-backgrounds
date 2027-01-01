@@ -53,7 +53,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
@@ -97,6 +97,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             redrawIfPaused()
             if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
         }
+        engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
         events.onChange = { [weak self] in self?.showEvents() }
         events.run(settings.bool(forKey: "showEvents"))
@@ -127,6 +128,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     static var earth: URL {
         Bundle.main.url(forResource: "black-marble-2016", withExtension: "jpg") ?? URL(filePath: "Resources/black-marble-2016.jpg")
+    }
+
+    static var land: URL {
+        Bundle.main.url(forResource: "land-50m", withExtension: "bin") ?? URL(filePath: "Resources/land-50m.bin")
     }
 
     static var borders: URL {
@@ -162,11 +167,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
         }
+        // A city that was removed or moved is no place to be.
+        if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
         showEvents()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
@@ -184,6 +192,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nonisolated static func turnsGlobe(chosen: Bool?, reduceMotion: Bool) -> Bool { chosen ?? !reduceMotion }
 
     @objc private func matchReduceMotion() {
+        engine.cutsFlights = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         engine.turnsGlobe = Self.turnsGlobe(chosen: settings.object(forKey: "turnsGlobe") as? Bool, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
@@ -197,7 +206,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"))
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -265,6 +274,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
     }
 
+    @objc func toggleHomeValue() {
+        settings.set(!settings.bool(forKey: "homeValue"), forKey: "homeValue")
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
+    }
+
+    @objc func setChart(_ item: NSMenuItem) { arrange { $0.chart = ChartSubject.allCases[item.tag] } }
+
     @objc func setCities(_ item: NSMenuItem) {
         settings.set(CityDensity.allCases[item.tag].rawValue, forKey: "cities")
         settings.set(true, forKey: "showPlaces")
@@ -328,6 +344,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Place.save(own, in: settings)
         build()
     }
+
+    /// To the city with that place in the list, or back if the globe is there or on its way.
+    @objc func flyToCity(_ item: NSMenuItem) {
+        let own = Place.own(in: settings)
+        guard own.indices.contains(item.tag) else { return }
+        engine.fly(to: own[item.tag])
+        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+    }
+    @objc func flyBack() { engine.flyBack() }
 
     @objc func toggleEvents() {
         settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")

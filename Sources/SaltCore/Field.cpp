@@ -18,7 +18,28 @@ double beDouble(const uint8_t *p) {
     return std::bit_cast<double>(uint64_t(be32(p)) << 32 | be32(p + 4));
 }
 
+/// One of the two coordinate lists after an array, with its length twice. Every value must be where the globe puts it.
+bool isAxis(const uint8_t *p, uint32_t count, double first, double step) {
+    if (be32(p) != count || be32(p + 4) != count) return false;
+    p += 8;
+    for (uint32_t i = 0; i < count; ++i, p += 8) {
+        if (!(std::abs(beDouble(p) - (first + step * i)) < 1e-6)) return false;
+    }
+    return true;
+}
+
 }  // namespace
+
+bool salt_field_is_valid(SaltLayer layer, const uint16_t *field) {
+    const Layer &info = layerInfo(layer);
+    const SaltHalf most = static_cast<SaltHalf>(info.limit * float(1 + std::ranges::count(std::string_view(info.variables), ',')));
+    uint16_t top;
+    std::memcpy(&top, &most, 2);
+    // Without a sign, the bits of half floats are in the order of their values, with infinity and every missing value above them.
+    bool valid = true;
+    for (size_t i = 0; i < SALT_CELLS; ++i) valid &= field[i] <= top;
+    return valid;
+}
 
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue) {
     constexpr std::string_view marker = "\nData:\n";
@@ -48,10 +69,10 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
     double time = 0;
     for (size_t k = 0; k < count; ++k) {
         const size_t timeStart = at + 8 + size_t(SALT_CELLS) * 4;
-        if (length < timeStart + timeBytes) return SALT_DECODE_MALFORMED;
+        if (length < timeStart + timeBytes + mapBytes) return SALT_DECODE_MALFORMED;
         const uint8_t *p = bytes + at;
         if (be32(p) != SALT_CELLS || be32(p + 4) != SALT_CELLS) return SALT_DECODE_WRONG_GRID;
-        if (be32(bytes + timeStart) != 1) return SALT_DECODE_MALFORMED;
+        if (be32(bytes + timeStart) != 1 || be32(bytes + timeStart + 4) != 1) return SALT_DECODE_MALFORMED;
 
         p += 8;
         for (size_t i = 0; i < SALT_CELLS; ++i, p += 4) {
@@ -61,16 +82,13 @@ SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t lengt
             sum[i] += value;
         }
         const double own = beDouble(bytes + timeStart + 8);
-        if (k && own != time) return SALT_DECODE_MALFORMED;   // parts of one field share its time
+        if (!std::isfinite(own) || (k && own != time)) return SALT_DECODE_MALFORMED;   // parts of one field share its time
         time = own;
 
         at = timeStart + timeBytes;
-        if (k + 1 < count) {
-            if (length < at + mapBytes) return SALT_DECODE_MALFORMED;
-            if (be32(bytes + at) != SALT_ROWS || be32(bytes + at + 8 + size_t(SALT_ROWS) * 8) != SALT_COLUMNS)
-                return SALT_DECODE_WRONG_GRID;
-            at += mapBytes;
-        }
+        if (!isAxis(bytes + at, SALT_ROWS, -90, 0.25) || !isAxis(bytes + at + 8 + size_t(SALT_ROWS) * 8, SALT_COLUMNS, -180, 0.3125))
+            return SALT_DECODE_WRONG_GRID;
+        at += mapBytes;
     }
     for (size_t i = 0; i < SALT_CELLS; ++i) {
         const SaltHalf half = static_cast<SaltHalf>(sum[i]);

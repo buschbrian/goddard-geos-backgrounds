@@ -25,7 +25,7 @@ static QShader shader(const QString &name) {
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
 }
 
-// Makes an RGBX picture smaller as ImageIO does on the Mac, so that the lights and the shores are the same: by a Catmull-Rom curve as
+// Makes an RGBX picture smaller as ImageIO does on the Mac, so that the lights are the same: by a Catmull-Rom curve as
 // wide as the reduction, with the first and last pixels of both pictures in the same places.
 static QImage smaller(const QImage &from, QSize size) {
     struct Tap { int first; std::vector<float> weights; };
@@ -68,22 +68,34 @@ static QImage smaller(const QImage &from, QSize size) {
     return to;
 }
 
+static QByteArray contents(const QString &name) {
+    QFile file(name);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 GlobePictures GlobePictures::read(int width, bool withLand, bool withLights) {
+    GlobePictures pictures;
+    if (withLand) {
+        const QByteArray rings = contents(":/globe/land-50m.bin");
+        const QSize size(std::min(width, 7344) / 2, std::min(width, 7344) / 4);   // Black Marble's own width, as on the Mac
+        QByteArray map(size.width() * size.height(), 0);
+        if (salt_land_map(reinterpret_cast<const uint8_t *>(rings.constData()), size_t(rings.size()), quint32(size.width()),
+                          quint32(size.height()), reinterpret_cast<uint8_t *>(map.data()))) {
+            pictures.land = std::move(map);
+            pictures.landSize = size;
+        } else {
+            qWarning("The map of the land could not be read");
+        }
+    }
+    if (!withLights) return pictures;
     QImageReader reader(":/globe/black-marble-2016.jpg");
     QImage image = reader.read();
     if (image.isNull()) {
         qWarning("The Black Marble image could not be read: %s", qPrintable(reader.errorString()));
-        return {};
+        return pictures;
     }
     image.convertTo(QImage::Format_RGBX8888);
-    if (image.width() > width) image = smaller(image, QSize(width, width / 2));
-    GlobePictures pictures;
-    if (withLand) {
-        const auto map = landMap(image.constBits(), quint32(image.width()), quint32(image.height()));
-        pictures.land = QByteArray(reinterpret_cast<const char *>(map.data()), qsizetype(map.size()));
-        pictures.landSize = QSize(image.width() / 2, image.height() / 2);
-    }
-    if (withLights) pictures.lights = std::move(image);
+    pictures.lights = image.width() > width ? smaller(image, QSize(width, width / 2)) : std::move(image);
     return pictures;
 }
 
@@ -102,8 +114,7 @@ GlobeRenderer::GlobeRenderer(QRhi *rhi) : rhi(rhi) {
     blank = makeTexture(QRhiTexture::RGBA8, {1, 1});
     batch()->uploadTexture(blank.get(), QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(QByteArray(4, 0))));
 
-    QFile file(":/globe/borders-50m.bin");
-    const QByteArray bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    const QByteArray bytes = contents(":/globe/borders-50m.bin");
     if (bytes.size() < 16) return;
     points.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(bytes.size())));
     if (!points->create()) return;

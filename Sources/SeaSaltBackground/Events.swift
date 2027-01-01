@@ -195,7 +195,7 @@ final class EventStore {
     func load() async {
         guard events.isEmpty else { return }
         let file = file
-        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value { events = kept }
+        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value, !Task.isCancelled { events = kept }
     }
 
     /// Four times a day. A failure keeps the last list and is tried again in an hour.
@@ -203,11 +203,12 @@ final class EventStore {
         let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
         if !events.isEmpty, let written, (0..<Self.age).contains(now.timeIntervalSince(written)) { return }
         let file = file, fetch = fetch
-        let new = await Task.detached { () -> [NaturalEvent]? in
-            guard let data = try? await fetch(), let events = try? EventFeed.decode(data) else { return nil }
+        let work = Task.detached { () -> [NaturalEvent]? in
+            guard let data = try? await fetch(), let events = try? EventFeed.decode(data), !Task.isCancelled else { return nil }
             try? data.write(to: file, options: .atomic)
             return events
-        }.value
+        }
+        let new = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         if let new, !Task.isCancelled { events = new }
     }
 

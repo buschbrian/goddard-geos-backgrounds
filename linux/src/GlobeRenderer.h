@@ -11,10 +11,10 @@
 #include <memory>
 #include <tuple>
 
-/// Black Marble, read off the main thread. Either part may be empty.
+/// Black Marble and the land, read off the main thread. Either part may be empty.
 struct GlobePictures {
     QImage lights;                   // RGBX8888
-    QByteArray land;                 // landMap of the same picture
+    QByteArray land;                 // salt_land_map, half as wide
     QSize landSize;
 
     /// One texel per pixel at the middle of the globe is enough, and saves memory on small screens.

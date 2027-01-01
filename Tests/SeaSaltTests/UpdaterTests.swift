@@ -38,7 +38,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
             put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
             values.withUnsafeBytes { d.append(contentsOf: $0) }
             put(UInt32(1)); put(UInt32(1)); put(step.serverDays.bitPattern)
-            for n in [UInt32(SALT_ROWS.rawInt), UInt32(SALT_COLUMNS.rawInt)] { put(n); put(n); d.append(Data(count: Int(n) * 8)) }
+            for axis in NASAGrid.axes { put(UInt32(axis.count)); put(UInt32(axis.count)); axis.forEach { put($0.bitPattern) } }
         }
         return d
     }
@@ -69,7 +69,20 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
         asked.append(k)
         #expect((0..<count).contains(t))
         let names = address.matches(of: #/[?,](\w+)\[/#).map { String($0.1) }
-        return try await fault(k, address) ?? Self.field(names, at: step)
+        if let other = try await fault(k, address) { return other }
+        return address.contains("[360:360]") ? Self.strip(names[0], at: step) : Self.field(names, at: step)
+    }
+
+    /// One row, as the server sends it.
+    static func strip(_ name: String, at step: ModelStep, value: Float = 0.1, latitude: Double = 0) -> Data {
+        var d = Data("Dataset {\n Float32 \(name)[time = 1][lat = 1][lon = 1152];\n} x;\nData:\n".utf8)
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
+        put(UInt32(1152)); put(UInt32(1152))
+        for _ in 0..<1152 { put(value.bitPattern) }
+        put(UInt32(1)); put(UInt32(1)); put(step.serverDays.bitPattern)
+        put(UInt32(1)); put(UInt32(1)); put(latitude.bitPattern)
+        put(UInt32(1152)); put(UInt32(1152)); NASAGrid.axes[1].forEach { put($0.bitPattern) }
+        return d
     }
 
     /// A field with a hole, which the app refuses every time.
@@ -514,6 +527,48 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         (nasa.lacks, nasa.newest, asked) = ([], 1, [])
         #expect(await updater.update())
         #expect(store.available.max() == base.advanced(by: 1) && asked.count == 1 && asked[0].contains("/assim/"))
+    }
+}
+
+/// The comparison with the analysis counts only if it is one row, at the same time.
+@MainActor @Test func aComparisonOfAnotherKindProvesNothing() async throws {
+    for wrong in 0...3 {
+        try await inFolder { folder in
+            let nasa = FakeNASA(), store = try stored(.carbon, in: folder, Array(-239 ... -1))
+            nasa.lacks = ["brexttau"]
+            nasa.fault = { k, address in
+                guard address.contains("[360:360]") else { return nil }
+                return switch wrong {
+                case 0: FakeNASA.strip("ocexttau", at: base.advanced(by: k - 1))
+                case 2: FakeNASA.strip("ocexttau", at: base.advanced(by: k), latitude: 10)
+                case 1: FakeNASA.field(["ocexttau"], at: base.advanced(by: k))
+                default: FakeNASA.strip("ocexttau", at: base.advanced(by: k)).dropLast(4)
+                }
+            }
+            #expect(await !Updater(engine: Engine(stores: [store], show: .carbon), feed: nasa.feed).update())
+            #expect(!store.available.contains(base))
+        }
+    }
+}
+
+/// A file named for a day that has not come must not hold up a first load.
+@MainActor @Test(arguments: [6, 8, 9, 9000]) func aFileFromTheFutureDoesNotStopTheLoad(_ ahead: Int) async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, [-3, ahead]), engine = Engine(stores: [store])
+        #expect(engine.window?.newest == base.advanced(by: ahead))
+        #expect(await Updater(engine: engine, feed: nasa.feed).update())
+        #expect(engine.window?.newest == base && store.missing(in: FieldWindow(newest: base)).isEmpty && !engine[.salt].isFilling)
+        #expect(FileManager.default.fileExists(atPath: store.folder.appending(path: base.advanced(by: ahead).fileName).path), "left on disk")
+    }
+}
+
+/// NASA's list can fall behind by more than a day. What is here and whole stays on screen.
+@MainActor @Test func aCatalogFarBehindChangesNothing() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-239...0)), engine = Engine(stores: [store])
+        nasa.newest = -20
+        _ = await Updater(engine: engine, feed: nasa.feed).update()
+        #expect(engine.window?.newest == base && store.available.count == 240 && nasa.asked.isEmpty)
     }
 }
 

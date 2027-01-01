@@ -13,6 +13,7 @@ final class Painter {
     private let earth: URL, width: Int
     private(set) var hasLights = true
     let hasBorders: Bool
+    private(set) var hasLand = false
     var showsBorders = true
     private var loading: Task<Bool, Never>?
     var style = Style() {
@@ -60,8 +61,8 @@ final class Painter {
         return context
     }
 
-    /// Without readable borders the globe is drawn without them.
-    init(earth: URL, borders: URL? = nil, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
+    /// Without readable borders the globe is drawn without them. The land is the app's own unless another is given.
+    init(earth: URL, borders: URL? = nil, land: URL? = nil, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
         self.device = device
         var message = [CChar](repeating: 0, count: 512)
@@ -77,8 +78,13 @@ final class Painter {
         width = min(max(Int(widestGlobe * .pi), 4096), 8192)
         self.earth = earth
         guard let picture = Self.pixels(earth, width) else { throw SetupError(description: "The Black Marble image could not be read") }
-        guard salt_renderer_set_earth(renderer, picture.data!.assumingMemoryBound(to: UInt8.self), UInt32(picture.width), UInt32(picture.height))
+        guard salt_renderer_set_lights(renderer, picture.data!.assumingMemoryBound(to: UInt8.self), UInt32(picture.width), UInt32(picture.height))
         else { throw SetupError(description: "The Black Marble image did not load on the GPU") }
+        // Half the size of the picture. Without a readable map the globe is all sea.
+        let rings = (try? Data(contentsOf: land ?? App.land)) ?? Data()
+        hasLand = rings.withUnsafeBytes {
+            salt_renderer_set_land(renderer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, UInt32(picture.width / 2), UInt32(picture.height / 2))
+        }
     }
 
     deinit { salt_renderer_destroy(renderer) }
@@ -91,7 +97,8 @@ final class Painter {
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
-        f.centerLatitude = style.tilt.latitude
+        f.centerLatitude = moment.view.map { Float($0.latitude(from: style.tilt)) } ?? style.tilt.latitude
+        f.zoom = Float(moment.view?.zoom ?? 1)
         f.style = style.core(layers: second == nil ? 1 : 2)
         f.globe = style.globe.core
         f.page = style.theme.page

@@ -5,13 +5,21 @@
 #include <cstring>
 #include <new>
 #include <sys/mman.h>
+#include <tuple>
 #include <vector>
+
+// No step of the loop after this needs another's result.
+#ifdef __clang__
+#define INDEPENDENT _Pragma("clang loop vectorize(assume_safety)")
+#else
+#define INDEPENDENT _Pragma("GCC ivdep")
+#endif
 
 // Estimates how salt moved between two neighboring fields, from the fields alone.
 // Coarse-to-fine Lucas-Kanade on the square-root scale, so faint and bright salt count alike.
 namespace {
 
-// Work space goes back to the Mac when an estimate ends. The usual allocator keeps it: tens of MB while two layers play.
+// Work space goes back to the system when an estimate ends. The usual allocator keeps it: tens of MB while two layers play.
 template <class T> struct Pages {
     using value_type = T;
     T *allocate(size_t n) {
@@ -55,58 +63,74 @@ Grid halve(const Grid &g) {
     return out;
 }
 
-// Work space kept from pass to pass. The sums run in the same order as one row at a time, so the result is the same to the last bit.
-struct Blur {
-    std::vector<float> line, sum;
-    Grid across{0, 0};
+// Two running means over 2 * radius + 1 cells, one after the other, across and then down. Rows come from `give` and go to `take` in order,
+// and only the few that are still needed are kept, so the work stays in the fastest memory. A row may be taken to where it was given from.
+template <int N> class Smoother {
+    std::vector<float, Pages<float>> rings[2], sums[2];
+    std::vector<float> line, pairs;
 
-    // Rows go through several at a time, because each value in a row waits for the one before it.
-    template <int N>
-    void alongRows(const Grid &in, Grid &out, int y, int radius, float scale) {
-        const int w = in.w, tail = 2 * radius + 1;
+    /// The sum of each 2R + 1 neighbors, for `count` values. The last step divides for all four.
+    template <int R> static void add(const float *in, float *pair, float *out, int count) {
+        for (int x = 0; x < count + 2 * R - 1; ++x) pair[x] = in[x] + in[x + 1];
+        for (int x = 0; x < count; ++x) {
+            float sum = pair[x] + pair[x + 2];
+            if constexpr (R > 2) sum += pair[x + 4];
+            if constexpr (R > 3) sum += pair[x + 6];
+            out[x] = sum + in[x + 2 * R];
+        }
+    }
+
+    template <int R> void across(float *row, int w) {
         float *l = line.data();
-        for (int k = 0; k < N; ++k) {
-            const float *r = in.row(y + k);
-            for (int x = 0; x < radius; ++x) l[x * N + k] = r[w - radius + x];
-            for (int x = 0; x < w; ++x) l[(x + radius) * N + k] = r[x];
-            for (int x = 0; x <= radius; ++x) l[(x + radius + w) * N + k] = r[x];
-        }
-        float s[N] = {};
-        for (int x = 0; x < tail; ++x) for (int k = 0; k < N; ++k) s[k] += l[x * N + k];
-        // The room before each value has been read by the time it is written.
-        for (int x = 0; x < w; ++x) {
-            float next[N];
-            for (int k = 0; k < N; ++k) next[k] = s[k] + (l[(x + tail) * N + k] - l[x * N + k]);
-            for (int k = 0; k < N; ++k) { l[x * N + k] = s[k] * scale; s[k] = next[k]; }
-        }
-        for (int k = 0; k < N; ++k) {
-            float *o = out.row(y + k);
-            for (int x = 0; x < w; ++x) o[x] = l[x * N + k];
-        }
+        std::copy_n(row + w - 2 * R, 2 * R, l);
+        std::copy_n(row, w, l + 2 * R);
+        std::copy_n(row, 2 * R, l + 2 * R + w);
+        // The second reads ahead of where it writes.
+        add<R>(l, pairs.data(), l, w + 2 * R);
+        add<R>(l, pairs.data(), row, w);
     }
 
-    void box(Grid &g, int radius) {
-        const float scale = 1.0f / (2 * radius + 1);
-        if (across.w != g.w || across.h != g.h) across = Grid(g.w, g.h);
-        line.resize(size_t(g.w + 2 * radius + 1) * 8);
-        int y = 0;
-        for (; y + 8 <= g.h; y += 8) alongRows<8>(g, across, y, radius, scale);
-        for (; y < g.h; ++y) alongRows<1>(g, across, y, radius, scale);
-        auto clampRow = [&](int y) { return across.row(std::clamp(y, 0, g.h - 1)); };
-        sum.assign(size_t(g.w), 0.0f);
-        for (int k = -radius; k <= radius; ++k)
-            for (int x = 0; x < g.w; ++x) sum[x] += clampRow(k)[x];
-        for (int y = 0; y < g.h; ++y) {
-            const float *add = clampRow(y + radius + 1), *drop = clampRow(y - radius);
-            float *o = g.row(y), *t = sum.data();
-            for (int x = 0; x < g.w; ++x) {
-                o[x] = t[x] * scale;
-                t[x] += add[x] - drop[x];
+public:
+    template <int R, class Give, class Take> void run(int w, int h, Give give, Take take) {
+        constexpr int kept = 2 * R + 2;
+        constexpr float scale = 1.0f / ((2 * R + 1) * (2 * R + 1) * (2 * R + 1) * (2 * R + 1));
+        for (auto &ring : rings) ring.resize(size_t(w) * N * kept);
+        for (auto &sum : sums) sum.assign(size_t(w) * N, 0.0f);
+        line.resize(size_t(w + 4 * R));
+        pairs.resize(size_t(w + 4 * R));
+        const auto row = [&](int stage, int y) { return &rings[stage][size_t(std::clamp(y, 0, h - 1) % kept) * w * N]; };
+        // The mean down the columns at row y. Latitude stops at the poles.
+        const auto down = [&](int stage, int y, float *out, float scale) {
+            float *sum = sums[stage].data();
+            if (y == 0) {
+                for (int k = -R; k <= R; ++k) {
+                    const float *add = row(stage, k);
+                    for (int x = 0; x < w * N; ++x) sum[x] += add[x];
+                }
+                for (int x = 0; x < w * N; ++x) out[x] = sum[x] * scale;
+            } else {
+                const float *add = row(stage, y + R), *drop = row(stage, y - R - 1);
+                for (int x = 0; x < w * N; ++x) {
+                    sum[x] += add[x] - drop[x];
+                    out[x] = sum[x] * scale;
+                }
             }
+        };
+        int given = 0, half = 0;
+        std::vector<float> done(size_t(w) * N);
+        for (int y = 0; y < h; ++y) {
+            for (; half <= std::min(y + R, h - 1); ++half) {
+                for (; given <= std::min(half + R, h - 1); ++given) {
+                    float *to = row(0, given);
+                    give(given, to);
+                    for (int n = 0; n < N; ++n) across<R>(to + n * w, w);
+                }
+                down(0, half, row(1, half), 1);
+            }
+            down(1, y, done.data(), scale);
+            take(y, done.data());
         }
     }
-
-    void smooth(Grid &g, int radius) { box(g, radius); box(g, radius); }
 };
 
 Grid load(const uint16_t *half, float top) {
@@ -119,9 +143,35 @@ Grid load(const uint16_t *half, float top) {
     return halve(g);
 }
 
-/// One row of a grid, each value read from where the movement times a share puts it.
+/// One row of a grid, each value read from where the movement times a share puts it. The grid has its first column again after its last.
 void warp(const Grid &from, const float *u, const float *v, float share, int y, float *out) {
-    for (int x = 0; x < from.w; ++x) out[x] = from.at(x + u[x] * share, y + v[x] * share);
+    const int w = from.w - 1, h = from.h;
+    constexpr int many = 64;
+    for (int start = 0; start < w; start += many) {
+        const int count = std::min(many, w - start);
+        float tx[many], ty[many], top[2 * many], bottom[2 * many];
+        int cell[many];
+        for (int i = 0; i < count; ++i) {
+            const int x = start + i;
+            const float down = std::min(std::max(y + v[x] * share, 0.0f), float(h - 1));
+            float along = x + u[x] * share;
+            along += along < 0 ? float(w) : 0.0f;
+            along -= along >= float(w) ? float(w) : 0.0f;
+            const int y0 = std::min(int(down), h - 2), x0 = int(along);
+            tx[i] = along - x0;
+            ty[i] = down - y0;
+            cell[i] = y0 * (w + 1) + x0;
+        }
+        for (int i = 0; i < count; ++i) {
+            const float *a = from.v.data() + cell[i], *b = a + from.w;
+            std::memcpy(top + 2 * i, a, 8);
+            std::memcpy(bottom + 2 * i, b, 8);
+        }
+        for (int i = 0; i < count; ++i) {
+            const float p = top[2 * i] + (top[2 * i + 1] - top[2 * i]) * tx[i], q = bottom[2 * i] + (bottom[2 * i + 1] - bottom[2 * i]) * tx[i];
+            out[start + i] = p + (q - p) * ty[i];
+        }
+    }
 }
 
 }  // namespace
@@ -129,23 +179,31 @@ void warp(const Grid &from, const float *u, const float *v, float share, int y, 
 void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB, uint16_t *motionOut) {
     constexpr int levels = 4;
     const float top = layerInfo(layer).motionTop;
-    Blur blur;
     std::vector<Grid> a{load(fieldA, top)}, b{load(fieldB, top)};
     for (int i = 1; i < levels; ++i) { a.push_back(halve(a.back())); b.push_back(halve(b.back())); }
 
     // Follow the texture, not salt that thickens or thins in place.
-    for (auto *pyramid : {&a, &b})
-        for (Grid &g : *pyramid) {
-            Grid mean = g;
-            blur.smooth(mean, 2);
-            for (size_t i = 0; i < g.v.size(); ++i) g.v[i] -= mean.v[i];
-        }
+    for (int i = 0; i < levels; ++i) {
+        const Grid A = std::move(a[i]), B = std::move(b[i]);
+        const int w = A.w;
+        Grid ta(w + 1, A.h), tb(w + 1, A.h);
+        Smoother<2>().run<2>(w, A.h, [&](int y, float *to) {
+            std::copy_n(A.row(y), w, to);
+            std::copy_n(B.row(y), w, to + w);
+        }, [&](int y, const float *mean) {
+            for (auto [from, out, m] : {std::tuple(A.row(y), ta.row(y), mean), std::tuple(B.row(y), tb.row(y), mean + w)}) {
+                for (int x = 0; x < w; ++x) out[x] = from[x] - m[x];
+                out[w] = out[0];
+            }
+        });
+        a[i] = std::move(ta);
+        b[i] = std::move(tb);
+    }
 
-    Grid u(a.back().w, a.back().h), v = u;
+    Grid u(a.back().w - 1, a.back().h), v = u;
     for (int level = levels - 1; level >= 0; --level) {
         const Grid &A = a[level], &B = b[level];
-        const int w = A.w, h = A.h;
-        const int passes = level ? 8 : 4, window = level ? 4 : 3;
+        const int w = A.w - 1, h = A.h, passes = level ? 8 : 4;
         if (u.w != w) {
             Grid nu(w, h), nv(w, h);
             for (int y = 0; y < h; ++y)
@@ -156,41 +214,55 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
             u = std::move(nu);
             v = std::move(nv);
         }
-        Grid wa(w, h), wb(w, h), xx(w, h), xy(w, h), yy(w, h), xt(w, h), yt(w, h);
+        // Three rows of each field, moved halfway toward the other.
+        std::vector<float> moved(size_t(w) * 6);
+        const auto at = [&](int field, int y) { return &moved[size_t(y % 3 * 2 + field) * w]; };
+        Smoother<5> products;
+        Smoother<2> movement;
         for (int pass = 0; pass < passes; ++pass) {
-            for (int y = 0; y < h; ++y) {
-                warp(A, u.row(y), v.row(y), -0.5f, y, wa.row(y));
-                warp(B, u.row(y), v.row(y), 0.5f, y, wb.row(y));
-            }
-            for (int y = 0; y < h; ++y) {
+            const auto move = [&](int y) {
+                warp(A, u.row(y), v.row(y), -0.5f, y, at(0, y));
+                warp(B, u.row(y), v.row(y), 0.5f, y, at(1, y));
+            };
+            const auto give = [&](int y, float *to) {
+                if (y == 0) move(0);
+                if (y + 1 < h) move(y + 1);
                 const int up = std::min(y + 1, h - 1), down = std::max(y - 1, 0);
-                const float *a = wa.row(y), *b = wb.row(y), *aUp = wa.row(up), *aDown = wa.row(down), *bUp = wb.row(up), *bDown = wb.row(down);
-                float *pxx = xx.row(y), *pxy = xy.row(y), *pyy = yy.row(y), *pxt = xt.row(y), *pyt = yt.row(y);
+                const float *a = at(0, y), *b = at(1, y), *aUp = at(0, up), *aDown = at(0, down), *bUp = at(1, up), *bDown = at(1, down);
+                float *xx = to, *xy = to + w, *yy = to + 2 * w, *xt = to + 3 * w, *yt = to + 4 * w;
                 auto cell = [&](int l, int x, int r) {
                     const float gx = 0.25f * (a[r] - a[l] + b[r] - b[l]);
                     const float gy = 0.25f * (aUp[x] - aDown[x] + bUp[x] - bDown[x]);
                     const float gt = b[x] - a[x];
-                    pxx[x] = gx * gx; pxy[x] = gx * gy; pyy[x] = gy * gy;
-                    pxt[x] = gx * gt; pyt[x] = gy * gt;
+                    xx[x] = gx * gx; xy[x] = gx * gy; yy[x] = gy * gy;
+                    xt[x] = gx * gt; yt[x] = gy * gt;
                 };
                 cell(w - 1, 0, 1);
-#ifdef __clang__
-#pragma clang loop vectorize(assume_safety)
-#else
-#pragma GCC ivdep
-#endif
+                INDEPENDENT
                 for (int x = 1; x < w - 1; ++x) cell(x - 1, x, x + 1);
                 cell(w - 2, w - 1, 0);
-            }
-            for (Grid *g : {&xx, &xy, &yy, &xt, &yt}) blur.smooth(*g, window);
-            for (size_t i = 0; i < u.v.size(); ++i) {
-                // The added constant holds motion near zero where there is no texture to follow.
-                const float p = xx.v[i] + 5e-6f, q = yy.v[i] + 5e-6f, det = p * q - xy.v[i] * xy.v[i];
-                u.v[i] -= std::clamp((q * xt.v[i] - xy.v[i] * yt.v[i]) / det, -2.0f, 2.0f);
-                v.v[i] -= std::clamp((p * yt.v[i] - xy.v[i] * xt.v[i]) / det, -2.0f, 2.0f);
-            }
-            blur.smooth(u, 3);
-            blur.smooth(v, 3);
+            };
+            // Rows still to be read are further on than the one changed here.
+            const auto take = [&](int y, const float *sums) {
+                const float *xx = sums, *xy = sums + w, *yy = sums + 2 * w, *xt = sums + 3 * w, *yt = sums + 4 * w;
+                float *pu = u.row(y), *pv = v.row(y);
+                INDEPENDENT
+                for (int x = 0; x < w; ++x) {
+                    // The added constant holds motion near zero where there is no texture to follow.
+                    const float p = xx[x] + 5e-6f, q = yy[x] + 5e-6f, det = p * q - xy[x] * xy[x];
+                    pu[x] -= std::clamp((q * xt[x] - xy[x] * yt[x]) / det, -2.0f, 2.0f);
+                    pv[x] -= std::clamp((p * yt[x] - xy[x] * xt[x]) / det, -2.0f, 2.0f);
+                }
+            };
+            if (level) products.run<4>(w, h, give, take);
+            else products.run<3>(w, h, give, take);
+            movement.run<3>(w, h, [&](int y, float *to) {
+                std::copy_n(u.row(y), w, to);
+                std::copy_n(v.row(y), w, to + w);
+            }, [&](int y, const float *mean) {
+                std::copy_n(mean, w, u.row(y));
+                std::copy_n(mean + w, w, v.row(y));
+            });
         }
     }
     static_assert(SALT_MOTION_COLUMNS == SALT_COLUMNS / 2 && SALT_MOTION_ROWS == (SALT_ROWS + 1) / 2);

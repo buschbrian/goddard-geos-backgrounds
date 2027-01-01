@@ -64,8 +64,17 @@ inline std::vector<int> range(int from, int to) {
 /// A whole 30 days that end at `step`.
 inline std::shared_ptr<FieldStore> filled(Species s, const QString &folder, float value = 0.1f) { return stored(s, folder, range(-239, 0), value); }
 
+/// Where NASA's grid has its rows or columns.
+inline std::vector<double> axis(bool isLongitude) {
+    std::vector<double> all;
+    for (int i = 0; i < (isLongitude ? SALT_COLUMNS : SALT_ROWS); ++i) all.push_back(isLongitude ? -180 + 0.3125 * i : -90 + 0.25 * i);
+    return all;
+}
+/// Changes a part's latitudes or longitudes.
+using Bent = std::function<void(int part, bool isLongitude, std::vector<double> &)>;
+
 /// One grid for each variable, in the order given, as the server sends them. Values may differ by part.
-inline QByteArray reply(const QStringList &names, double days, const std::function<float(int part, int cell)> &value, int latePart = -1, double late = 0) {
+inline QByteArray reply(const QStringList &names, double days, const std::function<float(int part, int cell)> &value, int latePart = -1, double late = 0, const Bent &bend = {}) {
     QByteArray d = "Dataset {\n";
     for (const QString &n : names) d += " Float32 " + n.toLatin1() + "[time = 1][lat = 721][lon = 1152];\n";
     d += "} x;\nData:\n";
@@ -76,8 +85,24 @@ inline QByteArray reply(const QStringList &names, double days, const std::functi
         for (int i = 0; i < SALT_CELLS; ++i) raw[size_t(i)] = qToBigEndian(std::bit_cast<quint32>(value(part, i)));
         d.append(reinterpret_cast<const char *>(raw.data()), qsizetype(raw.size()) * 4);
         put(quint32(1)); put(quint32(1)); put(std::bit_cast<quint64>(days + (part == latePart ? late : 0)));
-        for (const int n : {SALT_ROWS, SALT_COLUMNS}) { put(quint32(n)); put(quint32(n)); d.append(n * 8, '\0'); }
+        for (const bool isLongitude : {false, true}) {
+            auto places = axis(isLongitude);
+            if (bend) bend(part, isLongitude, places);
+            put(quint32(places.size())); put(quint32(places.size()));
+            for (const double v : places) put(std::bit_cast<quint64>(v));
+        }
     }
+    return d;
+}
+/// One row, as the server sends it.
+inline QByteArray strip(const QString &name, double days, float value, double latitude = 0) {
+    QByteArray d = "Dataset {\n Float32 " + name.toLatin1() + "[time = 1][lat = 1][lon = 1152];\n} x;\nData:\n";
+    const auto put = [&d](auto v) { v = qToBigEndian(v); d.append(reinterpret_cast<const char *>(&v), sizeof v); };
+    put(quint32(SALT_COLUMNS)); put(quint32(SALT_COLUMNS));
+    for (int i = 0; i < SALT_COLUMNS; ++i) put(std::bit_cast<quint32>(value));
+    for (const double one : {days, latitude}) { put(quint32(1)); put(quint32(1)); put(std::bit_cast<quint64>(one)); }
+    put(quint32(SALT_COLUMNS)); put(quint32(SALT_COLUMNS));
+    for (const double v : axis(true)) put(std::bit_cast<quint64>(v));
     return d;
 }
 inline QString das(const QString &start, int size) {

@@ -119,6 +119,34 @@ private slots:
         QCOMPARE(complaints, QStringList());
     }
 
+    /// From Natural Earth's map, and not from how bright Black Marble is: dark forest is land.
+    void knownPlacesAreLandOrWater() {
+        const GlobePictures pictures = GlobePictures::read(8192, true, false);
+        QVERIFY(pictures.lights.isNull());
+        const int width = pictures.landSize.width(), height = pictures.landSize.height();
+        QCOMPARE(pictures.land.size(), qsizetype(width) * height);
+        const auto land = [&](QPointF at) {   // latitude and longitude
+            const int x = std::min(int((at.y() + 180) / 360 * width), width - 1), y = std::min(int((90 - at.x()) / 180 * height), height - 1);
+            return int(uchar(pictures.land[y * width + x]));
+        };
+        for (const QPointF at : {QPointF(48.25, -124), {42, 50.5}, {47.5, -87}, {41.15, -112.6}, {60, -85}, {44, -126}, {89.9, 0}, {-17, 176.5}})
+            QVERIFY2(land(at) < 64, qPrintable(QString("water at %1 %2").arg(at.x()).arg(at.y())));
+        for (const QPointF at : {QPointF(43.5, -122.5), {53, -125}, {50, -72}, {40.69, -111.85}, {51.5, -0.12}, {-89.9, 0}, {-17.8, 178}, {67, -175}})
+            QVERIFY2(land(at) > 192, qPrintable(QString("land at %1 %2").arg(at.x()).arg(at.y())));
+    }
+
+    void aBadLandFileIsRefused() {
+        QFile file(":/globe/land-50m.bin");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray whole = file.readAll();
+        std::vector<uint8_t> out(64 * 32);
+        const auto takes = [&](const QByteArray &d) { return salt_land_map(reinterpret_cast<const uint8_t *>(d.constData()), size_t(d.size()), 64, 32, out.data()); };
+        QVERIFY(takes(whole));
+        QByteArray open = whole;
+        open[4] = char(open[4] ^ 1);
+        for (const QByteArray &bad : {QByteArray(), whole.chopped(4), whole.first(1001), whole.sliced(4), open, QByteArray("<html>not found, sorry</html>")}) QVERIFY(!takes(bad));
+    }
+
     // Otherwise a quiet run would prove nothing.
     void validationIsHeard() {
         if (!stills[0] || !stills[0]->instance->supportedLayers().contains("VK_LAYER_KHRONOS_validation")) QSKIP("No validation layer");

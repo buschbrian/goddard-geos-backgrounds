@@ -45,22 +45,30 @@ enum GlobeSize: String, CaseIterable {
     var factor: CGFloat { self == .small ? 0.7 : self == .medium ? 0.85 : 1 }
 }
 
+/// What the 30-day chart draws once a home city is set.
+enum ChartSubject: String, CaseIterable {
+    case global, home
+    var name: String { self == .global ? "Global Mean" : "Home City" }
+}
+
 /// Which panels are shown, which rows have their sides the other way around, and how large everything is.
 struct Arrangement: Equatable {
-    var hidden: Set<Panel> = [], swapped: Set<Row> = [], text = TextSize.standard, globe = GlobeSize.full
+    var hidden: Set<Panel> = [], swapped: Set<Row> = [], text = TextSize.standard, globe = GlobeSize.full, chart = ChartSubject.home
 
-    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels", text: "textSize", globe: "globeSize")
-    init(hidden: Set<Panel> = [], swapped: Set<Row> = [], text: TextSize = .standard, globe: GlobeSize = .full) { (self.hidden, self.swapped, self.text, self.globe) = (hidden, swapped, text, globe) }
+    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels", text: "textSize", globe: "globeSize", chart: "chartShows")
+    init(hidden: Set<Panel> = [], swapped: Set<Row> = [], text: TextSize = .standard, globe: GlobeSize = .full, chart: ChartSubject = .home) { (self.hidden, self.swapped, self.text, self.globe, self.chart) = (hidden, swapped, text, globe, chart) }
     init(in settings: UserDefaults) {
         hidden = Set((settings.stringArray(forKey: Self.keys.hidden) ?? []).compactMap(Panel.init))
         swapped = Set((settings.stringArray(forKey: Self.keys.swapped) ?? []).compactMap(Row.init))
         text = settings.string(forKey: Self.keys.text).flatMap(TextSize.init) ?? .standard
         globe = settings.string(forKey: Self.keys.globe).flatMap(GlobeSize.init) ?? .full
+        chart = settings.string(forKey: Self.keys.chart).flatMap(ChartSubject.init) ?? .home
     }
     func save(in settings: UserDefaults) {
         settings.set(hidden.map(\.rawValue).sorted(), forKey: Self.keys.hidden)
         settings.set(swapped.map(\.rawValue).sorted(), forKey: Self.keys.swapped)
         settings.set(text.rawValue, forKey: Self.keys.text)
         settings.set(globe.rawValue, forKey: Self.keys.globe)
+        settings.set(chart.rawValue, forKey: Self.keys.chart)
     }
 }

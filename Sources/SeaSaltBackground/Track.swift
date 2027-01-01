@@ -5,6 +5,8 @@ import Foundation
 final class Track {
     let store: FieldStore
     let statistics: StatsCache
+    /// The home city's own values.
+    private(set) lazy var home = HomeCache(store: store)
     let motions: MotionCache
     private(set) var window: FieldWindow?
     private(set) var pending: FieldWindow?
@@ -99,7 +101,7 @@ final class Track {
 
     /// Enough fields on disk to take a turn.
     var isReady: Bool { (pending ?? window).map(isNearlyWhole) ?? false }
-    private func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
+    func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn. True if it is shown at once.
     func offer(_ next: FieldWindow) -> Bool {
@@ -157,9 +159,10 @@ final class Track {
     }
 
     /// The numbers too, so that both are here when the layer is.
-    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
+    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil, home cell: GridCell? = nil) {
         guard let window = shared ?? pending ?? window else { return }
         statistics.prepare(window)
+        if let cell { home.prepare(window, at: cell) }
         let a = window.bracket(at: phase).a
         motions.prepare((-1...2).map { a.advanced(by: $0) }.filter { $0 >= window.oldest && $0 < window.last }.map(window.pair))
     }

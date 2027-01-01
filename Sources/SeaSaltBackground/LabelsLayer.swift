@@ -46,6 +46,8 @@ final class TextLine: CATextLayer {
         frame = CGRect(x: (start * k).rounded() / k, y: top - height, width: up(CTLineGetTypographicBounds(line, nil, nil, nil) + 1), height: height)
     }
 
+    func width(of text: String) -> CGFloat { ceil(CTLineGetTypographicBounds(Self.line(text, face), nil, nil, nil) + 1) }
+
     private static func line(_ text: String, _ face: NSFont) -> CTLine {
         CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: face]))
     }
@@ -359,6 +361,7 @@ final class LabelsLayer: CALayer {
         banner.isHidden = !(forecast && needsBanner)
         // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
+            if words.run != written?.run { drawnTo = nil }
             written = words
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")

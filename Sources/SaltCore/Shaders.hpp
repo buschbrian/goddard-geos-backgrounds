@@ -1,6 +1,7 @@
 #pragma once
 
 // Compiled when the app starts, so building needs no separate Metal toolchain.
+// CLOSE is 1 for the shaders of a closer view. Those of the whole globe have none of it, so their pictures stay the same to the bit.
 inline constexpr const char *kShaderSource = R"MSL(
 #include <metal_stdlib>
 using namespace metal;
@@ -23,6 +24,7 @@ struct Uniforms {
     float secondHasMotion;
     float coast;
     packed_float3 page;
+    float zoom;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -94,15 +96,16 @@ static float saltDepth(texture2d<half> a, texture2d<half> b, texture2d<float> mo
     float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
+    // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
+    // Movement hardly changes over one pixel, so it is read once for all its taps.
+    float2 at = (float2((cell.x - 0.5) * 0.5, (cell.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
+    float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
+    float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
+    float2 moved = whole * full + leave * (last + full) + reach * (full + next);
+    // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+    float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
     for (int i = 0; i < taps; ++i) {
         float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
-        // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
-        float2 at = (float2((c.x - 0.5) * 0.5, (c.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
-        float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
-        float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
-        float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
-        float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
         float2 from = c - moved, to = c + remain;
         sum += kScale == 1 || kIsLogarithmic
             ? mix(sampleField<float>(a, from, contrast, u.scaleBottom), sampleField<float>(b, to, contrast, u.scaleBottom), blend)
@@ -110,6 +113,15 @@ static float saltDepth(texture2d<half> a, texture2d<half> b, texture2d<float> mo
     }
     return sum / float(taps);
 }
+
+#if CLOSE
+// How much the whole globe would face the camera there, for the shade and the rim of the disc. The closer view keeps them.
+static float discFacing(float2 q) {
+    float3 ray = normalize(float3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
+    float b = kDistance * ray.z;
+    return saturate(sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+}
+#endif
 
 // A fixed half-step of noise hides banding in the dark gradients.
 static float4 encodeColor(float3 color, float noise, float colorStep) {
@@ -156,10 +168,18 @@ fragment float4 globe(Varying in [[stage_in]],
 
     // Derivatives need every pixel of a quad to run this, so clamp to the disc instead of branching.
     float2 q = p * min(1.0, 0.9999 / max(r, 1e-4));
+#if CLOSE
+    float shown = discFacing(q);
+    q /= u.zoom;
+#endif
     float3 ray = normalize(float3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
     float b = kDistance * ray.z;
     float3 n = float3(0, 0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+#if CLOSE
+    float facing = shown;
+#else
     float facing = saturate(dot(n, -ray));
+#endif
 
     float cl = cos(u.latitude), sl = sin(u.latitude);
     float3 g = float3(n.x, n.y * cl + n.z * sl, n.z * cl - n.y * sl);
@@ -176,13 +196,22 @@ fragment float4 globe(Varying in [[stage_in]],
     half3 lights = 0.0h;
     for (int i = 0; i < 4 && kIsLit; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
-        half3 texel = half3(earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb);
+        float2 at = uv + dx * o.x + dy * o.y;
+#if CLOSE
+        // Where a texel covers several pixels the taps also spread across it, or its square would show.
+        at += o * 1.4 * (1.0 - 1.0 / u.zoom) / float2(earth.get_width(), earth.get_height());
+#endif
+        half3 texel = half3(earth.sample(es, at, gradient2d(dx * 0.5, dy * 0.5)).rgb);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
         half bright = dot(texel, half3(0.2126h, 0.7152h, 0.0722h));
         half lit = smoothstep(0.035h, 0.16h, bright);
         texel = mix(bright * half3(0.55h, 0.95h, 1.90h), texel, max(lit, 0.08h));
         lights += 0.25h * (texel * mix(1.5h, 1.9h, lit) + half3(0.0008h, 0.0020h, 0.0056h));
     }
+#if CLOSE
+    // A large city fills many pixels here and would be one white patch, so its brightest parts are eased to keep their shape.
+    lights /= 1.0h + max3(lights.r, lights.g, lights.b) * half(1.0 - 1.0 / u.zoom);
+#endif
     float3 surface = float3(lights) * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
@@ -251,7 +280,12 @@ fragment float4 globe(Varying in [[stage_in]],
 
     // Lights bloom a little in clear air and more under salt haze.
     if (kIsLit) {
+#if CLOSE
+    // As wide on the screen as on the whole globe, but never as sharp as the lights themselves.
+    float3 near = earth.sample(es, uv, level(max(2.0 - log2(u.zoom), 1.0))).rgb, wide = earth.sample(es, uv, level(max(3.5 - log2(u.zoom), 1.5))).rgb;
+#else
     float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
+#endif
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
     }
@@ -282,6 +316,9 @@ static float3 onScreen(short2 point, constant Uniforms &u) {
     float cl = cos(u.latitude), sl = sin(u.latitude);
     float3 n = float3(g.x, g.y * cl - g.z * sl, g.y * sl + g.z * cl);
     float2 p = n.xy * sqrt(kDistance * kDistance - 1.0) / (kDistance - n.z);
+#if CLOSE
+    p *= u.zoom;
+#endif
     return float3(u.center + u.radius * float2(p.x, -p.y), dot(n, normalize(float3(0, 0, kDistance) - n)));
 }
 
@@ -319,7 +356,11 @@ struct Drawn {
 };
 
 // Adds only what the lines drawn before left uncovered, so a joint or a crossing is no stronger than a line.
-fragment Drawn borderLine(Border in [[stage_in]], constant Lines &lines [[buffer(1)]], float before [[color(1)]]) {
+fragment Drawn borderLine(Border in [[stage_in]], constant Uniforms &u [[buffer(0)]], constant Lines &lines [[buffer(1)]], float before [[color(1)]]) {
+#if CLOSE
+    float2 p = (in.position.xy - u.center) / u.radius;
+    in.facing = min(in.facing, dot(p, p) < 1.0 ? discFacing(p) : 0.0);
+#endif
     float edge = abs(in.across) - lines.width * 0.5;
     float now = max(before, (1.0 - smoothstep(-0.5, 0.5, edge)) * smoothstep(0.05, 0.45, in.facing));
     return { float4(lines.color.rgb, lines.color.a * (now - before) / (1.0 - lines.color.a * before)), now };

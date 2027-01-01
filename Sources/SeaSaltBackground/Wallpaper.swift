@@ -11,9 +11,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let panels: PanelsLayer
     private let events: EventsLayer
     private let places: PlacesLayer
-    private var showsPanels = true
-    /// A forecast is never shown without the word, whatever else is hidden.
-    private let forecast = CALayer()
+    private var showsPanels = true, showsHomeValue = true
+    private let home: Place?
+    private let forecast: ForecastWord
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
@@ -23,6 +23,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
     private var link: CAMetalDisplayLink?
     private var frameRate = CAFrameRateRange.default
+    private var saving = false, isFlying = false
     private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
@@ -30,13 +31,15 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
+        home = own.first(where: \.isHome)
         let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
         layout = Layout(size: size, free: free, arrangement: arrangement)
         (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
-        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, home: home)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
+        forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -73,14 +76,6 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         labels.place(layout)
         view.layer?.addSublayer(panels)
         layout.cover(forecast, size: size)
-        let word = TextLine(size: 17, weight: .medium, alpha: 1, scale: screen.backingScaleFactor * layout.zoom, theme: painter.style.theme)
-        word.say("Forecast, experimental")
-        // Where the date would be.
-        if let r = layout.statistics {
-            word.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.minY + Layout.upperLine(0, ruleAfter: 2), edge: layout.isOnLeft(r) ? .left : .right)
-        } else { word.put(x: layout.isOnLeft(layout.scale) ? layout.scale.minX : layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: layout.isOnLeft(layout.scale) ? .left : .right) }
-        forecast.addSublayer(word)
-        forecast.isHidden = true
         view.layer?.addSublayer(forecast)
         panels.place(layout)
 
@@ -91,6 +86,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(homeValuesArrived), name: HomeCache.arrived, object: nil)
         start()
         if fadeIn { fade() }
     }
@@ -138,10 +134,20 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// Saving holds a fast screen to about 60.
     func setFrameRate(saving: Bool) {
-        let rate = Self.framesPerSecond(screen: window.screen?.maximumFramesPerSecond ?? 60, slow: engine.secondsPerDay > 20,
+        (self.saving, isFlying) = (saving, engine.flight != nil)
+        let rate = Self.framesPerSecond(screen: window.screen?.maximumFramesPerSecond ?? 60, slow: engine.secondsPerDay > 20 && engine.flight == nil,
                                         saving: saving, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
         link?.preferredFrameRateRange = frameRate
+    }
+
+    /// Paused, nothing else would draw the values just read.
+    @objc private func homeValuesArrived() { if engine.paused { draw() } }
+
+    /// The model's value under the home's name.
+    func setHomeValue(visible: Bool) {
+        showsHomeValue = visible
+        draw()
     }
 
     /// Names of cities on the globe.
@@ -166,9 +172,14 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         draw()
     }
 
+    /// Names still fade for a moment after a visit ends.
+    private var restsFrom: CFTimeInterval = 0
+    private func isStill(at time: CFTimeInterval) -> Bool { engine.isStill && time >= restsFrom }
+
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
-        if engine.paused || !window.occlusionState.contains(.visible) {
+        let isStill = isStill(at: CACurrentMediaTime())
+        if isStill || !window.occlusionState.contains(.visible) {
             link?.invalidate()
             link = nil
         } else if link == nil {
@@ -181,7 +192,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             link.add(to: .main, forMode: .common)
             self.link = link
         }
-        if engine.paused { draw() }
+        if isStill { draw() }
     }
 
     /// One picture now. A running link shows any change with its next frame.
@@ -195,21 +206,40 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         MainActor.assumeIsolated {
             guard isReady else { return }
             draw(on: update.drawable, at: update.targetPresentationTimestamp)
+            // Paused, the globe moves only for a visit. Then it is still again.
+            if isStill(at: update.targetPresentationTimestamp) { visibilityChanged() }
         }
     }
 
     private func draw(on drawable: CAMetalDrawable, at time: CFTimeInterval) {
+        // One for the whole frame. Each layer's own then costs next to nothing.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let moment = engine.advance(to: time)
+        if engine.flight != nil { restsFrom = time + 1 }
+        let moves = isStill(at: time) ? nil : time
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
-        events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
-        places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown, at: engine.paused ? nil : time)
+        if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }
+        places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
+        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
+        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: moves)
+        setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
-        let isSaid = !hidden && (layout.statistics == nil || layout.shows(.date))
-        if forecast.isHidden != (isSaid || moment.run == nil) { forecast.isHidden.toggle() }
+        forecast.update(moment, showsPanels: !hidden)
         labels.update(moment, status: engine.status)
-        panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
+        panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
+    }
+
+    /// The globe with its names, over the page. The events fade their own.
+    private func setOpacity(_ opacity: Float) {
+        guard metal.opacity != opacity else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [metal, places] { layer.opacity = opacity }
+        CATransaction.commit()
     }
 
     func close() {

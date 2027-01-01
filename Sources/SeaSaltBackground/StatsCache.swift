@@ -12,13 +12,16 @@ final class StatsCache {
     private(set) var values: [ModelStep: SaltStats] = [:]
     private var forecasts: [FieldID: SaltStats] = [:]
     private(set) var revision = 0
+    /// Called when everything asked for is worked out, as a paused picture draws no more frames of its own.
+    var onFinish: () -> Void = {}
+    private var waiting = 0
 
     init(store: FieldStore) { self.store = store }
 
-    nonisolated static func compute(_ file: URL, above level: Float) -> SaltStats? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize else { return nil }
+    nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
         var stats = SaltStats()
-        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), level, &stats)
+        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), species.shareLevel, &stats)
         return stats
     }
 
@@ -33,10 +36,15 @@ final class StatsCache {
         for id in fields(in: window) where store.has(id) && !asked.contains(id) {
             guard let file = store.file(id) else { continue }
             asked.insert(id)
-            let level = store.species.shareLevel
+            waiting += 1
+            let species = store.species
             queue.async {
-                let stats = autoreleasepool { Self.compute(file, above: level) }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(stats, for: id) } }
+                let stats = autoreleasepool { Self.compute(file, of: species) }
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    self.keep(stats, for: id)
+                    self.waiting -= 1
+                    if self.waiting == 0 { self.onFinish() }
+                } }
             }
         }
     }
@@ -45,13 +53,18 @@ final class StatsCache {
     func computeNow(_ window: FieldWindow) {
         for id in fields(in: window) where store.has(id) {
             asked.insert(id)
-            keep(store.file(id).flatMap { Self.compute($0, above: store.species.shareLevel) }, for: id)
+            keep(store.file(id).flatMap { Self.compute($0, of: store.species) }, for: id)
         }
     }
 
     private func keep(_ stats: SaltStats?, for id: FieldID) {
-        // Not worked out, it is tried again with the next field that arrives.
-        guard let stats else { asked.remove(id); return }
+        // Gone or damaged, it is given up here and worked out when it has been downloaded again.
+        guard let stats else {
+            asked.remove(id)
+            last = nil
+            store.recheck(id)
+            return
+        }
         if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
         revision += 1
     }

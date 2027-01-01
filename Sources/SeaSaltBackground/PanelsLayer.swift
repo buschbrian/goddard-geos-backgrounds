@@ -31,9 +31,12 @@ final class PanelsLayer: CALayer {
     private var arranged: [Species] = []
     private static let computedWords = "Numbers computed by this app, area-weighted"
     private(set) var sparkline = CGRect.zero
+    /// The home city, whose own line the chart shows unless the menu chose the global mean.
+    private let home: Place?
+    private var chartHome: Place? { layout?.arrangement.chart == .home ? home : nil }
 
-    init(pixelsPerPoint: CGFloat, look chosen: Style = Style()) {
-        self.pixelsPerPoint = pixelsPerPoint
+    init(pixelsPerPoint: CGFloat, look chosen: Style = Style(), home: Place? = nil) {
+        (self.pixelsPerPoint, self.home) = (pixelsPerPoint, home)
         super.init()
         look = chosen
         addSublayer(data)
@@ -96,7 +99,7 @@ final class PanelsLayer: CALayer {
     }
 
     override init(layer: Any) {
-        pixelsPerPoint = 1
+        (pixelsPerPoint, home) = (1, nil)
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -273,8 +276,10 @@ final class PanelsLayer: CALayer {
             let ink = species[i].textColor(in: colors, on: theme)
             column.name.say(species[i].name)
             column.name.foregroundColor = ink
-            column.line.strokeColor = species[i].color(at: species[i].accent, alpha: 0.9, in: colors)
-            column.marker.backgroundColor = species[i].color(at: 1, alpha: 1, in: colors)
+            // The home's line is in its color. Two of them keep their layers' colors, which tell them apart.
+            let ofHome = chartHome != nil && !isShared
+            column.line.strokeColor = ofHome ? theme.home : species[i].color(at: species[i].accent, alpha: 0.9, in: colors)
+            column.marker.backgroundColor = ofHome ? theme.home : species[i].color(at: 1, alpha: 1, in: colors)
         }
         // The mean of each layer, or the mean of one and the area it covers.
         for (i, part) in large.enumerated() {
@@ -287,7 +292,7 @@ final class PanelsLayer: CALayer {
     }
 
     @MainActor
-    func update(_ moment: Engine.Moment, stats: [StatsCache]) {
+    func update(_ moment: Engine.Moment, stats: [StatsCache], homes: [HomeCache] = []) {
         guard !isHidden else { return }
         let species = moment.layers
         if arranged != species { show(species) }
@@ -308,7 +313,9 @@ final class PanelsLayer: CALayer {
         }
         guard layout?.statistics != nil, !moment.isWaiting, let window = moment.window else { return }
         stats.forEach { $0.prepare(window) }
-        let revisions = stats.map(\.revision)
+        let home = homes.count == species.count ? chartHome : nil
+        if let home { homes.forEach { $0.prepare(window, at: GridCell(home)) } }
+        let revisions = stats.map(\.revision) + (home == nil ? [] : homes.map(\.revision))
         let shown = window.shown(at: moment.phase), step = shown.step
         if let drawn, drawn == (species, step, window, revisions) { return }
         drawn = (species, step, window, revisions)
@@ -322,8 +329,6 @@ final class PanelsLayer: CALayer {
         time.say(label.time)
         average.say(shown.run != nil && layout?.flanks != nil ? "Run started \(shown.run!.label)" : step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
         facts[5].value.say(window.run == nil ? "\(FieldWindow.count) fields, \(FieldWindow.days) days" : "\(FieldWindow.days) days, then 5 of forecast")
-        spans.say(moment.loaded != nil ? "GLOBAL MEAN, \(stats.map { stats in window.steps.filter { stats.values[$0] != nil }.count }.min() ?? 0) FIELDS"
-            : "GLOBAL MEAN, \(FieldWindow.days) DAYS")
         for (i, (column, stats)) in zip(columns, stats).enumerated() {
             let now = stats.value(shown)
             let mean = now.map { species[i].mean($0.mean) } ?? "—", share = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
@@ -340,14 +345,28 @@ final class PanelsLayer: CALayer {
         }
 
         // Two lines share one axis, so their heights compare.
-        let all = stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
+        let all: [[Float?]] = home == nil ? stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
+            : homes.map { cache in window.steps.map { cache.values[$0] } }
+        func number(_ value: Float) -> String { home == nil ? species[0].mean(value) : species[0].here(value) }
+        // The heading says whose line it is, and a long name is cut short before it reaches the range.
+        func head(_ words: String) {
+            range.say(words)
+            let ending = moment.loaded != nil ? ", \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) FIELDS" : ", \(FieldWindow.days) DAYS"
+            var name = home?.name.uppercased() ?? "GLOBAL MEAN"
+            let room = Layout.labelWidth - (words.isEmpty ? 0 : range.frame.width + 12)
+            if home != nil, spans.width(of: name + ending) > room {
+                while !name.isEmpty, spans.width(of: name + "…" + ending) > room { name.removeLast() }
+                name = name.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) + "…"
+            }
+            spans.say(name + ending)
+        }
         let known = all.joined().compactMap { $0 }
         guard let low = known.min(), let high = known.max() else {
             for column in columns { column.line.path = nil; column.marker.isHidden = true }
-            range.say("")
+            head("")
             return
         }
-        range.say((isShared ? "Both " : "") + "\(species[0].mean(low)) to \(species[0].mean(high))")
+        head((isShared ? "Both " : "") + "\(number(low)) to \(number(high))" + (home == nil ? "" : species[0].shareUnit))
         // On the timeline each day of the chart is over its own date, so a forecast shortens it.
         let width = sparkline.width * (layout?.chart == nil ? 1 : window.boundary)
         func point(_ i: Int, _ v: Float) -> CGPoint {

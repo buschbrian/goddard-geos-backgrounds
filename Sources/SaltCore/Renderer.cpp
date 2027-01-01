@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -23,6 +24,7 @@ struct alignas(8) Uniforms {
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
     float scaleTop, beyondRate, beyond[3], scaleBottom, hasSecond, secondHasMotion, coast;
     float page[3];
+    float zoom;
 };
 
 // The shader's Lines.
@@ -44,11 +46,11 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Device> device;
     NS::SharedPtr<MTL::CommandQueue> queue;
     MTL::PixelFormat pixelFormat;
-    NS::SharedPtr<MTL::Library> library;
+    NS::SharedPtr<MTL::Library> libraries[2];   // for the whole globe and for a closer view
     static constexpr int kGlobes = 3, kScales = 4;
-    NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales];
-    NS::SharedPtr<MTL::Texture> earth, land;
-    NS::SharedPtr<MTL::RenderPipelineState> borderPipeline;
+    NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales][2];
+    NS::SharedPtr<MTL::Texture> earth, land, sea;   // sea is one texel of water, the land until there is a map
+    NS::SharedPtr<MTL::RenderPipelineState> borderPipelines[2];
     NS::SharedPtr<MTL::Buffer> borders;   // int16 pairs, as in the file
     std::vector<NS::SharedPtr<MTL::Texture>> coverages;   // one for each size of drawing
     NS::SharedPtr<MTL::Texture> ramps[SALT_LOOK_COUNT][SALT_PALETTE_COUNT][SALT_LAYER_COUNT];
@@ -69,12 +71,18 @@ struct SaltRenderer {
         return NS::TransferPtr(device->newTexture(d));
     }
 
+    /// In the GPU's own compressed form, which a shared texture cannot have. Colors may lose a little where the GPU knows how to halve their memory.
     NS::SharedPtr<MTL::Texture> makeMipmapped(MTL::PixelFormat format, uint32_t w, uint32_t h, const uint8_t *data, size_t bytesPerTexel) {
-        auto texture = makeTexture(format, w, h, true, MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
-        if (!texture) return texture;
-        texture->replaceRegion(MTL::Region(0, 0, w, h), 0, data, w * bytesPerTexel);
+        auto *d = MTL::TextureDescriptor::texture2DDescriptor(format, w, h, true);
+        d->setStorageMode(MTL::StorageModePrivate);
+        d->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+        if (bytesPerTexel == 4 && device->supportsFamily(MTL::GPUFamilyApple8)) d->setCompressionType(MTL::TextureCompressionTypeLossy);
+        auto texture = NS::TransferPtr(device->newTexture(d));
+        auto from = NS::TransferPtr(device->newBuffer(data, size_t(w) * h * bytesPerTexel, MTL::ResourceStorageModeShared));
+        if (!texture || !from) return {};
         auto *buffer = queue->commandBuffer();
         auto *blit = buffer->blitCommandEncoder();
+        blit->copyFromBuffer(from.get(), 0, w * bytesPerTexel, size_t(w) * h * bytesPerTexel, MTL::Size(w, h, 1), texture.get(), 0, 0, MTL::Origin(0, 0, 0));
         blit->generateMipmaps(texture.get());
         blit->endEncoding();
         buffer->commit();
@@ -93,8 +101,8 @@ struct SaltRenderer {
     }
 
     // Made when first needed. The scale is numbered as in the shader.
-    MTL::RenderPipelineState *pipeline(SaltLook look, SaltGlobe globe, int scale, NS::Error **problem = nullptr) {
-        auto &known = pipelines[look][globe][scale];
+    MTL::RenderPipelineState *pipeline(SaltLook look, SaltGlobe globe, int scale, bool isClose, NS::Error **problem = nullptr) {
+        auto &known = pipelines[look][globe][scale][isClose];
         if (known) return known.get();
         auto constants = NS::TransferPtr(MTL::FunctionConstantValues::alloc()->init());
         const bool isDay = look == SALT_LOOK_DAY;
@@ -102,6 +110,7 @@ struct SaltRenderer {
         constants->setConstantValue(&isDay, MTL::DataTypeBool, NS::UInteger(0));
         constants->setConstantValue(&kind, MTL::DataTypeInt, NS::UInteger(1));
         constants->setConstantValue(&scale, MTL::DataTypeInt, NS::UInteger(2));
+        auto &library = libraries[isClose];
         auto vertex = NS::TransferPtr(library->newFunction(MTLSTR("screenTriangle")));
         auto fragment = NS::TransferPtr(library->newFunction(MTLSTR("globe"), constants.get(), problem));
         if (!fragment) return nullptr;
@@ -168,7 +177,7 @@ struct SaltRenderer {
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
-                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, {}};
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, {}, std::max(f.zoom, 1.0f)};
 
         for (int i = 0; i < 3; ++i) u.page[i] = toLinear(f.page[i]);
         // Past the scale's end the color goes on the same way: lighter on the dark globe, darker on the pale one.
@@ -185,7 +194,7 @@ struct SaltRenderer {
         pass->colorAttachments()->object(1)->setTexture(covered);
         pass->colorAttachments()->object(1)->setLoadAction(MTL::LoadActionClear);
         pass->colorAttachments()->object(1)->setStoreAction(MTL::StoreActionDontCare);
-        auto *state = !covered ? nullptr : pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0);
+        auto *state = !covered ? nullptr : pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0, u.zoom > 1);
         color->setLoadAction(state ? MTL::LoadActionDontCare : MTL::LoadActionClear);
         color->setStoreAction(MTL::StoreActionStore);
         auto *encoder = buffer->renderCommandEncoder(pass);
@@ -207,7 +216,7 @@ struct SaltRenderer {
             const Lines lines = f.style.look == SALT_LOOK_DAY
                 ? Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.07f, 0.13f, 0.27f, 0.24f}}
                 : Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.70f, 0.85f, 1.00f, 0.28f}};
-            encoder->setRenderPipelineState(borderPipeline.get());
+            encoder->setRenderPipelineState(borderPipelines[u.zoom > 1].get());
             encoder->setVertexBytes(&u, sizeof u, 0);
             encoder->setVertexBytes(&lines, sizeof lines, 1);
             encoder->setVertexBuffer(borders.get(), 0, 2);
@@ -232,12 +241,18 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
         return nullptr;
     };
     r->pixelFormat = MTL::PixelFormat(pixelFormat);
-    r->library = NS::TransferPtr(r->device->newLibrary(
-        NS::String::string(kShaderSource, NS::UTF8StringEncoding), nullptr, &problem));
-    if (!r->library) return fail("Shader did not compile");
-    if (!r->pipeline(SALT_LOOK_NIGHT, SALT_GLOBE_LIGHTS, 0, &problem)) return fail("Render pipeline was not created");
+    for (bool isClose : {false, true}) {
+        const auto source = std::string(isClose ? "#define CLOSE 1\n" : "#define CLOSE 0\n") + kShaderSource;
+        r->libraries[isClose] = NS::TransferPtr(r->device->newLibrary(NS::String::string(source.c_str(), NS::UTF8StringEncoding), nullptr, &problem));
+        if (!r->libraries[isClose]) return fail("Shader did not compile");
+    }
+    if (!r->pipeline(SALT_LOOK_NIGHT, SALT_GLOBE_LIGHTS, 0, false, &problem)) return fail("Render pipeline was not created");
 
     if (!r->fill(r->pools[0])) return fail("Field textures were not created");
+    r->sea = r->land = r->makeTexture(MTL::PixelFormatR8Unorm, 1, 1, false);
+    if (!r->sea) return fail("Land texture was not created");
+    constexpr uint8_t water = 0;
+    r->sea->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &water, 1);
 
     for (int look = 0; look < SALT_LOOK_COUNT; ++look)
     for (int palette = 0; palette < SALT_PALETTE_COUNT; ++palette)
@@ -260,10 +275,15 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
 
 void salt_renderer_destroy(SaltRenderer *renderer) { delete renderer; }
 
-bool salt_renderer_set_earth(SaltRenderer *r, const uint8_t *rgba, uint32_t width, uint32_t height) {
+bool salt_renderer_set_land(SaltRenderer *r, const uint8_t *bytes, size_t length, uint32_t width, uint32_t height) {
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-    r->land = r->makeMipmapped(MTL::PixelFormatR8Unorm, width / 2, height / 2, landMap(rgba, width, height).data(), 1);
-    return r->land && salt_renderer_set_lights(r, rgba, width, height);
+    r->land = r->sea;
+    if (width > 16384 || height > 16384) return false;
+    std::vector<uint8_t> map(size_t(width) * size_t(height));
+    if (!salt_land_map(bytes, length, width, height, map.data())) return false;
+    auto made = r->makeMipmapped(MTL::PixelFormatR8Unorm, width, height, map.data(), 1);
+    if (made) r->land = made;
+    return bool(made);
 }
 
 bool salt_renderer_set_lights(SaltRenderer *r, const uint8_t *rgba, uint32_t width, uint32_t height) {
@@ -276,17 +296,14 @@ bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t len
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     r->borders.reset();
     // Every line stands between two breaks, so the shader never looks past either end.
-    constexpr int16_t gap = INT16_MIN;
-    std::vector<int16_t> points(length / 2);
-    std::memcpy(points.data(), bytes, points.size() * 2);
-    if (length < 16 || length % 4 || points[0] != gap || points[points.size() - 2] != gap) return false;
-    for (size_t i = 0; i < points.size(); i += 2) {
-        const int longitude = points[i], latitude = points[i + 1];
-        if (longitude == gap ? latitude != gap : std::abs(longitude) > 180 * 180 || std::abs(latitude) > 90 * 180) return false;
-    }
-    if (!r->borderPipeline) {
-        auto vertex = NS::TransferPtr(r->library->newFunction(MTLSTR("borderQuad")));
-        auto fragment = NS::TransferPtr(r->library->newFunction(MTLSTR("borderLine")));
+    const auto points = mapPoints(bytes, length);
+    if (points.empty()) return false;
+    for (bool isClose : {false, true}) {
+        if (r->borderPipelines[isClose]) continue;
+        NS::Error *problem = nullptr;
+        auto &library = r->libraries[isClose];
+        auto vertex = NS::TransferPtr(library->newFunction(MTLSTR("borderQuad")));
+        auto fragment = NS::TransferPtr(library->newFunction(MTLSTR("borderLine")));
         auto d = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
         d->setVertexFunction(vertex.get());
         d->setFragmentFunction(fragment.get());
@@ -298,9 +315,8 @@ bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t len
         color->setSourceAlphaBlendFactor(MTL::BlendFactorZero);
         color->setDestinationAlphaBlendFactor(MTL::BlendFactorOne);
         d->colorAttachments()->object(1)->setPixelFormat(MTL::PixelFormatR8Unorm);
-        NS::Error *problem = nullptr;
-        r->borderPipeline = NS::TransferPtr(r->device->newRenderPipelineState(d.get(), &problem));
-        if (!r->borderPipeline) return false;
+        r->borderPipelines[isClose] = NS::TransferPtr(r->device->newRenderPipelineState(d.get(), &problem));
+        if (!r->borderPipelines[isClose]) return false;
     }
     r->borders = NS::TransferPtr(r->device->newBuffer(points.data(), length, MTL::ResourceStorageModeShared));
     return bool(r->borders);
@@ -308,7 +324,8 @@ bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t len
 
 void salt_renderer_prepare(SaltRenderer *r, SaltLook look, SaltGlobe globe) {
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-    for (int scale = 0; scale < SaltRenderer::kScales; ++scale) r->pipeline(look, globe, scale);
+    for (int scale = 0; scale < SaltRenderer::kScales; ++scale)
+        for (bool isClose : {false, true}) r->pipeline(look, globe, scale, isClose);
 }
 
 void salt_renderer_present(SaltRenderer *r, void *metalDrawable, const SaltFrame *frame) {

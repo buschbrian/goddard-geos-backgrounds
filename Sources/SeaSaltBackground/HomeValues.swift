@@ -1,0 +1,106 @@
+import Foundation
+import SaltCore
+
+/// The one cell of the model's grid that holds a place. A value stands at the middle of its cell, as the shader draws it:
+/// column 0 at 180W, 0.3125° apart and around the date line, and row 0 at 90S, 0.25° apart. The rows at the poles are half as tall.
+struct GridCell: Equatable {
+    let column: Int, row: Int
+
+    init(latitude: Double, longitude: Double) {
+        let columns = Int(SALT_COLUMNS), east = Int(((longitude + 180) / 0.3125 + 0.5).rounded(.down))
+        column = (east % columns + columns) % columns
+        row = min(max(Int(((latitude + 90) / 0.25 + 0.5).rounded(.down)), 0), Int(SALT_ROWS) - 1)
+    }
+    init(_ place: Place) { self.init(latitude: place.latitude, longitude: place.longitude) }
+}
+
+/// The value of one cell in each stored field of a layer, read once in the background.
+@MainActor
+final class HomeCache {
+    /// Posted when values have arrived, for a picture that nothing else would draw again.
+    static let arrived = Notification.Name("sea-salt.home-values")
+    private let store: FieldStore
+    private let queue = DispatchQueue(label: "sea-salt.home", qos: .utility)
+    private var cell: GridCell?
+    private var asked: Set<FieldID> = []
+    private var last: (window: FieldWindow, stored: Int)?
+    /// Analysis only. Forecast fields are kept apart, so they cannot reach the 30-day line.
+    private(set) var values: [ModelStep: Float] = [:]
+    private var forecasts: [FieldID: Float] = [:]
+    private(set) var revision = 0
+
+    init(store: FieldStore) { self.store = store }
+
+    nonisolated static func value(in file: URL, of species: Species, at cell: GridCell) -> Float? {
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
+        return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
+    }
+
+    func value(_ id: FieldID) -> Float? { !store.has(id) ? nil : id.run == nil ? values[id.step] : forecasts[id] }
+
+    private func fields(in window: FieldWindow) -> [FieldID] { window.steps.map(window.id) + window.forecast }
+
+    /// Another cell starts again from nothing.
+    private func turn(to cell: GridCell) {
+        guard cell != self.cell else { return }
+        (self.cell, asked, last, values, forecasts) = (cell, [], nil, [:], [:])
+        revision += 1
+    }
+
+    func prepare(_ window: FieldWindow, at cell: GridCell) {
+        turn(to: cell)
+        let stored = store.available.count + (window.run.flatMap(store.forecast)?.available.count ?? 0)
+        guard last?.window != window || last?.stored != stored else { return }
+        last = (window, stored)
+        let files = fields(in: window).compactMap { id in store.has(id) && !asked.contains(id) ? store.file(id).map { (id: id, url: $0) } : nil }
+        guard !files.isEmpty else { return }
+        asked.formUnion(files.map(\.id))
+        let species = store.species
+        queue.async {
+            let read = files.map { file in (file.id, autoreleasepool { Self.value(in: file.url, of: species, at: cell) }) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(read, at: cell) } }
+        }
+    }
+
+    /// For stills, which cannot wait.
+    func computeNow(_ window: FieldWindow, at cell: GridCell) {
+        turn(to: cell)
+        let here = fields(in: window).filter(store.has)
+        asked.formUnion(here)
+        keep(here.map { id in (id, store.file(id).flatMap { Self.value(in: $0, of: store.species, at: cell) }) }, at: cell)
+    }
+
+    private func keep(_ read: [(FieldID, Float?)], at cell: GridCell) {
+        guard cell == self.cell else { return }
+        for (id, value) in read {
+            // Gone or damaged, it is given up here and read when it has been downloaded again.
+            guard let value else {
+                asked.remove(id)
+                last = nil
+                store.recheck(id)
+                continue
+            }
+            if id.run == nil { values[id.step] = value } else { forecasts[id] = value }
+        }
+        revision += 1
+        NotificationCenter.default.post(name: Self.arrived, object: self)
+    }
+}
+
+extension Engine {
+    /// What stands under the home's name: the model's value in its cell for the field the date is about. Nil while a first load waits.
+    func homeNote(_ moment: Moment, at home: Place) -> PlacesLayer.Note? {
+        guard !moment.isWaiting, let window = moment.window else { return nil }
+        let id = window.shown(at: moment.phase), cell = GridCell(home), layers = moment.layers
+        homeCell = cell
+        let numbers = layers.map { layer in
+            let cache = self[layer].home
+            cache.prepare(window, at: cell)
+            return cache.value(id).map { layer.here($0) + layer.shareUnit } ?? "—"
+        }
+        func line(_ numbers: [String]) -> String {
+            zip(layers, numbers).map { layers.count > 1 ? "\($0.name) \($1)" : $1 }.joined(separator: " · ")
+        }
+        return .init(text: line(numbers), widest: line(layers.map { $0.peak($0.top) + $0.shareUnit }), strength: moment.captions)
+    }
+}

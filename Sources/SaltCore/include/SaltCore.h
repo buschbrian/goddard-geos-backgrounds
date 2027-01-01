@@ -31,6 +31,9 @@ typedef enum {
 // timeValue receives the server's own time coordinate for the field.
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
 
+// Whether a stored field holds only what salt_decode can write: nothing negative, missing or beyond the layer's limit.
+bool salt_field_is_valid(SaltLayer layer, const uint16_t *field);
+
 // By night the globe is dark and more is lighter. By day it is pale and more is darker, like ink.
 typedef enum { SALT_LOOK_NIGHT = 0, SALT_LOOK_DAY, SALT_LOOK_COUNT } SaltLook;
 // Aurora and Ember are one ramp for every layer, so they cannot tell two layers apart.
@@ -65,6 +68,7 @@ typedef struct SaltFrame {
     float radius;             // globe radius in pixels
     float centerLongitude;    // degrees east
     float centerLatitude;     // degrees north
+    float zoom;               // how much closer than the whole globe, within the same disc. 0 means 1
     float saltOpacity;        // 0 to 1
     float mix;                // 0 shows field A, 1 shows field B
     int64_t idA, idB;         // stable identity of each field within its layer, so uploads happen once
@@ -84,8 +88,12 @@ typedef struct SaltFrame {
 // device is an id<MTLDevice>. On failure returns NULL and writes a message.
 SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *error, size_t errorLength);
 void salt_renderer_destroy(SaltRenderer *renderer);
-bool salt_renderer_set_earth(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
-// The city lights alone, which are most of the memory. NULL frees them. Only a night globe with SALT_GLOBE_LIGHTS reads them,
+// How much of each texel is land, 0 to 255, into width times height bytes. Row 0 is 90N, column 0 is 180W.
+// False if the bytes are not a file of tools/land.py.
+bool salt_land_map(const uint8_t *bytes, size_t length, uint32_t width, uint32_t height, uint8_t *out);
+// Land and water from tools/land.py, drawn into a map of this size. False if the bytes are not such a file, and then all is sea.
+bool salt_renderer_set_land(SaltRenderer *renderer, const uint8_t *bytes, size_t length, uint32_t width, uint32_t height);
+// The city lights, which are most of the memory. NULL frees them. Only a night globe with SALT_GLOBE_LIGHTS reads them,
 // so any thread may set them while nothing like that is drawn.
 bool salt_renderer_set_lights(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
 // Country borders from tools/borders.py. False if the bytes are not such a file, and then there are none.

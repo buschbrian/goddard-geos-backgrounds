@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -36,6 +36,8 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     arguments.removeAll { $0 == "--no-places" }
     let showsBorders = !arguments.contains("--no-borders")
     arguments.removeAll { $0 == "--no-borders" }
+    let showsHomeValue = !arguments.contains("--no-home-value")
+    arguments.removeAll { $0 == "--no-home-value" }
     /// Reads "--name a,b" and takes it out of the arguments.
     func list<T: RawRepresentable & Hashable>(_ name: String, _: T.Type) throws -> Set<T> where T.RawValue == String {
         guard let i = arguments.firstIndex(of: name) else { return [] }
@@ -45,7 +47,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         return Set(values)
     }
     let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self),
-                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full)
+                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full, chart: try list("--chart", ChartSubject.self).first ?? .home)
     let density = try list("--cities", CityDensity.self).first ?? .standard
     var own: [Place] = []
     for name in ["--city", "--home"] {
@@ -55,18 +57,29 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         own.append(Place(String(arguments[i + 1][arguments[i + 1].index(after: cut)...]), at.latitude, at.longitude, isHome: name == "--home"))
         arguments.removeSubrange(i...(i + 1))
     }
+    var along: Double?
+    if let i = arguments.firstIndex(of: "--fly") {
+        guard i + 1 < arguments.count, let value = Double(arguments[i + 1]), (0...1).contains(value), !own.isEmpty else { throw SetupError(description: "--fly needs how far along the flight is, from 0 to 1, and a --home or --city to fly to") }
+        along = value
+        arguments.removeSubrange(i...(i + 1))
+    }
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
-        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species))
+        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species), isReadOnly: true)
     }
     let engine = Engine(stores: stores, show: show, includesForecast: forecast)
     if forecast, engine.window?.run == nil { throw SetupError(description: "No forecast run in that folder meets the analysis") }
     engine.seek(phase)
+    if let along {
+        var flight = Flight(to: own.first(where: \.isHome) ?? own[0])
+        flight.seek(along)
+        engine.flight = flight
+    }
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
     let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement)
@@ -74,18 +87,24 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(labels, size: size)
     labels.place(layout)
     labels.update(moment, status: nil)
-    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
+    let home = own.first(where: \.isHome)
+    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style, home: showsPlaces ? home : nil)
     layout.cover(panels, size: size)
     panels.place(layout)
     let statistics = moment.layers.map { engine[$0].statistics }
     if let window = engine.window { statistics.forEach { $0.computeNow(window) } }
-    panels.update(moment, stats: statistics)
+    let homes = moment.layers.map { engine[$0].home }
+    if let home, let window = engine.window { homes.forEach { $0.computeNow(window, at: GridCell(home)) } }
+    panels.update(moment, stats: statistics, homes: homes)
     let overlay = CALayer()
     overlay.frame = CGRect(origin: .zero, size: size)
     let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style, own: own, cities: density)
     layout.cover(cities, size: size)
     cities.place(layout)
     overlay.addSublayer(cities)
+    // Before the events, which make room for it.
+    cities.isHidden = !showsPlaces
+    cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
     var reported: [EventsLayer.Shown] = []
     if let events {
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
@@ -93,14 +112,17 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         names.showsCredit = layout.shows(.sources)
         layout.cover(names, size: size)
         names.place(layout)
-        names.update(moment, at: nil)
+        names.update(moment, at: nil, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
         overlay.addSublayer(names)
         reported = names.shown
     }
-    cities.isHidden = !showsPlaces
-    cities.update(longitude: moment.longitude, events: reported)
+    cities.update(longitude: moment.longitude, view: moment.view, events: reported)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
+    let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(word, size: size)
+    word.update(moment, showsPanels: true)
+    overlay.addSublayer(word)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)
     painter.style = style
     painter.showsBorders = showsBorders

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 using Field = std::vector<uint16_t>;
@@ -50,6 +51,13 @@ static float move(const Field &m, int c, float x, float y) {
     return sample(m, SALT_MOTION_COLUMNS, SALT_MOTION_ROWS, 2, c, x * 0.5f, y * 0.5f);
 }
 
+/// The field's place in time, in steps of three hours, from its file name. -1 if the name is not a time.
+static long stepOf(const char *path) {
+    const char *name = std::strrchr(path, '/');
+    std::tm time{};
+    return strptime(name ? name + 1 : path, "%Y%m%d_%H%M", &time) ? long(timegm(&time) / 10800) : -1;
+}
+
 int main(int count, char **paths) {
     if (count < 3) { fprintf(stderr, "Usage: holdout VARIABLE FIELDS\n"); return 1; }
     int layerNumber = 0;
@@ -58,24 +66,33 @@ int main(int count, char **paths) {
     const SaltLayer layer = SaltLayer(layerNumber);
     if (layer == SALT_LAYER_RAIN) soft = salt_layer_bottom(layer);
     std::vector<Field> fields;
+    std::vector<long> steps;
     for (int i = 2; i < count; ++i) {
         Field f(SALT_CELLS);
         FILE *file = fopen(paths[i], "rb");
         if (!file || fread(f.data(), 2, SALT_CELLS, file) != SALT_CELLS) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
         fclose(file);
+        steps.push_back(stepOf(paths[i]));
+        if (steps.back() < 0 || (steps.size() > 1 && steps.back() <= steps[steps.size() - 2])) { fprintf(stderr, "%s is out of order\n", paths[i]); return 1; }
         fields.push_back(std::move(f));
     }
     if (fields.size() < 3) { fprintf(stderr, "Needs at least three consecutive fields. Run the app first.\n"); return 1; }
 
     const size_t cases = fields.size() - 2;
     std::vector<Field> motion(cases, Field(SALT_MOTION_VALUES));
-    for (size_t k = 0; k < cases; ++k) salt_motion(layer, fields[k].data(), fields[k + 2].data(), motion[k].data());
+    // Three fields in a row, three hours apart. Anything else is no test.
+    auto isWhole = [&](size_t k) { return steps[k + 2] - steps[k] == 2; };
+    size_t tested = 0;
+    for (size_t k = 0; k < cases; ++k) if (isWhole(k)) ++tested, salt_motion(layer, fields[k].data(), fields[k + 2].data(), motion[k].data());
+
+    if (!tested) { fprintf(stderr, "Needs at least three fields in a row\n"); return 1; }
 
     double blendTotal = 0, motionTotal = 0;
     size_t better = 0;
     for (size_t k = 0; k < cases; ++k) {
+        if (!isWhole(k)) continue;
         const Field &a = fields[k], &truth = fields[k + 1], &b = fields[k + 2], &m = motion[k];
-        const Field &before = k >= 2 ? motion[k - 2] : m, &after = k + 2 < cases ? motion[k + 2] : m;
+        const Field &before = k >= 2 && steps[k] - steps[k - 2] == 2 ? motion[k - 2] : m, &after = k + 2 < cases && steps[k + 4] - steps[k + 2] == 2 ? motion[k + 2] : m;
         double blendError = 0, motionError = 0, weight = 0;
         for (int y = 80; y <= 640; y += 2) {   // 70S to 70N
             const double area = std::cos((y * 0.25 - 90) * M_PI / 180);
@@ -98,11 +115,13 @@ int main(int count, char **paths) {
         }
         blendError = std::sqrt(blendError / weight);
         motionError = std::sqrt(motionError / weight);
-        blendTotal += blendError / cases;
-        motionTotal += motionError / cases;
+        blendTotal += blendError / tested;
+        motionTotal += motionError / tested;
         better += motionError < blendError;
     }
-    printf("%zu hidden fields, 70S to 70N, root-mean-square error on the 0 to 1 color scale\n", cases);
+    printf("%zu hidden fields, 70S to 70N, root-mean-square error on the 0 to 1 color scale\n", tested);
+    printf("%.8s to %.8s, %zu left out beside gaps\n", std::strrchr(paths[2], '/') ? std::strrchr(paths[2], '/') + 1 : paths[2],
+           std::strrchr(paths[count - 1], '/') ? std::strrchr(paths[count - 1], '/') + 1 : paths[count - 1], cases - tested);
     printf("Plain blend  %.4f\nWith motion  %.4f  (%.0f%% lower, better in %zu of %zu)\n", blendTotal, motionTotal,
-           100 * (1 - motionTotal / blendTotal), better, cases);
+           100 * (1 - motionTotal / blendTotal), better, tested);
 }

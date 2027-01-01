@@ -8,8 +8,9 @@ struct Sight {
     let center: CGPoint, radius: Double
     private let longitude: (cos: Double, sin: Double), latitude: (cos: Double, sin: Double)
 
-    init(center: CGPoint, radius: Double, longitude: Double, latitude: Double) {
-        (self.center, self.radius) = (center, radius)
+    /// The radius is that of the whole globe. Zoomed, the globe reaches past the disc that shows it.
+    init(center: CGPoint, radius: Double, longitude: Double, latitude: Double, zoom: Double = 1) {
+        (self.center, self.radius) = (center, radius * zoom)
         let o = longitude * .pi / 180, a = latitude * .pi / 180
         self.longitude = (cos(o), sin(o))
         self.latitude = (cos(a), sin(a))
@@ -53,6 +54,7 @@ final class EventsLayer: CALayer {
     /// Every event, those to choose first at the front.
     var events: [NaturalEvent] = [] { didSet { if events != oldValue { isStale = true } } }
     private var last: CFTimeInterval?
+    private var stage = 0
     private let globe = CALayer(), heading: TextLine, credit: TextLine
     private var hasRoom = true
     /// The words beside the globe. The names on it stay.
@@ -102,12 +104,14 @@ final class EventsLayer: CALayer {
         credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
     }
 
+    private var strength = 1.0
     var shown: [Shown] {
-        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity * globe.opacity)) }
+        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity) * strength) }
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8) {
+    /// What is kept is for the name of a city visited, which labels make room for.
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -126,12 +130,18 @@ final class EventsLayer: CALayer {
         }
         // A label never shows without the field it explains.
         let opacity = moment.isWaiting || moment.window == nil ? 0 : min(moment.saltOpacity, moment.captions)
-        globe.opacity = Float(opacity)
+        strength = opacity
+        // On a visit that fades instead of moving, the words beside the globe stay.
+        globe.opacity = Float(opacity * (moment.view?.opacity ?? 1))
         guard opacity > 0, let window = moment.window else { return }
 
         let pair = window.bracket(at: moment.phase)
         let now = pair.a.date.timeIntervalSince1970 + pair.mix * Double(ModelStep.seconds)
-        let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: Double(look.tilt.latitude))
+        let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: moment.view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: moment.view?.zoom ?? 1)
+        // Those that left for a flight or for the city's name may come back after it.
+        let isMoving = moment.view?.isMoving ?? false, next = isMoving ? 1 : kept != nil ? 2 : 0
+        if next != stage { gone.removeAll() }
+        stage = next
 
         for i in held.indices.reversed() {
             let label = held[i]
@@ -143,7 +153,7 @@ final class EventsLayer: CALayer {
         for (i, label) in held.enumerated() {
             var room = CGFloat.infinity
             for other in held[..<i] { room = min(room, Self.gap(label.box, other.box)) }
-            if room < 10 { label.leaving = true }
+            if room < 10 || isMoving || kept.map({ Self.gap(label.box, $0) < 10 }) ?? false { label.leaving = true }
             label.text.opacity *= Float(min(max(room / 5, 0), 1))
             if let elapsed { label.alpha = min(max(label.alpha + elapsed / (label.leaving ? -0.3 : 0.6), 0), 1) } else { label.alpha = label.leaving ? 0 : 1 }
         }
@@ -151,12 +161,12 @@ final class EventsLayer: CALayer {
             gone.insert(held[i].event!.id)
             release(i)
         }
-        for event in wanted {
+        for event in wanted where !isMoving {
             if held.count == Self.most && gone.isEmpty { break }
             guard event.isReadable(secondsPerDay), !held.contains(where: { $0.event!.id == event.id }) else { continue }
             guard let at = spot(event, now, sight) else { gone.remove(event.id); continue }
             // Neighboring fires often share one name, which is worth saying once.
-            guard held.count < Self.most, !gone.contains(event.id),
+            guard held.count < Self.most, !gone.contains(event.id), kept.map({ Self.gap(at.box, $0) >= 24 }) ?? true,
                   !held.contains(where: { $0.event!.name == event.name || Self.gap($0.box, at.box) < 24 }) else { continue }
             hold(event, at, alpha: elapsed == nil ? 1 : 0)
         }

@@ -8,7 +8,8 @@ target_include_directories(geosglobe PUBLIC src)
 target_link_libraries(geosglobe PUBLIC geosdata saltcore Qt6::Quick Qt6::GuiPrivate)
 
 qt_add_resources(geosglobe globe_pictures PREFIX /globe BASE ${CMAKE_CURRENT_SOURCE_DIR}/../Resources FILES
-  ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/black-marble-2016.jpg ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/borders-50m.bin)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/black-marble-2016.jpg ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/borders-50m.bin
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/land-50m.bin)
 
 # Vulkan, and the first versions of OpenGL and OpenGL ES whose shaders can gather.
 set(globe_targets PREFIX /globe GLSL "310es,400" NOHLSL NOMSL)
