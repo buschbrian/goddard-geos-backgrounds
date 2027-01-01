@@ -15,7 +15,9 @@ fail() { echo "$id: $*" >&2; exit 1; }
 # The menu as Omarchy reads it: whole-line comments and trailing commas do not count.
 entries() { perl -0pe 's/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g' -- "$1" | jq -eS 'if type == "object" then . else error("not an object") end' 2>/dev/null; }
 
-without_ours() { awk -v first="$first" -v last="$last" '$0 == first { skip = 1 } !skip { print } $0 == last { skip = 0 }' "$1"; }
+without_ours() {
+  FIRST=$first LAST=$last perl -0pe 's/\n\Q$ENV{FIRST}\E, inline\n.*?\Q$ENV{LAST}\E\n//s; s/^\Q$ENV{FIRST}\E\n.*?\Q$ENV{LAST}\E\n//ms' "$1"
+}
 
 # Everything else in the file must read the same before and after, or the file stays as it is.
 write_menu() {
@@ -29,7 +31,7 @@ write_menu() {
   if [[ $action == on ]]; then
     # Right after the opening brace, where a comma before them is never missing.
     FIRST=$first LAST=$last perl -0pe 'BEGIN { local $/; open my $f, "<", shift @ARGV or die; $ours = <$f> }
-      s/\A((?:\s*\/\/[^\n]*\n|\s)*\{)[ \t]*\n?/$1\n$ENV{FIRST}\n$ours$ENV{LAST}\n/' "$here/menu.jsonc" "$work/plain" >"$work/new"
+      s/\A((?:\s*\/\/[^\n]*\n|\s)*\{)(\n?)/"$1\n$ENV{FIRST}" . ($2 ? "" : ", inline") . "\n$ours$ENV{LAST}\n"/e' "$here/menu.jsonc" "$work/plain" >"$work/new"
     after=$(entries "$work/new") || after=
     [[ $(jq -S "with_entries(select(.key | startswith(\"appearance.background.geos\") | not))" <<<"$after") == \
        $(jq -S "with_entries(select(.key | startswith(\"appearance.background.geos\") | not))" <<<"$before") ]] ||
