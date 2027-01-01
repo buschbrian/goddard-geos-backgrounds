@@ -368,3 +368,35 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
         }
     }
 }
+
+/// Whatever is off, the data, the map and the events are credited once, and the words touch nothing.
+@MainActor @Test func theCreditCannotBeHidden() throws {
+    let report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS", "IRWIN", "JTWC"])
+    try inFolder { folder in
+        for show in [Show.allAerosols, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }, show: show, includesForecast: true)
+            engine.seek(0.95)
+            let moment = engine.advance(to: 0)
+            for size in [screens[0], screens[3], CGSize(width: 1080, height: 1920), CGSize(width: 1024, height: 640)] {
+                for (hidden, swapped, showsPanels) in [([], [], true), ([.sources], [], true), ([.sources], [.bottom], true), ([], [], false), ([], [.bottom], false)] as [(Set<Panel>, Set<Row>, Bool)] {
+                    for (name, layout) in layouts(size, Arrangement(hidden: hidden, swapped: swapped)) {
+                        let root = CALayer(), credit = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout), events = EventsLayer(pixelsPerPoint: 2 * layout.zoom)
+                        root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                        for layer in [credit, events] { layer.frame = root.bounds; root.addSublayer(layer) }
+                        events.events = [report]
+                        events.place(layout)
+                        credit.update(showsPanels: showsPanels)
+                        events.showsPanels = showsPanels
+                        events.update(moment, at: nil)
+                        let all = seen(in: root, drawn: true) + (showsPanels ? written(engine, layout, size: size) : [])
+                        let what = "\(show) \(name) without \(hidden), swapped \(swapped), panels \(showsPanels)"
+                        #expect(all.count { $0.text.hasPrefix("GEOS-FP: NASA Goddard") } == 1, "\(what)")
+                        #expect(all.count { $0.text == (show == .together ? "Events: NASA EONET reports, approximate" : "Events: GDACS, IRWIN, JTWC via NASA EONET") } == 1, "\(what)")
+                        let found = problems(all, layout, size: size)
+                        #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                    }
+                }
+            }
+        }
+    }
+}

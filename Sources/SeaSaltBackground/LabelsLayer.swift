@@ -92,10 +92,10 @@ extension Species {
     }
 }
 
-/// The date timeline and credit, and the color scale where there is no legend beside the globe.
+/// The date timeline and the full credit, and the color scale where there is no legend beside the globe.
 final class LabelsLayer: CALayer {
     /// The date is here only where no panel has it. With panels the line says how long the timeline is.
-    private var date, span, first, last, credit, note, percent: TextLine!
+    private var date, span, first, last, note, percent: TextLine!
     private let sources = CALayer()
     /// The timeline with its words, and the color scale where there is no legend beside the globe.
     private let dates = CALayer(), key = CALayer()
@@ -126,7 +126,7 @@ final class LabelsLayer: CALayer {
     private let pixelsPerPoint: CGFloat, look: Style
     private var theme: Theme { look.theme }
     /// Coastlines, borders and city places are Natural Earth's over the lights too.
-    private static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
+    static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
     private static let estimate = "Model output. Between fields it is an estimate."
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
@@ -144,7 +144,7 @@ final class LabelsLayer: CALayer {
             TextLine(size: size, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: look.theme)
         }
         (date, span, percent, run) = (text(17, .medium, 1), text(14, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
-        (first, last, markDate, note, credit) = (text(), text(), text(), text(), text())
+        (first, last, markDate, note) = (text(), text(), text(), text())
         banner = text(30, .medium)
         (title, unit, scaleNote) = (text(14, .medium, 1), text(), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
@@ -153,7 +153,7 @@ final class LabelsLayer: CALayer {
         [dates, key].forEach(addSublayer)
         for t in [date, span, percent, run, first, last, markDate, note] { dates.addSublayer(t!) }
         for t in [title, unit, scaleNote] + barNames { key.addSublayer(t!) }
-        for t in [credit, banner] { addSublayer(t!) }
+        addSublayer(banner)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
         banner.isHidden = true
@@ -266,9 +266,7 @@ final class LabelsLayer: CALayer {
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
         note.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine, edge: layout.isOnLeft(l) ? .left : .right)
-        credit.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine - 16, edge: layout.isOnLeft(l) ? .left : .right)
-        credit.isHidden = layout.sources != nil
-        sources.isHidden = layout.sources == nil || !layout.shows(.sources)
+        sources.isHidden = !layout.hasFullCredit
         if let s = layout.sources {
             sources.frame = s.snapped(to: pixelsPerPoint)
             for (i, line) in (sources.sublayers ?? []).enumerated() { (line as? TextLine)?.put(at: layout.isOnLeft(s), of: s.width, baseline: Layout.lowerLine(i)) }
@@ -370,7 +368,6 @@ final class LabelsLayer: CALayer {
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
-            credit.say("GEOS-FP: NASA Goddard · \(Self.earthCredit(look))")
             let isBeside = moment.isWaiting && layout?.flanks != nil
             tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : Self.estimate)
         }
