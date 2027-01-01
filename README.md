@@ -110,7 +110,7 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 | Subjects, and what is drawn over any layer | `Subject.swift` |
 | Menu, About window and icon | `App.swift`, `Menu.swift`, `About.swift`, `Icon.swift`, `tools/icon.sh` |
 
-The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second. On power a screen of 120 Hz or more gets every frame it can show, such as 120 or 144, and on battery too if Smoothest Motion on Battery is on under Playback. The slowest speed gets 30, and Low Power Mode 30 or 15. It stops while windows cover the desktop.
+The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second. On power a screen of 120 Hz or more gets every frame it can show, such as 120 or 144, and on battery too if Smoothest Motion on Battery is on under Playback. The slowest speed gets 30, and Low Power Mode 30 or 15. It stops while windows cover the desktop. The glass over VS Code is drawn for as long as it can be seen, even then: 60 frames a second at most, 30 on battery without Smoothest Motion or at the slowest speed, and 15 in Low Power Mode.
 
 `./test.sh` runs the tests on the optimized build. Swift 6.4.4 has an optimizer bug that debug builds hide.
 
