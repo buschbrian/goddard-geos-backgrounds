@@ -3,7 +3,9 @@
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 static constexpr double fine = 16;
 
@@ -44,18 +46,51 @@ template <class Body> static QImage picture(double width, double height, double 
     return image;
 }
 
+/// A disc of `radius` pixels around every pixel of the words, in the rim's color. Stroking their outlines looks the
+/// same but takes several milliseconds a name, which a frame does not have.
+static void spread(const QImage &words, double radius, const QColor &color, QImage &onto)
+{
+    struct Tap { int x, y, weight; };
+    std::vector<Tap> disc;
+    const int reach = int(std::ceil(radius));
+    for (int y = -reach; y <= reach; ++y)
+        for (int x = -reach; x <= reach; ++x)
+            if (const double w = std::min(radius + 0.5 - std::hypot(x, y), 1.0); w > 0) disc.push_back({x, y, int(w * 256)});
+    std::vector<uchar> cover(size_t(onto.width()) * onto.height());
+    for (int y = 0; y < words.height(); ++y)
+        for (int x = 0; x < words.width(); ++x) {
+            const int a = qAlpha(words.pixel(x, y));
+            if (!a) continue;
+            for (const Tap &tap : disc) {
+                const int i = x + tap.x, j = y + tap.y;
+                if (i < 0 || j < 0 || i >= onto.width() || j >= onto.height()) continue;
+                uchar &at = cover[size_t(j) * onto.width() + i];
+                at = std::max(at, uchar(a * tap.weight >> 8));
+            }
+        }
+    for (int y = 0; y < onto.height(); ++y) {
+        uchar *row = onto.scanLine(y);
+        for (int x = 0; x < onto.width(); ++x) {
+            const float a = color.alphaF() * cover[size_t(y) * onto.width() + x] / 255.f;
+            const float rgba[] = {color.redF() * a, color.greenF() * a, color.blueF() * a, a};
+            for (int c = 0; c < 4; ++c) row[4 * x + c] = uchar(std::lround(rgba[c] * 255));
+        }
+    }
+}
+
 QImage NameArt::name(const QString &name, const Look &look, double pixelsPerPoint) const
 {
     const double w = width(name) + 2 * halo, h = lineHeight + 2 * halo;
-    return picture(w, h, pixelsPerPoint, [&](QPainter &p) {
-        // From the bottom of the picture, which may be a fraction of a pixel taller than asked.
-        const double baseline = std::ceil(h * pixelsPerPoint) / pixelsPerPoint - halo - descent;
-        QPainterPath letters;
-        letters.addText(0, 0, font, name);
-        const QPainterPath path = QTransform(1 / fine, 0, 0, 1 / fine, halo, baseline).map(letters);
-        p.strokePath(path, QPen(rim(look), 2 * halo, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
-        p.fillPath(path, look.ink(1));
-    });
+    // From the bottom of the picture, which may be a fraction of a pixel taller than asked.
+    const double baseline = std::ceil(h * pixelsPerPoint) / pixelsPerPoint - halo - descent;
+    QPainterPath letters;
+    letters.addText(0, 0, font, name);
+    const QPainterPath path = QTransform(1 / fine, 0, 0, 1 / fine, halo, baseline).map(letters);
+    const QImage words = picture(w, h, pixelsPerPoint, [&](QPainter &p) { p.fillPath(path, look.ink(1)); });
+    QImage out(words.size(), words.format());
+    spread(words, halo * pixelsPerPoint, rim(look), out);
+    QPainter(&out).drawImage(0, 0, words);
+    return out;
 }
 
 QImage NameArt::line(const QString &text, const QColor &color, double pixelsPerPoint) const
