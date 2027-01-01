@@ -1,0 +1,20 @@
+#pragma once
+// What one screen draws this frame. The window sets it once a frame, and every QML item on the screen reads it.
+#include "Engine.h"
+#include "Look.h"
+#include <QPointF>
+#include <QRectF>
+#include <QSizeF>
+
+struct ScreenState {
+    Engine *engine = nullptr;
+    Moment moment;
+    Look look;
+    QSizeF size;              // of the screen, in logical pixels
+    QRectF free;              // not covered by bars, in logical pixels from the top left
+    double scale = 1;         // device pixels to a logical one
+    QPointF center;           // of the globe, logical pixels from the top left. From Layout
+    double radius = 0;        // logical pixels. From Layout
+    bool showsBorders = true, showsPlaces = true, showsPanels = true;
+    std::optional<QString> status;
+};

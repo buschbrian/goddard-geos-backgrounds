@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.24)
+project(goddard-geos-backgrounds VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_compile_options(-Wall -Wextra)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Network Qml Quick QuickPrivate ShaderTools Test)
+find_package(LayerShellQt REQUIRED)
+qt_standard_project_setup(REQUIRES 6.8)
+
+# The same C++ as the Mac app: decoding, colors, motion and statistics.
+add_library(saltcore STATIC
+  ../Sources/SaltCore/Field.cpp ../Sources/SaltCore/Layers.cpp ../Sources/SaltCore/Motion.cpp ../Sources/SaltCore/Stats.cpp)
+target_include_directories(saltcore PUBLIC ../Sources/SaltCore/include ../Sources/SaltCore)
+
+enable_testing()
+# Each part lists its own files, so that parts can be worked on side by side.
+include(cmake/data.cmake)      # library geosdata: fields, downloads, loop timing. Qt Core and Network only
+include(cmake/globe.cmake)     # library geosglobe: the renderer and the GlobeItem QML type
+include(cmake/screen.cmake)    # library geosscreen: layout, panels, labels, legend
+include(cmake/overlays.cmake)  # library geosoverlays: city names, storms and wildfires
+include(cmake/app.cmake)       # the program: windows, settings, commands, stills
+include(cmake/packaging.cmake)

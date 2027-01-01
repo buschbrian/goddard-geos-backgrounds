@@ -112,7 +112,7 @@ struct Blur {
 Grid load(const uint16_t *half, float top) {
     Grid g(SALT_COLUMNS, SALT_ROWS);
     for (size_t i = 0; i < SALT_CELLS; ++i) {
-        __fp16 value;
+        SaltHalf value;
         std::memcpy(&value, half + i, 2);
         g.v[i] = std::sqrt(std::min(float(value), top) * 2.0f / top);
     }
@@ -195,7 +195,7 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
         const float latitude = std::abs(y * 0.5f - 90.0f);
         const float keep = std::clamp((86.0f - latitude) / 8.0f, 0.0f, 1.0f);
         for (int x = 0; x < u.w; ++x) {
-            const __fp16 out[2] = {__fp16(2 * keep * u.row(y)[x]), __fp16(2 * keep * v.row(y)[x])};
+            const SaltHalf out[2] = {SaltHalf(2 * keep * u.row(y)[x]), SaltHalf(2 * keep * v.row(y)[x])};
             std::memcpy(motionOut + 2 * (size_t(y) * u.w + x), out, 4);
         }
     }

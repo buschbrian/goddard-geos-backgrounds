@@ -3,6 +3,13 @@
 
 #include <cmath>
 
+// A 16-bit float. Clang on Apple silicon and GCC or Clang elsewhere have different names for it.
+#ifdef __APPLE__
+using SaltHalf = __fp16;
+#else
+using SaltHalf = _Float16;
+#endif
+
 // One sRGB channel to linear light.
 inline float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 

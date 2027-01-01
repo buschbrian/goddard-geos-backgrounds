@@ -283,12 +283,12 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
     for (int palette = 0; palette < SALT_PALETTE_COUNT; ++palette)
     for (int layer = 0; layer < SALT_LAYER_COUNT; ++layer) {
         // 32-bit float textures cannot be filtered on every GPU, so store halves.
-        std::array<__fp16, 512 * 4> halves;
+        std::array<SaltHalf, 512 * 4> halves;
         for (int i = 0; i < 512; ++i) {
             const float t = i / 511.0f;
             float c[4];
             salt_color({SaltLook(look), SaltPalette(palette)}, SaltLayer(layer), salt_scale_value(SaltLayer(layer), t), c);
-            for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<__fp16>(k < 3 ? toLinear(c[k]) : c[k]);
+            for (int k = 0; k < 4; ++k) halves[size_t(i * 4 + k)] = static_cast<SaltHalf>(k < 3 ? toLinear(c[k]) : c[k]);
         }
         auto &ramp = r->ramps[look][palette][layer];
         ramp = r->makeTexture(MTL::PixelFormatRGBA16Float, 512, 1, false);
