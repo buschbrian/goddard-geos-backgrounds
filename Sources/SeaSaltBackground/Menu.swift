@@ -133,10 +133,10 @@ struct MenuContents {
         return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
     }
 
-    /// Why the sun of the time shown is not drawn now, for the end of its line.
-    private var sunNote: String {
+    /// Why the sun of the time shown is not drawn now, to stand under its line.
+    private var sunNote: String? {
         let isDrawn = Daylight.shown.time(shown: .now, now: .now, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, reducesMotion: engine.cutsFlights) != nil
-        return isDrawn ? "" : engine.cutsFlights ? " (not with Reduce Motion)" : " (not at Fast speed)"
+        return isDrawn ? nil : engine.cutsFlights ? "Not drawn with Reduce Motion" : "Not drawn at the Fast speed"
     }
 
     static func removalQuestion(_ species: Species, bytes: Int) -> (title: String, text: String) {
@@ -198,7 +198,7 @@ struct MenuContents {
                 return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
             }
             + [heading("Day and Night")] + Daylight.allCases.enumerated().map { i, one in
-                let row = item(one.name + (one == .shown ? sunNote : ""), style.theme == .day ? nil : #selector(App.setDaylight), on: engine.daylight == one, tag: i)
+                let row = item(one.name, style.theme == .day ? nil : #selector(App.setDaylight), on: engine.daylight == one, tag: i, under: one == .shown ? sunNote : nil)
                 if style.theme == .day { row.toolTip = "The Day theme is sunlit all round" }
                 return row
             }
