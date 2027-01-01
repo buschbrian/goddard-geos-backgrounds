@@ -90,7 +90,7 @@ private func layouts(_ size: CGSize) -> [(name: String, layout: Layout)] {
 /// The rules every screen keeps.
 private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String] {
     var out: [String] = []
-    let left = layout.timeline.minX, right = layout.scale.maxX, near: CGFloat = 0.6
+    let left = (layout.sources ?? layout.timeline).minX, right = layout.scale.maxX, near: CGFloat = 0.6
     let middle = layout.center.x / layout.zoom, column = layout.scale.minX
     for t in all {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
@@ -109,8 +109,9 @@ private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String]
     for (i, a) in all.enumerated() {
         for b in all[(i + 1)...] {
             // Lines that nearly share a baseline share it, in one row and across the globe.
-            let apart = abs(a.baseline - b.baseline)
-            if apart > near && apart < 5 { out.append("baselines \(apart) apart: \(a) and \(b)") }
+            // Ticks stand where their values are.
+            let apart = abs(a.baseline - b.baseline), isTick = [a, b].contains { $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil && $0.size == 12 }
+            if !isTick, apart > near && apart < 5 { out.append("baselines \(apart) apart: \(a) and \(b)") }
             if a.ink.insetBy(dx: -4, dy: -1).intersects(b.ink) { out.append("too close: \(a) and \(b)") }
         }
     }
@@ -141,14 +142,16 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                     // Title with title, and sources with how it is made.
                     let titles = all.filter { $0.size == 28 }.map(\.baseline)
                     #expect(titles.count == 2 && abs(titles[0] - titles[1]) < 0.6, "\(show) \(name)")
-                    #expect(abs(baseline(all, "SOURCES")! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
-                    if show != .together {
-                        let date = try #require(all.first { $0.text.wholeMatch(of: #/\d+ \w+ 2026.*UTC/#) != nil })
-                        #expect(abs(date.baseline - baseline(all, String(show.species[0].title.prefix(12)))!) < 0.6, "\(show) \(name)")
+                    // Beside the globe there is one legend, and how it is made is above the sources, level with the chart's heading.
+                    let isWide = layout.flanks != nil, other = isWide ? "GLOBAL MEAN" : "SOURCES"
+                    #expect(abs(baseline(all, other)! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
+                    #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && !all.contains { $0.text == "dimensionless" } || !isWide, "\(show) \(name)")
+                    #expect(all.contains { $0.size == 28 && $0.text.wholeMatch(of: #/\d+ \w+ 2026/#) != nil } && all.contains { $0.text.hasSuffix(" UTC") }, "\(show) \(name)")
+                    if show != .together, !isWide {
+                        #expect(abs(baseline(all, "30 days")! - baseline(all, String(show.species[0].title.prefix(12)))!) < 0.6, "\(show) \(name)")
                     }
-                    #expect(!all.contains { $0.text.contains("This field") })
                     // The right side is the left side mirrored: its headings and sentences end at the edge of the screen.
-                    let mirrored = show.species[0].method + ["HOW IT IS MADE", "Over these 3 hours", "At the time shown", "Computed by"] + (show == .together ? [] : ["THE NUMBERS"])
+                    let mirrored = (isWide ? ["Model output", "Global mean"] : show.species[0].method + ["HOW IT IS MADE"]) + ["Average over", "Values at", "Numbers computed"]
                     for t in all where mirrored.contains(where: t.text.hasPrefix) { #expect(abs(t.ink.maxX - layout.scale.maxX) < 0.6, "\(show) \(name): \(t)") }
                 }
             }
@@ -156,16 +159,16 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
     }
 }
 
-@MainActor @Test func tickLabelsAreUnderTheirTicks() throws {
+@MainActor @Test func tickLabelsAreBesideTheirColors() throws {
     try inFolder { folder in
         for species in [Species.salt, .carbon, .vapor, .rain] {
             let engine = Engine(stores: [try store(species, in: folder)], show: Show(rawValue: species.rawValue)!)
             engine.seek(0.5)
-            let size = screens[3], layout = layouts(size)[0].layout, bar = layout.scale, all = written(engine, layout, size: size)
+            let size = screens[3], layout = layouts(size)[0].layout, bar = Layout.legend, foot = layout.flanks!.left.minY + bar.lowerBound, all = written(engine, layout, size: size)
             for tick in species.ticks.dropFirst().dropLast() {
-                let words = String(format: "%g", tick), x = bar.minX + bar.width * CGFloat(salt_scale_position(species.core, tick))
-                let found = all.filter { $0.text == words && $0.baseline < bar.maxY }
-                #expect(found.count == 1 && abs(found[0].ink.midX - x) < 0.6, "\(species) \(words)")
+                let words = String(format: "%g", tick), y = foot + (bar.upperBound - bar.lowerBound) * CGFloat(salt_scale_position(species.core, tick))
+                let found = all.filter { $0.text == words && $0.size == 12 }
+                #expect(found.count == 1 && abs(found[0].ink.midY - y) < 1, "\(species) \(words)")
             }
         }
     }
@@ -185,7 +188,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(what), \(show) \(name):\n\(found.joined(separator: "\n"))")
                         for words in says { #expect(all.contains { $0.text.hasPrefix(words) }, "\(what), \(show) \(name): \(words)") }
                     }
-                    check("forecast", written(forecast, layout, size: size), says: ["Forecast, run started ", "Experimental"])
+                    check("forecast", written(forecast, layout, size: size), says: ["Forecast, ", layout.flanks == nil ? "Forecast, run started " : "Run started ", "Experimental"])
                     let error = "NASA's server sent no usable data. Trying again soon", of = show == .together ? "salt and dust" : "sulfate and nitrate"
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1)

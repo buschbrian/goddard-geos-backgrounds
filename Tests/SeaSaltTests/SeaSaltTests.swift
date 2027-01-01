@@ -226,7 +226,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         #expect((l.flanks != nil) == (hasPanels && size.width > size.height), "\(size)")
         #expect(l.zoom >= 0.849 && l.zoom <= 1.601)
         for bars in 1...2 {
-            let all = [l.timeline, l.scale(bars: bars), l.sources, l.data, l.statistics, l.method, l.flanks?.left, l.flanks?.right].compactMap { $0 }
+            let all = [l.timeline, l.flanks == nil ? l.scale(bars: bars) : nil, l.chart, l.sources, l.data, l.statistics, l.method, l.flanks?.left, l.flanks?.right].compactMap { $0 }
             for (i, label) in all.enumerated() {
                 let r = l.onScreen(label)
                 let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
@@ -1751,7 +1751,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             return Int(p[o + 2]) - Int(p[o])
         }
         #expect(warmth(0) > 30 && warmth(1) < -30, "\(theme) globe \(warmth(0)) \(warmth(1))")
-        let key = try #require(PanelsLayer.keyPicture(look)), q = [UInt8](key.dataProvider!.data! as Data), n = key.width
+        let key = try #require(PanelsLayer.legendPicture(look, [.salt, .dust])), q = [UInt8](key.dataProvider!.data! as Data), n = key.width
         func inKey(_ s: Float, _ d: Float) -> Int {
             let x = Int(cbrt(s) * Float(n - 1)), y = n - 1 - Int(cbrt(d) * Float(n - 1)), o = (y * n + x) * 4
             return Int(q[o]) - Int(q[o + 2])

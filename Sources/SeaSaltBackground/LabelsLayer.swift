@@ -4,6 +4,8 @@ import SaltCore
 /// One line of text, placed by what is seen: the baseline, and the edge of the first or last glyph.
 /// The frame of a text layer has empty space beside the glyphs, more for larger text, so frames in line do not look in line.
 final class TextLine: CATextLayer {
+    /// For the notes under the numbers and the timeline.
+    static let quiet: CGFloat = 0.72
     private var face = NSFont.systemFont(ofSize: 11)
     private var x: CGFloat = 0, baseline: CGFloat = 0, edge = CATextLayerAlignmentMode.left
 
@@ -85,9 +87,10 @@ extension Species {
     }
 }
 
-/// The date timeline, color scale and credit.
+/// The date timeline and credit, and the color scale where there is no legend beside the globe.
 final class LabelsLayer: CALayer {
-    private var date, first, last, credit, note, percent: TextLine!
+    /// The date is here only where no panel has it. With panels the line says how long the timeline is.
+    private var date, span, first, last, credit, note, percent: TextLine!
     private let sources = CALayer()
     /// During a first load, beside the globe, where the main number will be.
     private let loading = CALayer()
@@ -110,6 +113,7 @@ final class LabelsLayer: CALayer {
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
     private var timeline = CGRect.zero
     private var layout: Layout?
+    private var hasLegend: Bool { layout?.flanks != nil }
     private var species: [Species] = []
     private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat, look: Style
@@ -120,8 +124,8 @@ final class LabelsLayer: CALayer {
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
-        "GEOS-FP: Global Modeling and Assimilation",
-        "Office, NASA Goddard Space Flight Center",
+        "GEOS-FP: NASA Goddard Space Flight Center,",
+        "Global Modeling and Assimilation Office",
         "\(earthCredit(look)): NASA Earth Observatory, Black Marble",
         "This app is not made or endorsed by NASA",
     ] }
@@ -132,14 +136,14 @@ final class LabelsLayer: CALayer {
         func text(_ size: CGFloat = Layout.text, _ weight: NSFont.Weight = .regular, _ alpha: CGFloat = 0.9) -> TextLine {
             TextLine(size: size, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: look.theme)
         }
-        (date, percent, run) = (text(17, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
+        (date, span, percent, run) = (text(17, .medium, 1), text(14, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
         (first, last, markDate, note, credit) = (text(), text(), text(), text(), text())
         banner = text(30, .medium)
         (title, unit, scaleNote) = (text(14, .medium, 1), text(), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
-        (loadingName, loadingPercent) = (text(14, .medium), text(62, .semibold, 1))
+        (loadingName, loadingPercent) = (text(14, .medium), text(62, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
-        for t in [date, percent, run, first, last, markDate, note, credit, banner, title, unit, scaleNote] { addSublayer(t!) }
+        for t in [date, span, percent, run, first, last, markDate, note, credit, banner, title, unit, scaleNote] { addSublayer(t!) }
         barNames.forEach(addSublayer)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
@@ -195,8 +199,6 @@ final class LabelsLayer: CALayer {
         knob.backgroundColor = end
         knobColor = end
         for i in bars.indices {
-            bars[i].isHidden = i >= species.count
-            barNames[i].isHidden = !isShared
             if i < species.count { barNames[i].say(species[i].name) }
         }
 
@@ -242,22 +244,27 @@ final class LabelsLayer: CALayer {
         let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
         date.put(x: l.minX, baseline: l.minY + Layout.titleLine)
-        percent.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right)
-        run.put(x: l.minX, baseline: l.minY + Layout.titleLine + Layout.line)
+        span.put(x: l.minX, baseline: l.minY + Layout.titleLine)
+        // Under the chart there is no room above the line, and the panel names the run.
+        percent.put(x: hasLegend ? l.midX : l.maxX, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : .right)
+        run.isHidden = hasLegend
+        run.put(x: l.minX, baseline: l.minY + Layout.titleLine + (layout.statistics == nil ? Layout.line : 0))
+        for part in [title!, unit!, scaleNote!] + ticks.flatMap({ [$0.line, $0.text] }) { part.isHidden = hasLegend }
+        for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (hasLegend || i >= species.count, hasLegend || species.count < 2) }
         divide()
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
-        note.put(x: l.minX, baseline: l.minY + Layout.noteLine)
+        note.put(x: hasLegend ? l.maxX : l.minX, baseline: l.minY + Layout.noteLine, edge: hasLegend ? .right : .left)
         credit.put(x: l.minX, baseline: l.minY + Layout.noteLine - 16)
         credit.isHidden = layout.sources != nil
         sources.isHidden = layout.sources == nil
         if let s = layout.sources { sources.frame = s.snapped(to: pixelsPerPoint) }
-        if let side = layout.flanks?.left {
+        if let side = layout.flanks?.right {
             loading.frame = side.snapped(to: pixelsPerPoint)
-            let y = Layout.sideLines(1)
-            loadingName.put(x: 0, baseline: y.label)
-            loadingPercent.put(x: 0, baseline: y.first)
-            for (i, line) in loadingCount.enumerated() { line.put(x: 0, baseline: y.first - 26 - CGFloat(i) * Layout.line) }
+            let y = Layout.sideLines[0]
+            loadingName.put(x: side.width, baseline: y.label, edge: .right)
+            loadingPercent.put(x: side.width, baseline: y.number, edge: .right)
+            for (i, line) in loadingCount.enumerated() { line.put(x: side.width, baseline: y.number - 26 - CGFloat(i) * Layout.line, edge: .right) }
         }
         // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
         needsBanner = layout.method == nil
@@ -336,7 +343,9 @@ final class LabelsLayer: CALayer {
         // Dates are formatted only when something they say has changed, not on every frame.
         if words != written {
             written = words
-            date.say(moment.label ?? "Waiting for NASA data")
+            let hasPanels = layout?.statistics != nil
+            date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
+            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
             run.say(moment.run.map { "Forecast, run started \($0.label)" } ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
@@ -365,7 +374,7 @@ final class LabelsLayer: CALayer {
         let share = here.map { "\($0 * 100 / FieldWindow.count)%" } ?? "", count = here.map { "\($0) of \(FieldWindow.count) fields" } ?? ""
         percent.say(beside || here == nil ? "" : share)
         note.say(beside || here == nil ? usual : problem ?? "Loading \(name.lowercased()), \(count)")
-        note.foregroundColor = theme.ink(beside || here == nil ? 0.9 : 1)
+        note.foregroundColor = theme.ink(beside || here == nil ? TextLine.quiet : 1)
         guard beside else { return }
         loadingName.say(problem == nil ? "Loading \(name.lowercased())" : "\(name) so far")
         loadingPercent.say(share)

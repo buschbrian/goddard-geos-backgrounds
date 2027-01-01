@@ -411,8 +411,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 }
 
 @Test func aSlowLineHasTimeForEveryField() {
-    // Six carbon fields of 10 MB each, at 1 megabit a second.
-    #expect(NASAFeed.session.configuration.timeoutIntervalForResource * 1_000_000 / 8 > 6 * 10_000_000)
+    // Every carbon field asked for at once, of 10 MB each, at 1 megabit a second.
+    #expect(NASAFeed.session.configuration.timeoutIntervalForResource * 1_000_000 / 8 > Double(NASAFeed.atOnce) * 10_000_000)
 }
 
 /// Salt and dust together, both empty: a field missing from one hides both, so the same times come first for each.
@@ -601,8 +601,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
         updater.start()
         for _ in 0..<4000 where rests.last.map({ $0.seconds == 0 }) ?? true { try await Task.sleep(for: .milliseconds(5)) }
-        // Cut short many times, each time checked again at once, and only idle when all is here.
-        #expect(rests.count > 3 && rests.dropLast().allSatisfy { $0.seconds == 0 && $0.dust < 240 }, "\(rests)")
+        // Cut short many times, each time checked again at once, and only idle when all is here. The last cut may come with the last field.
+        #expect(rests.count > 3 && rests.dropLast().allSatisfy { $0.seconds == 0 } && rests.dropLast(2).allSatisfy { $0.dust < 240 }, "\(rests)")
         #expect(rests.last!.seconds >= 60 && rests.last!.dust == 240)
         #expect(zip(rests, rests.dropFirst()).allSatisfy { $0.dust < $1.dust || $1.dust == 240 }, "each pass gets somewhere")
     }

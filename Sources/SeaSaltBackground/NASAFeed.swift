@@ -58,7 +58,7 @@ struct NASAFeed {
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 90
-        // Six carbon fields at once on a slow line. A connection that sends nothing ends after 90 seconds anyway.
+        // Ten carbon fields at once on a slow line. A connection that sends nothing ends after 90 seconds anyway.
         c.timeoutIntervalForResource = 900
         c.httpMaximumConnectionsPerHost = atOnce
         // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.

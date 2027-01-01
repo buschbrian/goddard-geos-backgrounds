@@ -59,6 +59,14 @@ enum Species: String, CaseIterable, Sendable {
         default: "Fixed square-root scale, optical depth at 550 nm"
         }
     }
+    /// What the legend beside the globe measures, and its kind of scale.
+    var legend: (measure: String, note: String) {
+        switch self {
+        case .vapor: ("kg per m²", "Linear scale, clear below \(String(format: "%g", bottom))")
+        case .rain: ("mm per hour", "Log scale, clear below \(String(format: "%g", bottom))")
+        default: ("Optical depth at 550 nm", "Square-root scale")
+        }
+    }
     /// The variable, wavelength or units, and cadence lines of the data panel.
     var variableNote: String {
         let parts = variable.uppercased().split(separator: ",")

@@ -16,13 +16,13 @@ struct Layout {
     static let track: CGFloat = 44
     /// Baselines of the sources and of how it is made, up from their bottom. The heading is line 0.
     static func lowerLine(_ i: Int) -> CGFloat { i == 0 ? 79 : 58 - CGFloat(i - 1) * line }
-    /// Baselines of the upper corners, up from their bottom. The large title is line 0 and the heading line 1. Below a heading or a rule there is a little more room.
-    static func upperLine(_ i: Int, ruleAfter rule: Int) -> CGFloat { panelHeight - ([21, 49][min(i, 1)] + CGFloat(max(i - 1, 0)) * line + (i > 1 ? 3 : 0) + (i > rule ? 8 : 0)) }
-    static let panelHeight: CGFloat = 226
-    /// Baselines beside the globe: a label over one number, in the middle, or over two.
-    static func sideLines(_ numbers: Int) -> (label: CGFloat, first: CGFloat) { numbers > 1 ? (143, 84) : (113, 54) }
-    static let sideStep: CGFloat = 60
-    static let side = CGSize(width: 224, height: 160)
+    /// Baselines of the upper corners, up from their bottom. The large title is line 0. Below a rule there is a little more room.
+    static func upperLine(_ i: Int, ruleAfter rule: Int) -> CGFloat { panelHeight - ([21, 48][min(i, 1)] + CGFloat(max(i - 1, 0)) * line + (i > rule ? 8 : 0)) }
+    static let panelHeight: CGFloat = 205
+    /// Beside the globe: a label over the legend on the left and over each of two numbers on the right. The legend is as tall as the numbers.
+    static let side = CGSize(width: 224, height: 214)
+    static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 141), (94, 35)]
+    static let legend: ClosedRange<CGFloat> = 35...185
 
     let center: CGPoint
     let radius: CGFloat
@@ -33,10 +33,13 @@ struct Layout {
     let timeline: CGRect
     let scale: CGRect
     /// The full credit and the three panels. Nil where the corners beside the globe are too small.
+    /// With room beside the globe the left says what is shown and the right says when and how much: the timeline is then on the
+    /// right under the chart of the same days, how it is made is above the sources, and the legend beside the globe replaces the scale.
     let sources: CGRect?
     let data: CGRect?
     let statistics: CGRect?
     let method: CGRect?
+    let chart: CGRect?
     /// Beside the middle of the globe, at the edges of the screen, where there is room.
     let flanks: (left: CGRect, right: CGRect)?
 
@@ -81,8 +84,8 @@ struct Layout {
             let timeline = CGRect(x: left, y: y, width: w, height: Self.labelHeight)
             let scale = CGRect(x: right, y: y, width: w, height: Self.labelHeight)
             return (timeline, scale,
-                    CGRect(x: left, y: timeline.maxY + 24, width: w, height: 90),
-                    CGRect(x: right, y: scale.maxY + 24, width: w, height: 90),
+                    CGRect(x: left, y: timeline.maxY + 34, width: w, height: 90),
+                    CGRect(x: right, y: scale.maxY + 34, width: w, height: 90),
                     CGRect(x: left, y: top - Self.panelHeight, width: w, height: Self.panelHeight),
                     CGRect(x: right, y: top - Self.panelHeight, width: w, height: Self.panelHeight))
         }
@@ -112,11 +115,17 @@ struct Layout {
         if best == nil { area = whole }
         zoom = best ?? 1
         let c = corners(zoom)
-        (timeline, scale) = (c.timeline, c.scale)
+        flanks = best == nil ? nil : sides(zoom)
+        scale = c.scale
+        timeline = flanks == nil ? c.timeline : c.scale
         if best != nil {
-            (sources, data, statistics, method) = (c.sources, c.data, c.statistics, c.method)
+            (data, statistics) = (c.data, c.statistics)
+            sources = flanks == nil ? c.sources : CGRect(origin: c.timeline.origin, size: c.sources.size)
+            method = flanks == nil ? c.method : sources!.offsetBy(dx: 0, dy: 106)
+            // Its heading is level with the heading across the globe. The lines reach down to the timeline.
+            chart = flanks == nil ? nil : CGRect(origin: CGPoint(x: c.scale.minX, y: method!.minY), size: method!.size)
         } else {
-            (sources, data, statistics, method) = (nil, nil, nil, nil)
+            (sources, data, statistics, method, chart) = (nil, nil, nil, nil, nil)
             // On screens too narrow for labels beside the globe, lift it above them.
             if !clears([c.timeline, Self.taller(c.scale, 2)], 1) {
                 let strip = Self.labelHeight + 24
@@ -126,6 +135,5 @@ struct Layout {
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
-        flanks = best == nil ? nil : sides(zoom)
     }
 }

@@ -92,13 +92,14 @@ final class EventsLayer: CALayer {
     func place(_ layout: Layout) {
         center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
         radius = layout.radius / layout.zoom
-        // A block like the sources and above them, or one line above the date where they have no room.
-        let x = layout.timeline.minX, y = layout.sources.map { $0.maxY + 18 } ?? layout.timeline.maxY + 18
+        // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
+        let isLine = layout.flanks != nil || layout.sources == nil
+        let x = layout.sources?.minX ?? layout.timeline.minX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
         credit.put(x: x, baseline: y)
         heading.put(x: x, baseline: y + 21)
-        hasRoom = layout.sources != nil
+        hasRoom = !isLine
         heading.isHidden = !hasRoom || !showsCredit
-        credit.say(!hasRoom ? "Events: reports listed by NASA EONET, approximate" : "Reports listed by NASA EONET, approximate")
+        credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
     }
 
     var shown: [Shown] {

@@ -31,6 +31,11 @@ struct ModelStep: Hashable, Comparable, Strideable {
         let hour = (index * Self.seconds + offset - Self.seconds / 2) % 86_400 / 3600
         return String(format: "%@  %02d:00–%02d:00 UTC", Self.dateFormat.string(from: date), hour, hour + 3)
     }
+    /// The label in two parts: the day, and the time.
+    var labelParts: (day: String, time: String) {
+        let day = Self.dateFormat.string(from: date)
+        return (day, String(label.dropFirst(day.count + 2)))
+    }
     var dayLabel: String { Self.dayFormat.string(from: date) }
 
     static func < (a: Self, b: Self) -> Bool { a.index < b.index }
