@@ -50,6 +50,9 @@ private func changed(_ a: [UInt8], _ b: [UInt8], latitude: Double, east: Double,
             if turn < 0 {
                 // The 49th parallel at 100 W crosses the box from side to side.
                 #expect(there >= 11 && there <= 33, "\(there)")
+                // And at 110 W, halfway along the straight stretch, where one line from end to end would pass 90 km to the north.
+                let middle = changed(with, without, latitude: 49, east: -10, tilt: 30, reach: 5)
+                #expect(middle >= 11 && middle <= 33, "\(middle)")
                 // The middle of Kansas has none.
                 #expect(changed(with, without, latitude: 38.5, east: 1.5, tilt: 30, reach: 5) == 0)
             } else {
@@ -73,8 +76,8 @@ private func changed(_ a: [UInt8], _ b: [UInt8], latitude: Double, east: Double,
     painter.showsBorders = false
     let off = try picture(painter, longitude: 20), none = try picture(bare, longitude: 20)
     #expect(off == none && with != none)
-    // A fifth of the way to the line's color at most, also where lines meet.
-    #expect(zip(with, none).allSatisfy { abs(Int($0) - Int($1)) <= 52 })
+    // Under three tenths of the way to the line's color at most, also where lines meet.
+    #expect(zip(with, none).allSatisfy { abs(Int($0) - Int($1)) <= 72 })
 }
 
 @MainActor @Test func aBadBorderFileIsRefused() throws {

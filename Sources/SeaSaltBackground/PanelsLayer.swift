@@ -28,7 +28,7 @@ final class PanelsLayer: CALayer {
     /// The layers the words are about, kept even while there are no numbers.
     private var arranged: [Species] = []
     private static let computedWords = "Numbers computed by this app, area-weighted"
-    private var sparkline = CGRect.zero
+    private(set) var sparkline = CGRect.zero
 
     init(pixelsPerPoint: CGFloat, look chosen: Style = Style()) {
         self.pixelsPerPoint = pixelsPerPoint
@@ -169,8 +169,8 @@ final class PanelsLayer: CALayer {
         computed.put(x: width, baseline: upper(line + 1) - 8, edge: .right)
         for (i, t) in method.enumerated() { t.put(x: isLarge ? 0 : width, baseline: Layout.lowerLine(i), edge: isLarge ? .left : .right) }
 
-        // The chart stands on the timeline, or ends level with the last line on the left.
-        let top = isLarge ? Layout.lowerLine(0) : upper(line + 1) - 8, bottom = isLarge ? -48 : upper(isLong ? 9 : 8)
+        // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
+        let top = isLarge ? Layout.lowerLine(0) : upper(line + 1) - 8, bottom = isLarge ? -48 : -Layout.chartRoom
         spans.put(x: 0, baseline: top)
         range.put(x: width, baseline: top, edge: .right)
         sparkline = CGRect(x: 0, y: bottom, width: width, height: top - bottom - (isLarge ? 18 : 11))
@@ -289,7 +289,7 @@ final class PanelsLayer: CALayer {
         if statistics.opacity != opacity {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for panel in [statistics, trend, left, right] { panel.opacity = opacity }
+            for panel in [statistics, trend, right] { panel.opacity = opacity }
             CATransaction.commit()
             drawn = nil
         }

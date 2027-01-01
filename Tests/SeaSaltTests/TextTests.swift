@@ -130,6 +130,26 @@ private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String]
 
 private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { $0.text.hasPrefix(start) }?.baseline }
 
+/// Also without room beside the globe, where it hangs under the numbers.
+@MainActor @Test func theChartIsTallEnoughToRead() throws {
+    try inFolder { folder in
+        for show in [Show.salt, .carbon, .vapor, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), fields: 0..<3) }, show: show)
+            for size in screens + [CGSize(width: 1080, height: 1920), CGSize(width: 1440, height: 2560)] {
+                for (name, layout) in layouts(size) {
+                    let panels = PanelsLayer(pixelsPerPoint: 2)
+                    panels.place(layout)
+                    panels.update(engine.advance(to: 0), stats: show.species.map { engine[$0].statistics })
+                    #expect(panels.sparkline.height >= 40, "\(name) \(show)")
+                    let r = layout.onScreen(panels.sparkline.offsetBy(dx: (layout.chart ?? layout.statistics)!.minX, dy: (layout.chart ?? layout.statistics)!.minY))
+                    let x = min(max(layout.center.x, r.minX), r.maxX), y = min(max(layout.center.y, r.minY), r.maxY)
+                    #expect(hypot(x - layout.center.x, y - layout.center.y) > layout.radius + 6, "\(name) \(show)")
+                }
+            }
+        }
+    }
+}
+
 @MainActor @Test func wordsLineUpOnEveryScreen() throws {
     try inFolder { folder in
         for show in [Show.salt, .carbon, .vapor, .sulfateNitrate, .together] {

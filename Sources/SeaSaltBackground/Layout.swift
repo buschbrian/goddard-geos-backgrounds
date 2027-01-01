@@ -19,6 +19,8 @@ struct Layout {
     /// Baselines of the upper corners, up from their bottom. The large title is line 0. Below a rule there is a little more room.
     static func upperLine(_ i: Int, ruleAfter rule: Int) -> CGFloat { panelHeight - ([21, 48][min(i, 1)] + CGFloat(max(i - 1, 0)) * line + (i > rule ? 8 : 0)) }
     static let panelHeight: CGFloat = 205
+    /// Without room beside the globe, the chart reaches this far below the right panel.
+    static let chartRoom: CGFloat = 24
     /// Beside the globe: a label over the legend on the left and over each of two numbers on the right. The legend is as tall as the numbers.
     static let side = CGSize(width: 224, height: 214)
     static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 141), (94, 35)]
@@ -102,7 +104,9 @@ struct Layout {
             if isWide && sides(zoom) == nil { return false }
             let c = corners(zoom)
             guard c.data.minY > c.sources.maxY + 20, c.scale.minX > c.timeline.maxX + 24 else { return false }
-            return clears([c.timeline, Self.taller(c.scale, 2), c.sources, c.method, c.data, c.statistics], zoom)
+            var numbers = c.statistics
+            if sides(zoom) == nil { numbers = CGRect(x: numbers.minX, y: numbers.minY - Self.chartRoom, width: numbers.width, height: numbers.height + Self.chartRoom) }
+            return clears([c.timeline, Self.taller(c.scale, 2), c.sources, c.method, c.data, numbers], zoom)
         }
         // A slightly smaller globe is better than no panels, and slightly small text better than a small globe.
         var best: CGFloat?

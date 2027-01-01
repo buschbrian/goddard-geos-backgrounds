@@ -11,6 +11,7 @@ import sys
 
 UNIT = 180          # to the degree, so that 180 degrees fits an int16
 TOLERANCE = 0.015   # degrees a line may move when points are left out: a quarter of a pixel on a large screen
+LONGEST = 4         # degrees of arc between points: each pair is joined by a straight line on the screen
 DASH, GAP = 0.45, 0.35
 BREAK = struct.pack("<hh", -32768, -32768)
 
@@ -35,6 +36,20 @@ def simplify(line):
     if off(line[i], line[0], line[-1]) <= TOLERANCE:
         return [line[0], line[-1]]
     return simplify(line[:i + 1])[:-1] + simplify(line[i:])
+
+
+def bent(a, b):
+    """Points from a to b, close enough that the straight line on the globe between two of them keeps to the line on the map."""
+    def place(p):
+        x, y = map(math.radians, p)
+        return math.cos(y) * math.cos(x), math.cos(y) * math.sin(x), math.sin(y)
+
+    x, y, z = (i + j for i, j in zip(place(a), place(b)))
+    middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+    drawn = math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, math.hypot(x, y)))
+    if math.hypot(*flat(middle, drawn)) <= TOLERANCE and math.hypot(*flat(a, b)) <= LONGEST:
+        return [a]
+    return bent(a, middle) + bent(middle, b)
 
 
 def dashes(line):
@@ -68,6 +83,7 @@ def main(source, target):
                 continue
             seen.add(str(line))
             line = simplify([p[:2] for p in line])
+            line = [p for a, b in zip(line, line[1:]) for p in bent(a, b)] + [line[-1]]
             lines += [line] if feature["properties"]["FEATURECLA"].startswith("International") else dashes(line)
     out, kept = BREAK, 0
     for line in lines:
