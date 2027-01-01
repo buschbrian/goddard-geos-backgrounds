@@ -23,7 +23,7 @@ enum About {
             ("Color", [
                 "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h. The others use square-root scales.",
                 "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
-                "Shown together, salt and dust share one cube-root scale. Equal position on the two color bars means equal amounts, and overlapping color is an average of the two that leans toward the one with more. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
+                "Shown together, salt and dust share one cube-root scale. Equal distance along the two scales means equal amounts, and overlapping color is an average of the two that leans toward the one with more. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [

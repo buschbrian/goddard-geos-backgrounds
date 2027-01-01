@@ -20,7 +20,7 @@ final class PanelsLayer: CALayer {
     private var large: [(name: TextLine, number: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
     private let colors = CALayer()
-    private var measureName, upName: TextLine!, legendNotes: [TextLine] = [], marks: [(value: Float, across: TextLine?, up: TextLine)] = []
+    private var measureName, upName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
     private var look = Style()
     private var theme: Theme { look.theme }
@@ -89,7 +89,7 @@ final class PanelsLayer: CALayer {
 
         large = (0..<2).map { _ in (text(in: right, size: 14, weight: .medium), text(in: right, size: 62, weight: .light, alpha: 1)) }
         (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left))
-        legendNotes = (0..<2).map { _ in text(in: left) }
+        legendNote = text(in: left)
         colors.cornerRadius = 2
         colors.masksToBounds = true
         colors.borderWidth = 1
@@ -189,7 +189,7 @@ final class PanelsLayer: CALayer {
         measureName.put(x: 0, baseline: Layout.sideLines[0].label)
         upName.put(x: width + 8, baseline: Layout.sideLines[0].number)
         // Two layers have their ticks across under the square too.
-        for (i, note) in legendNotes.enumerated() { note.put(x: 0, baseline: foot - (species > 1 ? 34 : 23) - CGFloat(i) * Layout.line) }
+        legendNote.put(x: 0, baseline: foot - (species > 1 ? 35 : 23))
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -203,8 +203,7 @@ final class PanelsLayer: CALayer {
         colors.contents = Self.legendPicture(look, species)
         measureName.say(first.legend.measure)
         upName.say(isShared ? "\(species[1].name) ↑" : "")
-        let notes = isShared ? ["\(first.name) →", "Cube-root scale"] : [first.legend.note]
-        for (i, line) in legendNotes.enumerated() { line.say(i < notes.count ? notes[i] : "") }
+        legendNote.say(isShared ? "\(first.name) →" : first.legend.note)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
