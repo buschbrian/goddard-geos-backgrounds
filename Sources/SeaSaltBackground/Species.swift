@@ -146,4 +146,18 @@ enum Show: String, CaseIterable {
     var name: String {
         switch self { case .turns: "Take Turns"; case .together: "Salt and dust"; default: species[0].name }
     }
+    /// With Command, in every subject that has it. A key never changes its meaning, so a new layer gets one that is free, or none.
+    var key: String {
+        switch self {
+        case .salt: "1"
+        case .dust: "2"
+        case .together: "3"
+        case .carbon: "4"
+        case .sulfateNitrate: "5"
+        case .allAerosols: "6"
+        case .vapor: "7"
+        case .rain: "8"
+        case .turns: "9"
+        }
+    }
 }

@@ -604,7 +604,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
             if !order.contains(name) { order.append(name) }
             if name == "ssexttau", engine.show == before {
                 engine.show = .together
-                updater.checkNow()
+                updater.choiceChanged()
             }
             return nil
         }
@@ -624,6 +624,30 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         engine.choice = engine.choice(in: .weather)
         #expect(await updater.update())
         #expect(engine[.vapor].store.available.count == 240 && Species.allCases.allSatisfy { [.salt, .vapor].contains($0) || engine[$0].store.available.isEmpty })
+    }
+}
+
+/// Rain in another subject is the same data, so the pass goes on, on screen and when it has come to the others.
+@MainActor @Test(arguments: [Species.rain, .dust]) func anotherSubjectKeepsADownloadOfTheSameLayer(during: Species) async throws {
+    try await inFolder { folder in
+        let begun: [Species: Int] = [.rain: during == .rain ? 219 : 239, .dust: 219]
+        let nasa = FakeNASA(), stores = try Species.allCases.map { try stored($0, in: folder, begun[$0].map { Array(-$0...0) } ?? []) }
+        let engine = Engine(stores: stores, show: .rain), updater = Updater(engine: engine, feed: nasa.feed)
+        var changed = 0
+        nasa.fault = { _, address in
+            if address.contains(during.variable), changed < 5 {
+                changed += 1
+                engine.choice = Choice(.rain, in: changed % 2 == 1 ? .events : .weather, last: engine.choice.last)
+                updater.choiceChanged()
+            }
+            return nil
+        }
+        updater.rest = { _ in try? await Task.sleep(for: .seconds(60)) }
+        updater.start()
+        for _ in 0..<4000 where !(engine[.rain].store.available.count == 240 && engine[.dust].store.available.count == 240) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(changed == 5 && engine.choice.subject == .events && engine[.dust].store.available.count == 240)
+        #expect(nasa.pages == 2 && Set(nasa.asked).count == 20, "one look at each layer's list: \(nasa.pages)")
+        #expect(nasa.asked.count == (during == .rain ? 40 : 20), "no field is asked for twice: \(nasa.asked.count)")
     }
 }
 

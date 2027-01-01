@@ -22,6 +22,14 @@ extension Sun {
 enum Daylight: String, CaseIterable, Sendable {
     case off, shown, now
 
+    var name: String {
+        switch self {
+        case .off: "Off"
+        case .shown: "At the Time Shown"
+        case .now: "Now"
+        }
+    }
+
     /// The time the sun is drawn for, if it is drawn. At the Fast speed the day sweeps round too quickly to follow, and Reduce Motion asks for less.
     func time(shown: Date?, now: Date, secondsPerDay: Double, reducesMotion: Bool) -> Date? {
         switch self {

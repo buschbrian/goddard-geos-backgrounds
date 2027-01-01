@@ -75,7 +75,7 @@ private func blank(at file: URL) throws {
         #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
         #expect(contents.items().first?.title == "Paused" && contents.items().first?.accessibilityLabel()?.hasPrefix("Paused. Sea salt and dust") == true)
-        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Aerosols"])
+        #expect(contents.items()[2].title == "Subject: Aerosols" && contents.items()[2].hasSubmenu)
     }
 }
 
@@ -87,7 +87,7 @@ private func blank(at file: URL) throws {
             #expect(Set(keys.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }).count == keys.count)
             #expect(keys.allSatisfy { $0.keyEquivalentModifierMask == .command && $0.keyEquivalent == $0.keyEquivalent.lowercased() })
             let layers = items.filter { $0.action == #selector(App.setShow) && $0.keyEquivalent != "n" }
-            #expect(layers.map(\.keyEquivalent) == (1...subject.shows.count).map(String.init) && layers.map { Show.allCases[$0.tag] } == subject.shows)
+            #expect(layers.map(\.keyEquivalent) == subject.shows.map(\.key) && layers.map { Show.allCases[$0.tag] } == subject.shows)
         }
     }
 }
@@ -272,6 +272,20 @@ private func blank(at file: URL) throws {
     }
 }
 
+/// The lines of the menu before there were subjects, counted at commit 2f7ea16. All Layers never has more, and the others have fewer.
+@MainActor @Test func subjectsAddNoLines() throws {
+    let all = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0, 240) })
+    let states: [(here: [Species: Int], show: Show, before: Int)] = [(all, .salt, 22), (all, .rain, 22), (all, .turns, 22), ([.salt: 240, .rain: 45], .rain, 23), ([:], .dust, 23), ([:], .together, 24), ([:], .turns, 29)]
+    for (here, show, before) in states { try withLayers(here) { stores in
+        // A layer added since has its own line, and another while it loads in its turn.
+        let most = before + Show.allCases.count - 9 + (show == .turns && here.isEmpty ? Species.allCases.count - 7 : 0)
+        for subject in Subject.allCases where subject.shows.contains(show) {
+            let count = MenuContents(engine: Engine(stores: stores, choice: Choice(show, in: subject))).items().count
+            #expect(subject == .everything ? count <= most : count < most, "\(subject), \(show): \(count), before \(before)")
+        }
+    } }
+}
+
 /// Short enough to take in at once: one switch for everything beside the globe, one for the names on it, and no line twice.
 @MainActor @Test func theMenuIsShort() throws {
     for subject in Subject.allCases { try withLayers([.salt: 240]) { stores in
@@ -282,6 +296,32 @@ private func blank(at file: URL) throws {
         let actions = all.filter { $0.action != nil && !$0.hasSubmenu }
         #expect(Set(actions.map { "\($0.action!) \($0.tag)" }).count == actions.count)
     } }
+}
+
+/// Day and Night is chosen under On the Globe. The Day theme has no night, and the line says when the sun of the time shown is not drawn.
+@MainActor @Test func dayAndNightIsChosenOnTheGlobe() throws {
+    try withLayers([.salt: 240]) { stores in
+        let engine = Engine(stores: stores)
+        func rows(_ contents: MenuContents) -> [NSMenuItem] { every(contents.items()).filter { $0.action == #selector(App.setDaylight) } }
+        let globe = try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu)
+        #expect(globe.items.contains { $0.title == "Day and Night" && $0.action == nil })
+        #expect(rows(MenuContents(engine: engine)).map(\.title) == ["Off", "At the Time Shown", "Now"])
+        for (i, choice) in Daylight.allCases.enumerated() {
+            engine.daylight = choice
+            #expect(rows(MenuContents(engine: engine)).map(\.state) == Daylight.allCases.indices.map { $0 == i ? .on : .off })
+            #expect(Daylight.allCases[rows(MenuContents(engine: engine))[i].tag] == choice)
+        }
+        engine.secondsPerDay = 2
+        #expect(rows(MenuContents(engine: engine))[1].title == "At the Time Shown (not at Fast speed)")
+        engine.paused = true
+        #expect(rows(MenuContents(engine: engine))[1].title == "At the Time Shown")
+        (engine.paused, engine.secondsPerDay, engine.cutsFlights) = (false, 8, true)
+        #expect(rows(MenuContents(engine: engine))[1].title == "At the Time Shown (not with Reduce Motion)")
+        #expect(try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu).size.width <= 320)
+        // The choice stays checked on the Day theme, where it cannot be changed.
+        let day = every(MenuContents(engine: engine, style: Style(theme: .day)).items()).filter { ["Off", "At the Time Shown (not with Reduce Motion)", "Now"].contains($0.title) }
+        #expect(day.count == 3 && day.allSatisfy { $0.action == nil && $0.toolTip == "The Day theme is sunlit all round" } && day[2].state == .on)
+    }
 }
 
 /// The longest line sets the width, so a forecast, a stopped download or late data must not stretch it.

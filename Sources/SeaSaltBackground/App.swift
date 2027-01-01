@@ -30,7 +30,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
-    private let events = EventStore()
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
@@ -104,8 +103,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
-        events.onChange = { [weak self] in self?.showEvents() }
-        matchOverlays()
+        overlays.match()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -182,7 +180,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
-        showEvents()
+        overlays.draw()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
@@ -199,6 +197,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func matchDaylight() {
         engine.daylight = chosen("daylight", .off)
         painter.readiesSun = engine.daylight != .off
+    }
+
+    @objc func setDaylight(_ item: NSMenuItem) {
+        settings.set(Daylight.allCases[item.tag].rawValue, forKey: "daylight")
+        matchDaylight()
+        redrawIfPaused()
     }
 
     /// Reduce Motion keeps the globe still unless the menu says otherwise. The data still moves, because that is what the app shows.
@@ -220,7 +224,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.choice.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
                      fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
-                     overlays: Overlay.chosen(in: settings), empty: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) ? [] : [.events])
+                     overlays: Overlay.chosen(in: settings), empty: overlays.empty)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -256,11 +260,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func enter(_ subject: Subject) {
         engine.choice = engine.choice(in: subject)
         showChoice()
-        matchOverlays()
+        overlays.match()
     }
     private func showChoice() {
         engine.choice.save(in: settings)
-        updater.checkNow()
+        updater.choiceChanged()
         redrawIfPaused()
     }
 
@@ -380,15 +384,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggleOverlay(_ item: NSMenuItem) {
         Overlay.allCases[item.tag].toggle(in: settings)
-        matchOverlays()
+        overlays.match()
     }
+    private lazy var overlays = OverlayRunner(isOn: { [unowned self] in engine.choice.subject.draws($0, chosen: Overlay.chosen(in: settings)) }, source: { [unowned self] in source(of: $0) })
 
-    private func shows(_ overlay: Overlay) -> Bool { engine.choice.subject.draws(overlay, chosen: Overlay.chosen(in: settings)) }
-    private func matchOverlays() {
-        events.run(shows(.events))
-        showEvents()
+    /// All the app knows about each overlay: where it comes from, how it is drawn and when it has nothing to show.
+    private let events = EventStore()
+    private func source(of overlay: Overlay) -> OverlayRunner.Source {
+        switch overlay {
+        case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
+                            isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
+        }
     }
-    private func showEvents() { wallpapers.forEach { $0.setEvents(shows(.events) ? events.events : nil) } }
 
     @objc func toggleLogin() {
         // Turned off in System Settings, only that page can turn it on again.

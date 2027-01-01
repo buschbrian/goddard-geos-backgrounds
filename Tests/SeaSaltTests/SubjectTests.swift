@@ -94,10 +94,65 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         for subject in Subject.allCases {
             engine.choice = engine.choice(in: subject)
             let items = contents.items()
-            #expect(items.filter(\.isSectionHeader).map(\.title) == [subject.name])
+            #expect(items.contains { $0.title == "Subject: \(subject.name)" && $0.hasSubmenu } && !items.contains(where: \.isSectionHeader))
             #expect(items.filter { $0.action == #selector(App.setShow) }.map { Show.allCases[$0.tag] } == subject.shows)
         }
     }
+}
+
+/// Each number chooses what it chose before there were subjects, wherever it is listed.
+@MainActor @Test func aNumberKeyNeverChangesItsMeaning() throws {
+    let before: [Show: String] = [.salt: "1", .dust: "2", .together: "3", .carbon: "4", .sulfateNitrate: "5", .allAerosols: "6", .vapor: "7", .rain: "8", .turns: "9"]
+    try withLayers([.salt: 240]) { stores in
+        let engine = Engine(stores: stores)
+        for subject in Subject.allCases {
+            engine.choice = engine.choice(in: subject)
+            let rows = MenuContents(engine: engine).items().filter { $0.action == #selector(App.setShow) }
+            #expect(rows.count == subject.shows.count)
+            for row in rows { #expect(row.keyEquivalent == before[Show.allCases[row.tag]] ?? "", "\(subject), \(row.title)") }
+        }
+    }
+}
+
+/// An older version saves only "show". The subject saved before it does not apply to that.
+@Test func aLayerSavedByAnOlderVersionBringsItsSubject() throws {
+    for show in Show.allCases { for subject in Subject.allCases { for left in subject.shows where left != show {
+        try withSettings { settings in
+            Choice(left, in: subject).save(in: settings)
+            #expect(Choice(in: settings) == Choice(left, in: subject))
+            settings.set(show.rawValue, forKey: "show")
+            let choice = Choice(in: settings)
+            #expect(choice.show == show && choice.subject == .holding(show) && choice.species == Choice(show).species, "\(show) after \(left) in \(subject)")
+        }
+    } } }
+}
+
+/// Launch, another subject, a switch and new windows all go through here.
+@MainActor @Test func overlaysFollowTheSubjectAndTheWindows() {
+    final class Store: OverlayStore {
+        var onChange: () -> Void = {}, runs: [Bool] = []
+        func run(_ on: Bool) { runs.append(on) }
+    }
+    let store = Store()
+    var isOn = false, isEmpty = false, drawn: [Bool] = []
+    let overlays = OverlayRunner(isOn: { _ in isOn }, source: { _ in .init(store: store, draw: { drawn.append($0) }, isEmpty: { isEmpty }) })
+    let count = Overlay.allCases.count
+    overlays.match()
+    #expect(store.runs.isEmpty && drawn.suffix(count).allSatisfy { !$0 }, "off, it asks for nothing")
+    isOn = true
+    overlays.match()
+    #expect(store.runs == Array(repeating: true, count: count) && drawn.last == true)
+    drawn = []
+    overlays.match()
+    overlays.draw()
+    store.onChange()
+    #expect(store.runs.count == count, "one that stays on is not started again")
+    #expect(drawn == Array(repeating: true, count: 2 * count + 1), "for a subject, for new windows and for a new list")
+    isOn = false
+    overlays.match()
+    #expect(store.runs.suffix(count).allSatisfy { !$0 } && drawn.last == false && overlays.empty.isEmpty)
+    isEmpty = true
+    #expect(overlays.empty == Set(Overlay.allCases))
 }
 
 /// Events has the names of storms and wildfires always on. The person's own switch is neither used nor changed.

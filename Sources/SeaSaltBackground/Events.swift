@@ -176,7 +176,7 @@ enum EventFeed {
 
 /// The last good list, kept on disk. Asks NASA only while events are on, and says nothing when that fails.
 @MainActor
-final class EventStore {
+final class EventStore: OverlayStore {
     static var defaultFile: URL { .applicationSupportDirectory.appending(path: "SeaSaltBackground/events.json") }
     private static let age = 6 * 3_600.0
 

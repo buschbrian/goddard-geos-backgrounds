@@ -181,8 +181,8 @@ private slots:
         QVERIFY2(brief < came * 0.1, qPrintable(QString("%1 of %2 stayed for less than a second").arg(brief).arg(came)));
     }
 
-    /// The credit stands where the sources do, keeps to that edge of the screen and goes when they are turned off.
-    void theCreditFollowsTheSources()
+    /// The credit stands where the sources do and keeps to that edge of the screen. Without them it stays, over the short credit.
+    void theCreditStaysWhenTheSourcesGo()
     {
         PlacesItem item;
 
@@ -199,23 +199,35 @@ private slots:
             item.setState(state);
             return item.credit();
         };
+        size_t usual = 0;
         for (bool swapped : {false, true}) {
             state.arrangement.swapped = swapped ? std::set<Row>{Row::Bottom} : std::set<Row>{};
             const Layout layout(state.size, state.free, state.arrangement);
             QCOMPARE(layout.isOnLeft(*layout.sources), !swapped);
             const auto lines = show();
             QVERIFY(!lines.empty());
+            usual = lines.size();
             for (const auto &line : lines) {
                 QCOMPARE(line.isRight, swapped);
                 QCOMPARE(line.at.x(), swapped ? layout.sources->right() : layout.sources->left());
             }
         }
+        const auto isOverTheShortCredit = [&](const char *what) {
+            const Layout layout(state.size, state.free, state.arrangement);
+            const auto lines = show();
+            QVERIFY2(lines.size() == 1, what);
+            QVERIFY2(lines[0].text.startsWith("Events: ") && std::abs(lines[0].at.y() - (layout.creditLine() - 16)) < 0.6, what);
+        };
+        state.arrangement.swapped = {};
         state.arrangement.hidden = {Panel::Sources};
-        QVERIFY(show().empty());
+        isOverTheShortCredit("without Sources");
         QVERIFY(!item.events().empty());
         state.arrangement.hidden = {};
         state.showsPanels = false;
-        QVERIFY(show().empty());
+        isOverTheShortCredit("without panels");
+        // An empty globe still has its panels, and the credit where they put it.
+        state.moment.isWaiting = true;
+        QCOMPARE(show().size(), usual);
     }
 
     /// A storm reported over the city makes room for its name, and comes back after the visit.
