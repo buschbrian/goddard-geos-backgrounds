@@ -113,7 +113,7 @@ enum Tilt: String, CaseIterable, Sendable {
     /// This view if a city that far north shows well in it, or the one that faces it most. Names fade near the edge of the globe.
     func showing(latitude: Double) -> Tilt {
         func away(_ tilt: Tilt) -> Double { abs(Double(tilt.latitude) - latitude) }
-        return away(self) <= 45 ? self : Self.allCases.min { away($0) < away($1) }!
+        return away(self) <= 35 ? self : Self.allCases.min { away($0) < away($1) }!
     }
 }
 
