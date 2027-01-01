@@ -32,6 +32,10 @@ struct Layout {
 
     Arrangement arrangement;
     bool shows(Panel p) const { return !arrangement.hidden.contains(p); }
+    /// Whether the panels, when on, give the full credit.
+    bool hasFullCredit() const { return sources && shows(Panel::Sources); }
+    /// The baseline of the short credit, a line below where the full one ends or below the timeline's note.
+    double creditLine() const { return sources.value_or(timeline).bottom() - (noteLine - 16); }
     /// Words keep to the edge of the screen they are at.
     bool isOnLeft(const QRectF &r) const { return r.center().x() * zoom < center.x(); }
 

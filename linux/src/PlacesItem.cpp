@@ -66,6 +66,7 @@ void PlacesItem::setState(const ScreenState &state)
     if (last == inputs && (!showsEvents || eventNames.isSettled()) && (state.isStill || names.isSettled())) return;
     if (!last || last->size != state.size || last->free != state.free || last->arrangement != inputs.arrangement)
         layout = Layout(state.size, state.free, state.arrangement);
+    const bool isNewCredit = !last || last->list != inputs.list || last->layers != inputs.layers;
     last = inputs;
 
     const double zoom = layout.zoom, radius = state.radius / zoom, latitude = state.look.latitude();
@@ -101,18 +102,24 @@ void PlacesItem::setState(const ScreenState &state)
         next.push_back({Kind::Ring, event.name, event.anchor, event.opacity * whole});
         next.push_back({Kind::EventName, event.name, event.box.center(), event.opacity * whole});
     }
-    // The credit for the events belongs to the sources.
-    if (showsEvents && state.showsPanels && layout.shows(Panel::Sources)) {
-        // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
-        const bool isLine = layout.flanks || !layout.sources;
-        const QRectF below = layout.sources.value_or(layout.timeline);
-        // Layout::lowerLine(4) up from the bottom of how it is made.
-        const double y = layout.flanks ? layout.method->bottom() - 4 : below.top() - 18;
-        const bool isLeft = layout.isOnLeft(below);
-        const double x = isLeft ? below.left() : below.right();
-        const Kind credit = isLeft ? Kind::Credit : Kind::CreditRight, heading = isLeft ? Kind::Heading : Kind::HeadingRight;
-        next.push_back({credit, isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate", {x, y}, 1});
-        if (!isLine) next.push_back({heading, "EVENTS", {x, y - 21}, 1});
+    // The credit for the events stays when the panels go. It may reach a little into the clear space beside its column.
+    if (showsEvents) {
+        if (isNewCredit)
+            eventCredit = eventfeed::credit(eventNames.ofTheLayers(), [this](const QString &text) { return creditArt.width(text) + 1 <= Layout::labelWidth + 4; });
+        // With the full credit: the last line of how it is made, or a block above the sources. Without it: over the short credit,
+        // or, on a small screen, over the date and level with the word Forecast.
+        const bool panels = state.showsPanels || moment.isWaiting, isFull = panels && layout.hasFullCredit();
+        const QRectF block = layout.sources.value_or(layout.timeline);
+        const double ppp = state.scale * zoom;
+        // Layout::lowerLine(4) down from the top of how it is made, as Panels puts its lines.
+        const double y = isFull && layout.flanks ? std::round(layout.method->top() * ppp) / ppp + Layout::lowerLine(4)
+                         : isFull                  ? block.top() - 18
+                         : panels && !layout.sources ? block.top() - 22
+                                                     : layout.creditLine() - 16;
+        const bool isLeft = layout.isOnLeft(block);
+        const double x = isLeft ? block.left() : block.right();
+        next.push_back({isLeft ? Kind::Credit : Kind::CreditRight, eventCredit, {x, y}, 1});
+        if (isFull && !layout.flanks) next.push_back({isLeft ? Kind::Heading : Kind::HeadingRight, "EVENTS", {x, y - 21}, 1});
     }
 
     if (next == sprites && look == state.look && scale == state.scale) return;

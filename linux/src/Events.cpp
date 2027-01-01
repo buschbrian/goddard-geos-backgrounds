@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -99,9 +101,13 @@ static std::optional<NaturalEvent> read(const QJsonObject &item, const QDateTime
         if (!kind && name == u"wildfires") kind = Kind::Fire;
     }
     if (!kind) return {};
-    QStringList sources;
-    for (const QJsonValue &source : item[u"sources"].toArray()) sources += source[u"url"].toString();
-    const QString name = cleanName(title.toString(), sources);
+    static const QRegularExpression abbreviation(QRegularExpression::anchoredPattern(u"[A-Za-z0-9_]{1,12}"_s));
+    QStringList links, sources;
+    for (const QJsonValue &source : item[u"sources"].toArray()) {
+        links += source[u"url"].toString();
+        if (const QString who = source[u"id"].toString(); abbreviation.match(who).hasMatch()) sources += who;
+    }
+    const QString name = cleanName(title.toString(), links);
     if (name.isEmpty()) return {};
 
     double hectares = 0;
@@ -121,7 +127,7 @@ static std::optional<NaturalEvent> read(const QJsonObject &item, const QDateTime
     }
     auto spans = NaturalEvent::spansOf(*kind, std::move(fixes));
     if (spans.empty() || (*kind == Kind::Fire && hectares < smallestFire)) return {};
-    return NaturalEvent{id.toString(), name, *kind, hectares, std::move(spans)};
+    return NaturalEvent{id.toString(), name, *kind, hectares, std::move(spans), std::move(sources)};
 }
 
 std::vector<NaturalEvent> decode(const QByteArray &data, const QDateTime &now) {
@@ -140,6 +146,21 @@ std::vector<NaturalEvent> decode(const QByteArray &data, const QDateTime &now) {
     if (events.empty()) throw FeedError(FeedError::BadReply, u"The list of events was empty"_s);
     std::ranges::sort(events, {}, [](const NaturalEvent &e) { return std::tuple(e.kind, -e.hectares, e.id); });
     return events;
+}
+
+QString credit(const std::vector<const NaturalEvent *> &events, const std::function<bool(const QString &)> &fits) {
+    QMap<QString, int> counts;
+    for (const NaturalEvent *event : events)
+        for (const QString &source : event->sources) ++counts[source];
+    QStringList names = counts.keys();
+    std::ranges::stable_sort(names, std::greater{}, [&](const QString &name) { return counts.value(name); });
+    for (qsizetype shown = std::min<qsizetype>(names.size(), 3); shown > 0; --shown) {
+        const qsizetype more = names.size() - shown;
+        const QString who = u"Events: "_s + names.first(shown).join(u", "_s) + (more > 0 ? u" and %1 more"_s.arg(more) : QString());
+        for (const QString &words : {who + u" via NASA EONET, approximate"_s, who + u", NASA EONET, approximate"_s, who + u" via NASA EONET"_s})
+            if (fits(words)) return words;
+    }
+    return u"Events: NASA EONET reports, approximate"_s;
 }
 
 Task<QByteArray> fetch() { return NASAFeed::fetch(address, 60, largest); }

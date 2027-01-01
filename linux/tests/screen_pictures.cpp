@@ -40,7 +40,13 @@ private slots:
         const QImage before = window.grabWindow();
         at(0.3, false);
         item.setState(state);
-        const QImage hidden = window.grabWindow();
+        QImage hidden = window.grabWindow();
+        // Only the short credit is left.
+        for (const Piece &p : item.panels().pieces())
+            if (p.group == Piece::Credit) {
+                QPainter painter(&hidden);
+                painter.fillRect(p.rect.adjusted(-2, -2, 2, 2), state.look.pageColor());
+            }
         QImage page(hidden.size(), hidden.format());
         page.fill(state.look.pageColor());
         QCOMPARE(hidden, page);

@@ -15,8 +15,8 @@ class StatsCache;
 struct Piece {
     enum Kind { Text, Picture, Box };
     enum Edge { Left, Center, Right };
-    /// Each group shows and fades as one. Dates is the timeline with its words.
-    enum Group { Labels, Dates, Data, Statistics, Forecast, GroupCount };
+    /// Each group shows and fades as one. Dates is the timeline with its words. Credit is the short one, which cannot be turned off.
+    enum Group { Labels, Dates, Data, Statistics, Forecast, Credit, GroupCount };
 
     Kind kind = Box;
     Group group = Labels;

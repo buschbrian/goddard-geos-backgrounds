@@ -13,7 +13,7 @@ endfunction()
 screen_test(layout)
 # These two need the engine, which the data part brings.
 if(EXISTS ${PROJECT_SOURCE_DIR}/src/Engine.cpp)
-  screen_test(text)
+  screen_test(text geosoverlays)
   screen_test(pictures)
   target_compile_definitions(screen_pictures PRIVATE COMPARE="${CMAKE_BINARY_DIR}/compare")
 endif()
