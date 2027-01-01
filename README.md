@@ -17,7 +17,7 @@ The first run downloads about 800 MB from NASA's public server, which takes abou
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
-A globe icon in the menu bar holds every control. The menu starts with what is on screen, then the Subject submenu and the layers of the subject you chose, then the 5-day forecast, with submenus for what is on the globe, panels and sizes, Appearance, Playback and Data. Keys such as Command-3 for the third layer listed, Command-N for the next one or Command-S for the next subject work while the menu is open. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
+A globe icon in the menu bar holds every control. The menu starts with what is on screen, then the Subject submenu, named after the one you chose, and its layers, then the 5-day forecast, with submenus for what is on the globe, panels and sizes, Appearance, Playback and Data. Keys work while the menu is open, such as Command-N for the next layer or Command-S for the next subject. Each layer has the same number in every subject that lists it, from Command-1 for sea salt to Command-8 for rain and snow, and Command-9 is Take Turns. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
 

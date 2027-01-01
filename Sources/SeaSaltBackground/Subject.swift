@@ -1,7 +1,7 @@
 import Foundation
 
 /// Drawn over any layer. A person can switch it on under On the Globe, and a subject can have it always on.
-/// A new one needs its case and line here, and what draws it in App.matchOverlays.
+/// A new one needs its case and line here, and its store and case at App.source(of:).
 enum Overlay: String, CaseIterable {
     case events
 
@@ -17,6 +17,46 @@ enum Overlay: String, CaseIterable {
     /// The person's own switches. A subject never changes them.
     static func chosen(in settings: UserDefaults) -> Set<Overlay> { Set(allCases.filter { settings.bool(forKey: $0.facts.setting) }) }
     func toggle(in settings: UserDefaults) { settings.set(!settings.bool(forKey: facts.setting), forKey: facts.setting) }
+}
+
+/// Gets what an overlay shows, and asks for it only while the overlay is on.
+@MainActor protocol OverlayStore: AnyObject {
+    var onChange: () -> Void { get set }
+    func run(_ on: Bool)
+}
+
+/// Keeps the overlays as the switches and the subject want them.
+@MainActor
+final class OverlayRunner {
+    struct Source {
+        let store: any OverlayStore
+        /// On every wallpaper. False hides it.
+        let draw: (Bool) -> Void
+        /// On, but with nothing to show now.
+        let isEmpty: () -> Bool
+    }
+
+    private let isOn: (Overlay) -> Bool, source: (Overlay) -> Source
+    private var running: Set<Overlay> = []
+
+    init(isOn: @escaping (Overlay) -> Bool, source: @escaping (Overlay) -> Source) {
+        (self.isOn, self.source) = (isOn, source)
+        for one in Overlay.allCases { source(one).store.onChange = { [weak self] in self?.draw(one) } }
+    }
+
+    /// At launch, in another subject and after a switch. One that stays on keeps the request it may have under way.
+    func match() {
+        for one in Overlay.allCases where isOn(one) != running.contains(one) {
+            running.formSymmetricDifference([one])
+            source(one).store.run(isOn(one))
+        }
+        draw()
+    }
+    /// Also for windows that are new.
+    func draw() { Overlay.allCases.forEach(draw) }
+    private func draw(_ overlay: Overlay) { source(overlay).draw(isOn(overlay)) }
+
+    var empty: Set<Overlay> { Set(Overlay.allCases.filter { source($0).isEmpty() }) }
 }
 
 /// What the wallpaper is about: some layers, and what is always drawn over them. Theme is the word for Night, Dusk and Day.
@@ -63,12 +103,14 @@ struct Choice: Equatable {
         self.last[self.subject] = show
     }
 
-    /// "show" is older than the subjects, so a choice saved before them is read the same way.
+    /// "show" is older than the subjects, so a choice saved before them is read the same way. So is one that an older version
+    /// saved since: the subject counts only while the layer is still the one saved with it.
     init(in settings: UserDefaults) {
         let last = (settings.dictionary(forKey: "lastShows") ?? [:]).compactMap { name, show in
             Subject(rawValue: name).flatMap { subject in (show as? String).flatMap(Show.init).map { (subject, $0) } }
         }
-        self.init(settings.string(forKey: "show").flatMap(Show.init) ?? .salt, in: settings.string(forKey: "subject").flatMap(Subject.init), last: Dictionary(uniqueKeysWithValues: last))
+        let saved = Dictionary(uniqueKeysWithValues: last), show = settings.string(forKey: "show").flatMap(Show.init) ?? .salt
+        self.init(show, in: settings.string(forKey: "subject").flatMap(Subject.init).flatMap { saved[$0] == show ? $0 : nil }, last: saved)
     }
     func save(in settings: UserDefaults) {
         settings.set(show.rawValue, forKey: "show")
