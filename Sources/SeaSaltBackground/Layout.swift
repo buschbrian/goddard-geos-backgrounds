@@ -42,8 +42,13 @@ struct Layout {
     let statistics: CGRect?
     let method: CGRect?
     let chart: CGRect?
-    /// Beside the middle of the globe, at the edges of the screen, where there is room.
+    /// Beside the middle of the globe, at the edges of the screen, where there is room. The first is the legend's, and the second the numbers', whichever side each is on.
     let flanks: (left: CGRect, right: CGRect)?
+
+    let arrangement: Arrangement
+    func shows(_ panel: Panel) -> Bool { !arrangement.hidden.contains(panel) }
+    /// Words keep to the edge of the screen they are at.
+    func isOnLeft(_ r: CGRect) -> Bool { r.midX * zoom < center.x }
 
     /// A second color bar makes the scale this much taller.
     static let barHeight = line
@@ -69,7 +74,8 @@ struct Layout {
     }
 
     /// free is the part of the screen not covered by the menu bar or Dock.
-    init(size: CGSize, free: CGRect) {
+    init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
+        self.arrangement = arrangement
         var area = free.insetBy(dx: 14, dy: 14)
         func clears(_ rects: [CGRect], _ zoom: CGFloat) -> Bool {
             let r = min(area.width, area.height) / 2 + 10
@@ -119,15 +125,18 @@ struct Layout {
         if best == nil { area = whole }
         zoom = best ?? 1
         let c = corners(zoom)
-        flanks = best == nil ? nil : sides(zoom)
+        let beside = best == nil ? nil : sides(zoom), swapped = arrangement.swapped
+        flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
         scale = c.scale
-        timeline = flanks == nil ? c.timeline : c.scale
+        // The left and right of the lowest row.
+        let (foot, other) = swapped.contains(.bottom) ? (c.scale, c.timeline) : (c.timeline, c.scale)
+        timeline = beside == nil ? c.timeline : other
         if best != nil {
-            (data, statistics) = (c.data, c.statistics)
-            sources = flanks == nil ? c.sources : CGRect(origin: c.timeline.origin, size: c.sources.size)
-            method = flanks == nil ? c.method : sources!.offsetBy(dx: 0, dy: 106)
+            (data, statistics) = swapped.contains(.top) ? (c.statistics, c.data) : (c.data, c.statistics)
+            sources = beside == nil ? c.sources : CGRect(origin: foot.origin, size: c.sources.size)
+            method = beside == nil ? c.method : sources!.offsetBy(dx: 0, dy: 106)
             // Its heading is level with the heading across the globe. The lines reach down to the timeline.
-            chart = flanks == nil ? nil : CGRect(origin: CGPoint(x: c.scale.minX, y: method!.minY), size: method!.size)
+            chart = beside == nil ? nil : CGRect(origin: CGPoint(x: other.minX, y: method!.minY), size: method!.size)
         } else {
             (sources, data, statistics, method, chart) = (nil, nil, nil, nil, nil)
             // On screens too narrow for labels beside the globe, lift it above them.

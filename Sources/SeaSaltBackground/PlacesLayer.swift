@@ -3,9 +3,10 @@ import simd
 
 /// A city on the globe, to find your way by.
 struct Place {
-    let name: String, point: SIMD3<Double>, isSouth: Bool
+    let name: String, latitude: Double, longitude: Double, point: SIMD3<Double>, isSouth: Bool
     init(_ name: String, _ latitude: Double, _ longitude: Double) {
-        (self.name, point, isSouth) = (name, NaturalEvent.point(latitude: latitude, longitude: longitude), latitude < 0)
+        (self.name, self.latitude, self.longitude) = (name, latitude, longitude)
+        (point, isSouth) = (NaturalEvent.point(latitude: latitude, longitude: longitude), latitude < 0)
     }
 
     /// Mostly capitals, spread so that every side of the globe has some. Where two come close, the first one stays.
@@ -33,12 +34,13 @@ final class PlacesLayer: CALayer {
     private let marks: [(place: Place, dot: CALayer, text: CALayer)]
     private(set) var shown: [EventsLayer.Shown] = []
 
-    init(pixelsPerPoint: CGFloat, look: Style = Style()) {
+    /// A person's own cities come first, so a name too close to one gives way.
+    init(pixelsPerPoint: CGFloat, look: Style = Style(), own: [Place] = []) {
         self.look = look
         let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
         self.art = art
         let spot = art.dot(radius: Self.dot), side = 2 * (Self.dot + NameArt.halo)
-        marks = Place.all.map { ($0, CALayer(), CALayer()) }
+        marks = (own + Place.all.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
         super.init()
         for (place, dot, text) in marks {
             dot.contents = spot

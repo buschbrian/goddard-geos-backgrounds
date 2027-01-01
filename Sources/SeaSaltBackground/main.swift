@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -36,10 +36,26 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     arguments.removeAll { $0 == "--no-places" }
     let showsBorders = !arguments.contains("--no-borders")
     arguments.removeAll { $0 == "--no-borders" }
+    /// Reads "--name a,b" and takes it out of the arguments.
+    func list<T: RawRepresentable & Hashable>(_ name: String, _: T.Type) throws -> Set<T> where T.RawValue == String {
+        guard let i = arguments.firstIndex(of: name) else { return [] }
+        let words = i + 1 < arguments.count ? arguments[i + 1].split(separator: ",").map(String.init) : [], values = words.compactMap(T.init)
+        guard !words.isEmpty, values.count == words.count else { throw SetupError(description: "\(name) needs names with commas between them") }
+        arguments.removeSubrange(i...(i + 1))
+        return Set(values)
+    }
+    let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self))
+    var own: [Place] = []
+    if let i = arguments.firstIndex(of: "--city") {
+        guard i + 1 < arguments.count, let cut = arguments[i + 1].firstIndex(of: "="), let at = Place.coordinates(String(arguments[i + 1][..<cut]))
+        else { throw SetupError(description: "--city needs LATITUDE,LONGITUDE=NAME") }
+        own = [Place(String(arguments[i + 1][arguments[i + 1].index(after: cut)...]), at.latitude, at.longitude)]
+        arguments.removeSubrange(i...(i + 1))
+    }
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -50,7 +66,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     engine.seek(phase)
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
-    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34))
+    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement)
     let labels = LabelsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
     layout.cover(labels, size: size)
     labels.place(layout)
@@ -63,7 +79,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     panels.update(moment, stats: statistics)
     let overlay = CALayer()
     overlay.frame = CGRect(origin: .zero, size: size)
-    let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style)
+    let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style, own: own)
     layout.cover(cities, size: size)
     cities.place(layout)
     overlay.addSublayer(cities)
@@ -71,6 +87,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     if let events {
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
+        names.showsCredit = layout.shows(.sources)
         layout.cover(names, size: size)
         names.place(layout)
         names.update(moment, at: nil)

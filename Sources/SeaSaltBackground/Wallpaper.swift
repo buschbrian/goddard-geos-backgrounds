@@ -24,15 +24,15 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
 
-    init(screen: NSScreen, engine: Engine, painter: Painter, fadeIn: Bool) {
+    init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
         let size = screen.frame.size
-        layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
+        layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY), arrangement: arrangement)
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
-        places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -71,7 +71,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         layout.cover(forecast, size: size)
         let word = TextLine(size: 17, weight: .medium, alpha: 1, scale: screen.backingScaleFactor * layout.zoom, theme: painter.style.theme)
         word.say("Forecast, experimental")
-        word.put(x: layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: .right)
+        // Where the date would be.
+        if let r = layout.statistics {
+            word.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.minY + Layout.upperLine(0, ruleAfter: 2), edge: layout.isOnLeft(r) ? .left : .right)
+        } else { word.put(x: layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: .right) }
         forecast.addSublayer(word)
         forecast.isHidden = true
         view.layer?.addSublayer(forecast)
@@ -147,7 +150,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         showsPanels = visible
         panels.isHidden = !visible
         labels.isHidden = !visible
-        events.showsCredit = visible
+        events.showsCredit = visible && layout.shows(.sources)
         draw()
     }
 
@@ -199,7 +202,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
-        if forecast.isHidden != (!hidden || moment.run == nil) { forecast.isHidden.toggle() }
+        let isSaid = !hidden && (layout.statistics == nil || layout.shows(.date))
+        if forecast.isHidden != (isSaid || moment.run == nil) { forecast.isHidden.toggle() }
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics })
     }

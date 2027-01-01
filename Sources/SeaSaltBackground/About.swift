@@ -27,7 +27,7 @@ enum About {
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Data Panels in the menu turns each one on or off and swaps the left and right sides.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
@@ -54,6 +54,7 @@ enum About {
             ]),
             ("City names", [
                 "A few capitals and other cities, to find your way by. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
+                "Add a City in the menu puts your own on the globe. The name you type goes to Apple's map service to find the place. A latitude and longitude stay on this Mac, and so does the list of your cities.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",

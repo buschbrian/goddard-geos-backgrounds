@@ -2,6 +2,7 @@
 #include "SaltCore.h"
 
 #include <cmath>
+#include <vector>
 
 // A 16-bit float. Clang on Apple silicon and GCC or Clang elsewhere have different names for it.
 #ifdef __APPLE__
@@ -32,3 +33,6 @@ struct Layer {
 const Layer &layerInfo(SaltLayer layer);
 // The six color stops of a layer in a style, straight-alpha sRGB.
 void rampStops(SaltStyle style, SaltLayer layer, float out[6][4]);
+// Half the size of the picture: 255 on land, 0 at sea, softened at the shore. Black Marble's sea is one flat
+// color, so anything greener is land. Islands, lakes and lit platforms under 4,000 square km are left out.
+std::vector<uint8_t> landMap(const uint8_t *rgba, uint32_t width, uint32_t height);
