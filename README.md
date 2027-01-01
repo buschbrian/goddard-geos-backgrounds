@@ -74,6 +74,7 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest assim
 - **What it downloads:** only fields that are not here, a few at a time, so stopping partway loses nothing. One field is 3.3 MB for each variable the layer sums, so a day is about 27 MB for most layers, 53 MB for sulfate and nitrate and 80 MB for carbon.
 - **Other layers:** a layer that is already downloaded stays current behind the one on screen, until it has not been shown for 30 days. One still partly downloaded is finished the same way. With every layer downloaded that is about 270 MB a day in all. Forecasts load only for the layer on screen.
 - **Networks and space:** nothing is downloaded over a phone hotspot or in Low Data Mode, and no fields when less than 1 GB would stay free on the disk.
+- **Compress Stored Data** in the Data submenu keeps the fields in about half the space, with every value exact. It is off at first. See [Compressed fields](#compressed-fields).
 - **When NASA has no good field:** a field that fails its check is tried three times, then after 1, 2, 4 hours and so on, and at least once a day. The layer fades there, and newer days go on.
 
 NASA's Earthdata services do not offer these fields as of December 31, 2026. NASA's [catalog entry for GEOS FP](https://cmr.earthdata.nasa.gov/search/concepts/C1634094157-NCCS.html) lists no files and points to the same center's portal, and the [File Specification](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf) says GEOS FP is not distributed from the GES DISC.
@@ -87,7 +88,7 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 - Fields are drawn with Catmull-Rom interpolation, so the picture between grid points is smoothed. Near the edge of the globe it averages several samples.
 - Values beyond the end of a color scale, 0.25 for salt, 1 for dust and carbon, 0.75 for sulfate and nitrate, 1.5 for all aerosols, 70 kg/m² for water vapor, and 30 mm/h for rain and snow, get slightly paler, or darker in the Day theme.
 - The lights are one fixed picture from 2016, and every place is shown at night. On the dark themes land is cooled and Antarctica is darkened, so that the data stands out. The Day theme is a sunlit globe with plain land. City lights are left out there on purpose.
-- A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in. A stored field of the wrong size, or with a value that the model cannot give, is given up in the same way and downloaded again. Damage that leaves every value possible is not noticed.
+- A field with a missing value, an unexpected grid or the wrong date is refused, and the layer fades out there. Nothing is filled in. A stored field of the wrong size, or with a value that the model cannot give, is given up in the same way and downloaded again. Damage that leaves every value possible is not noticed in a plain file. A compressed one has a checksum, so there it is.
 
 ## How it is built
 
@@ -99,7 +100,8 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 | Cities beyond the standard ones | `Resources/cities.txt`, made by `tools/cities.py` |
 | Motion estimate (coarse-to-fine Lucas-Kanade) | `Sources/SaltCore/Motion.cpp` |
 | Data decoding and color scale | `Sources/SaltCore/Field.cpp` |
-| Statistics | `Sources/SaltCore/Stats.cpp` |
+| Statistics | `Sources/SaltCore/Stats.cpp`, kept between starts by `Sources/SeaSaltBackground/KeptNumbers.swift` |
+| Compressed fields | `Sources/SaltCore/Pack.cpp`, `Sources/SeaSaltBackground/Compressor.swift` |
 | NASA catalog and requests | `Sources/SeaSaltBackground/NASAFeed.swift` |
 | Loop timing | `Sources/SeaSaltBackground/Engine.swift` |
 | The flight to a city | `Sources/SeaSaltBackground/Flight.swift` |
@@ -134,6 +136,20 @@ What a layer still has to download stands at the end of its line. Once chosen, i
 ![The same globe centered on Africa, with orange and gold dust from the Sahara spreading over North Africa and out over the Atlantic. City lights and coastlines show through.](docs/dust.jpg)
 
 Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the salt. Its square-root scale runs from 0 to 1. In the 17 days ending December 31, 2026, about 0.02% of the globe's area and time was above 1, and the largest value was 4.1. Values above 1 get slightly paler. The motion test on those days, `tools/holdout.sh dust`, gave an error 28% lower than a plain blend. These figures come from one December and will differ in other seasons.
+
+### Compressed fields
+
+A field is stored as 1152 x 721 half floats, 1,661,184 bytes, in a file such as `20261215_1330.f16`. With Compress Stored Data on, it is `20261215_1330.f16z` instead, and the app reads both kinds wherever it reads fields.
+
+- **Lossless:** every bit comes back, so every picture and number is the same. Nothing is rounded, and the grid and the 30 days stay as they are.
+- **Size:** on 48 fields of each layer from December 2026, a compressed field was 1.5 (rain and snow) to 2.6 (dust) times smaller. That is about 1.4 GB instead of 2.8 GB for all seven layers, without forecasts. What is downloaded from NASA does not change.
+- **Format:** 16 bytes of header, then a zlib stream. The header is `GF16`, the version (1) and the codec (1) as two bytes each, the raw length, and the CRC-32 of the raw bytes as four each, all little-endian. Codec 1 takes each value's bits as a whole number, subtracts west + north - northwest, folds the sign into the lowest bit, and stores all low bytes before all high bytes. A file with any of this wrong is given up like a damaged plain one and downloaded again.
+- **New fields** are unpacked again and compared with what was downloaded before they are saved.
+- **Fields from before** are converted behind everything else, one at a time. The app writes a compressed copy under another name, reads it back, compares it byte for byte with the original, puts it in place, and only then deletes the original. It can be stopped at any point, and goes on at the next start.
+- **Turned off,** it stops compressing. What is compressed stays so and is still read, and new fields are stored plain.
+- **An older version of this app cannot read compressed fields.** It takes them for missing and downloads them again beside these. To go back to one, remove the layer's data first.
+
+The statistics of each field, and its value at your home city, are kept in `statistics.kept` and `home.kept` in the layer's folder, so a start does not read every field again. Each is used only while the field's file is the same one, by its number, size and times of change, and only by the same build of the app on the same macOS. Otherwise it is worked out again.
 
 ### Draw a still
 

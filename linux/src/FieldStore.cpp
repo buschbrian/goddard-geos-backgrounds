@@ -49,7 +49,7 @@ struct FieldStore::Private {
 FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : species(s), folder(path), d(new Private{s, path, {}, {}, {}, isReadOnly}) {
     if (!isReadOnly && !QDir().mkpath(path)) throw std::runtime_error("The folder for " + species::name(s).toLower().toStdString() + " could not be made");
     // Only the names that QTemporaryFile and the Mac app give.
-    static const QRegularExpression part(u"^\\d{8}_\\d{4}\\.f16\\.([A-Za-z0-9]{6}|sb-.*)$"_s);
+    static const QRegularExpression part(u"^\\d{8}_\\d{4}\\.f16z?\\.([A-Za-z0-9]{6}|sb-.*)$"_s);
     const QDateTime old = QDateTime::currentDateTimeUtc().addSecs(-3600);
     for (const QFileInfo &file : QDir(path).entryInfoList(QDir::Files)) {
         const QString name = file.fileName();
@@ -58,8 +58,9 @@ FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : specie
             if (!isReadOnly && !file.isSymLink() && file.lastModified() < old) QFile::remove(file.filePath());
             continue;
         }
-        const auto step = FieldStore::step(name, species::timeOffset(s));
-        if (step && file.size() == fileSize) d->available.insert(*step);
+        const bool isPacked = name.endsWith(u".f16z"_s);
+        const auto step = FieldStore::step(isPacked ? name.chopped(1) : name, species::timeOffset(s));
+        if (step && (isPacked ? file.size() > SALT_PACKED_HEADER && file.size() < fileSize : file.size() == fileSize)) d->available.insert(*step);
     }
 }
 FieldStore::~FieldStore() = default;
@@ -130,15 +131,31 @@ qsizetype FieldStore::countIn(const FieldWindow &window) const {
 
 void FieldStore::ignoreAfter(const ModelStep &newest) { d->available.removeIf([&](const ModelStep &s) { return s > newest; }); }
 
-Halves FieldStore::read(const QString &path, Species species) {
+/// A field that the Mac app has packed, in a file beside the plain one's place whose name ends in z.
+static QString packedFile(const QString &path) { return path + u'z'; }
+static Halves readPacked(const QString &path) {
+    QFile file(packedFile(path));
+    if (!file.open(QIODevice::ReadOnly) || file.size() >= FieldStore::fileSize) return nullptr;
+    const QByteArray bytes = file.readAll();
+    auto cells = std::make_unique_for_overwrite<uint16_t[]>(SALT_CELLS);
+    if (!salt_unpack(reinterpret_cast<const uint8_t *>(bytes.constData()), size_t(bytes.size()), cells.get())) return nullptr;
+    return Halves(cells.release(), [](const uint16_t *p) { delete[] p; });
+}
+static Halves readPlain(const QString &path) {
+    constexpr auto fileSize = FieldStore::fileSize;
     const int file = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
     if (file < 0) return nullptr;
     struct stat info;
     void *bytes = fstat(file, &info) == 0 && info.st_size == fileSize ? mmap(nullptr, size_t(fileSize), PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
     ::close(file);
     if (bytes == MAP_FAILED) return nullptr;
-    const Halves field(static_cast<const uint16_t *>(bytes), [](const uint16_t *p) { munmap(const_cast<uint16_t *>(p), size_t(fileSize)); });
-    return salt_field_is_valid(species::core(species), field.get()) ? field : nullptr;
+    return Halves(static_cast<const uint16_t *>(bytes), [](const uint16_t *p) { munmap(const_cast<uint16_t *>(p), size_t(fileSize)); });
+}
+Halves FieldStore::read(const QString &path, Species species) {
+    for (const auto look : {readPacked, readPlain}) {
+        if (const Halves field = look(path); field && salt_field_is_valid(species::core(species), field.get())) return field;
+    }
+    return nullptr;
 }
 
 /// The window with the newest run that carries on from it. Without one that meets the analysis, there is no forecast.
@@ -195,6 +212,8 @@ std::optional<ModelStep> FieldStore::step(const QString &name, int offset) {
 void FieldStore::save(const QByteArray &field, const ModelStep &step) {
     Q_ASSERT(field.size() == fileSize);
     const QString path = folder + u'/' + step.fileName();
+    // First, because a packed file is read before a plain one.
+    QFile::remove(packedFile(path));
     QTemporaryFile part(path + u".XXXXXX"_s);
     // The name makes the file a real one before it is renamed.
     const bool isWritten = part.open() && !part.fileName().isEmpty() && part.write(field) == field.size() && part.flush();
@@ -241,7 +260,9 @@ void FieldStore::prune(const ModelStep &before, const std::optional<FieldWindow>
     if (d->isReadOnly) return;
     d->available.removeIf([&](const ModelStep &old) {
         if (old >= before || (shown && old >= shown->oldest() && old <= shown->newest)) return false;
-        QFile::remove(folder + u'/' + old.fileName());
+        const QString path = folder + u'/' + old.fileName();
+        QFile::remove(path);
+        QFile::remove(packedFile(path));
         return true;
     });
 }

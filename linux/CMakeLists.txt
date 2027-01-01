@@ -11,12 +11,14 @@ add_compile_options(-Wall -Wextra)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Network Qml Quick QuickPrivate ShaderTools Test)
 find_package(LayerShellQt REQUIRED)
+find_package(ZLIB REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # The same C++ as the Mac app: decoding, colors, motion and statistics.
 add_library(saltcore STATIC
-  ../Sources/SaltCore/Field.cpp ../Sources/SaltCore/Layers.cpp ../Sources/SaltCore/Motion.cpp ../Sources/SaltCore/Stats.cpp)
+  ../Sources/SaltCore/Field.cpp ../Sources/SaltCore/Layers.cpp ../Sources/SaltCore/Motion.cpp ../Sources/SaltCore/Pack.cpp ../Sources/SaltCore/Stats.cpp)
 target_include_directories(saltcore PUBLIC ../Sources/SaltCore/include ../Sources/SaltCore)
+target_link_libraries(saltcore PRIVATE ZLIB::ZLIB)
 
 enable_testing()
 # Each part lists its own files, so that parts can be worked on side by side.

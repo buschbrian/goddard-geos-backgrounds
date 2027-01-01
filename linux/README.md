@@ -15,7 +15,7 @@ On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBU
 
 It uses parts of Qt that change between versions. If the background does not start after a Qt upgrade, build the package again.
 
-Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, the Vulkan headers, CMake, Ninja and a C++20 compiler:
+Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, zlib, the Vulkan headers, CMake, Ninja and a C++20 compiler:
 
     cmake -G Ninja -S linux -B linux/build
     cmake --build linux/build
@@ -98,6 +98,7 @@ The last number is the point in the loop, from 0 to 1. The options are those of 
 - **After that** it is about 27 MB a day for most layers, and about 130 MB a day more for a forecast.
 - It waits on a network that NetworkManager marks as metered, and when less than 1 GB would stay free.
 - The data is in `~/.local/share/goddard-geos-backgrounds`.
+- It also reads fields that the Mac app has [compressed](../README.md#compressed-fields), but does not write them.
 
 ## Power
 

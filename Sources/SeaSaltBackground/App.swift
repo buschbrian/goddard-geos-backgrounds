@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
+    private var compressor: Compressor!
     private var wallpapers: [Wallpaper] = []
     private var glass: Glass!
     private var statusItem: NSStatusItem!
@@ -96,10 +97,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updater = Updater(engine: engine)
         updater.onChange = { [weak self] in
-            guard let self else { return }
-            redrawIfPaused()
-            if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
+            self?.redrawIfPaused()
+            self?.refreshMenu()
         }
+        compressor = Compressor(Species.allCases.map { ($0, engine[$0].store.folder) })
+        compressor.onChange = { [weak self] in self?.refreshMenu() }
+        updater.compresses = settings.bool(forKey: "compressData")
+        if updater.compresses { compressor.start() } else { Task { await compressor.count() } }
         engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
         overlays.match()
@@ -214,11 +218,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
                      fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
                      overlays: Overlay.chosen(in: settings), empty: overlays.empty,
-                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength, glassFades: glass.fades)
+                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength, glassFades: glass.fades,
+                     compresses: updater.compresses, saved: compressor.saved, compressing: compressor.progress)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
-    func menuWillOpen(_ menu: NSMenu) { isMenuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        Task { await compressor.count() }
+    }
+    private func refreshMenu() {
+        if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
+    }
     func menuDidClose(_ menu: NSMenu) { isMenuOpen = false }
 
     /// Nothing else draws while paused.
@@ -280,6 +291,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func checkForData() { updater.checkNow() }
+
+    /// Turned off, what is packed stays so and can still be read.
+    @objc func toggleCompression() {
+        updater.compresses.toggle()
+        settings.set(updater.compresses, forKey: "compressData")
+        Task {
+            await compressor.stop()
+            if updater.compresses { compressor.start() }
+        }
+    }
 
     @objc func toggleForecast() {
         engine.includesForecast.toggle()
@@ -420,6 +441,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             await updater.stop(species)
+            await compressor.stop()
+            defer { if updater.compresses { compressor.start() } }
             do { try engine.remove(species) } catch { NSAlert(error: error).runModal() }
         }
     }

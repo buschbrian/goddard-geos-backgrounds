@@ -329,7 +329,10 @@ final class Engine {
         if next != layers {
             for layer in layers where !next.contains(layer) { tracks[layer]!.leaveOther() }
             // One chosen and given up before it was shown has some too.
-            for track in tracks.values where !next.contains(track.species) { track.motions.clear() }
+            for track in tracks.values where !next.contains(track.species) {
+                track.motions.clear()
+                track.store.keepOpen([])
+            }
             layers = next
             shown = nil
             paths = []
@@ -370,9 +373,13 @@ final class Engine {
         // Ready well before they are needed, including across the restart of the loop.
         let ahead = (2...4).map(a.advanced(by:))
         for track in shownTracks { track.motions.prepare(ahead.filter { $0 < window.last }.map(window.pair)) }
-        if ahead.contains(where: { $0 >= window.last }) { prepareMotion(of: next, at: 0) }
+        let isEnding = ahead.contains { $0 >= window.last }
+        if isEnding { prepareMotion(of: next, at: 0) }
         // The date moves on while the old layer fades out.
-        if let wanted { prepareMotion(of: wanted, at: phase) }
+        if let wanted { prepareMotion(of: wanted, at: phase) } else if !isEnding {
+            let near = Set((-1...5).map { window.id(a.advanced(by: $0)) })
+            for track in shownTracks { track.store.keepOpen(near) }
+        }
         return true
     }
 
