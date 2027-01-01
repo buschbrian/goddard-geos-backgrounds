@@ -118,51 +118,178 @@ private let earth = URL(filePath: "Resources/black-marble-2016.jpg")
     return Data(bytes: surface.baseAddress, count: surface.allocationSize)
 }
 
-/// A covered wallpaper keeps one picture and no drawables. The picture is that of the moment the globe is at, even when something else moves the globe on.
-@MainActor @Test func aCoveredWallpaperKeepsOnlyItsCurrentFrame() async throws {
-    _ = NSApplication.shared
-    let screen = try #require(NSScreen.screens.first)
-    try await scene { engine, _, _ in
-        let painter = try Painter(earth: earth, widestGlobe: 400)
-        // Where no screen is, so that nothing shows.
-        let wallpaper = Wallpaper(screen: screen, box: CGRect(x: -30_000, y: -30_000, width: 400, height: 300), engine: engine, painter: painter, arrangement: Arrangement(), own: [], cities: .few, fadeIn: false)
-        defer { wallpaper.close() }
-        var covered = true
-        wallpaper.isCovered = { covered }
-        @MainActor func wait(_ done: () -> Bool) async throws { for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(10)) } }
-        @MainActor func isCurrent() throws -> Bool {
-            let moment = engine.advance(to: try #require(engine.lastTime)), box = wallpaper.layout.drawn(in: CGSize(width: 400, height: 300)), scale = screen.backingScaleFactor
-            let fresh = try #require(painter.still(moment, store: engine.store, layout: wallpaper.layout, in: box, scale: scale, size: CGSize(width: box.width * scale, height: box.height * scale)))
-            return bytes(try #require(wallpaper.picture)) == bytes(fresh)
+/// A wallpaper where no screen is, so that nothing shows.
+@MainActor private func unseen(_ engine: Engine, _ painter: Painter) throws -> Wallpaper {
+    Wallpaper(screen: try #require(NSScreen.screens.first), box: CGRect(x: -30_000, y: -30_000, width: 400, height: 300), engine: engine, painter: painter, arrangement: Arrangement(), own: [], cities: .few, fadeIn: false)
+}
+
+@MainActor private func wait(_ done: () -> Bool) async throws { for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(10)) } }
+
+/// One at a time, because every wallpaper in the process hears the screen go to sleep.
+@Suite(.serialized) struct WallpaperTests {
+    /// A covered wallpaper keeps one picture and no drawables. The picture is that of the moment the globe is at, even when something else moves the globe on.
+    @MainActor @Test func aCoveredWallpaperKeepsOnlyItsCurrentFrame() async throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.screens.first)
+        try await scene { engine, _, _ in
+            let painter = try Painter(earth: earth, widestGlobe: 400)
+            let wallpaper = try unseen(engine, painter)
+            defer { wallpaper.close() }
+            var covered = true
+            wallpaper.isCovered = { covered }
+            @MainActor func isCurrent() throws -> Bool {
+                let moment = engine.advance(to: try #require(engine.lastTime)), box = wallpaper.layout.drawn(in: CGSize(width: 400, height: 300)), scale = screen.backingScaleFactor
+                let fresh = try #require(painter.still(moment, store: engine.store, layout: wallpaper.layout, in: box, scale: scale, size: CGSize(width: box.width * scale, height: box.height * scale)))
+                return bytes(try #require(wallpaper.picture)) == bytes(fresh)
+            }
+            wallpaper.visibilityChanged()
+            try await wait { wallpaper.metal == nil && wallpaper.picture != nil }
+            #expect(wallpaper.metal == nil && wallpaper.picture != nil)
+            try #expect(isCurrent())
+            // Left alone it is not drawn again, and it does not move the globe.
+            let phase = engine.phase, first = wallpaper.picture, count = wallpaper.last?.count
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(engine.phase == phase && wallpaper.picture === first && wallpaper.last?.count == count)
+            // The glass or another screen moves it on.
+            let start = CACurrentMediaTime()
+            for i in 0..<30 { _ = engine.advance(to: start + Double(i) / 30) }
+            #expect(engine.phase > phase && wallpaper.picture === first)
+            try #expect(!isCurrent())
+            try await wait { wallpaper.picture !== first }
+            try #expect(isCurrent())
+            // Seen again: the picture stays in front until a new frame is on the screen, which here it never is.
+            covered = false
+            wallpaper.visibilityChanged()
+            let metal = try #require(wallpaper.metal), layers = try #require(metal.superlayer?.sublayers)
+            #expect(wallpaper.picture != nil && layers.firstIndex(of: metal) == 0 && layers[1].contents as? IOSurface === wallpaper.picture && !layers[1].isHidden && layers[1].frame == metal.frame)
+            // The screen goes to sleep with the desktop in view, and wakes.
+            let center = NSWorkspace.shared.notificationCenter, awake = wallpaper.picture
+            center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+            try await wait { wallpaper.metal == nil && wallpaper.picture !== awake }
+            #expect(wallpaper.metal == nil)
+            try #expect(isCurrent())
+            center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+            #expect(wallpaper.metal != nil && wallpaper.picture != nil)
         }
-        wallpaper.visibilityChanged()
-        try await wait { wallpaper.metal == nil && wallpaper.picture != nil }
-        #expect(wallpaper.metal == nil && wallpaper.picture != nil)
-        try #expect(isCurrent())
-        // Left alone it is not drawn again, and it does not move the globe.
-        let phase = engine.phase, first = wallpaper.picture, count = wallpaper.last?.count
-        try await Task.sleep(for: .milliseconds(700))
-        #expect(engine.phase == phase && wallpaper.picture === first && wallpaper.last?.count == count)
-        // The glass or another screen moves it on.
-        let start = CACurrentMediaTime()
-        for i in 0..<30 { _ = engine.advance(to: start + Double(i) / 30) }
-        #expect(engine.phase > phase && wallpaper.picture === first)
-        try #expect(!isCurrent())
-        try await wait { wallpaper.picture !== first }
-        try #expect(isCurrent())
-        // Seen again: the picture stays in front until a new frame is on the screen, which here it never is.
-        covered = false
-        wallpaper.visibilityChanged()
-        let metal = try #require(wallpaper.metal), layers = try #require(metal.superlayer?.sublayers)
-        #expect(wallpaper.picture != nil && layers.firstIndex(of: metal) == 0 && layers[1].contents as? IOSurface === wallpaper.picture && !layers[1].isHidden && layers[1].frame == metal.frame)
-        // The screen goes to sleep with the desktop in view, and wakes.
-        let center = NSWorkspace.shared.notificationCenter, awake = wallpaper.picture
-        center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
-        try await wait { wallpaper.metal == nil && wallpaper.picture !== awake }
-        #expect(wallpaper.metal == nil)
-        try #expect(isCurrent())
-        center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
-        #expect(wallpaper.metal != nil && wallpaper.picture != nil)
+    }
+
+    /// Paused, one frame is drawn when the desktop is seen again. Without news that it was shown, the kept picture goes all the same, after one more.
+    @MainActor @Test func aPausedWallpaperDoesNotKeepItsOldPicture() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            let wallpaper = try unseen(engine, try Painter(earth: earth, widestGlobe: 400))
+            defer { wallpaper.close() }
+            var covered = true, asked = 0
+            wallpaper.isCovered = { covered }
+            wallpaper.whenShown = { _, _ in asked += 1 }
+            engine.paused = true
+            wallpaper.visibilityChanged()
+            try await wait { wallpaper.metal == nil && wallpaper.picture != nil }
+            let count = try #require(wallpaper.last?.count)
+            covered = false
+            wallpaper.visibilityChanged()
+            _ = try #require(wallpaper.metal, "a layer to draw on again")
+            #expect(wallpaper.picture != nil && wallpaper.last?.count == count + 1 && asked == 1)
+            let start = CACurrentMediaTime()
+            try await wait { wallpaper.picture == nil }
+            let took = CACurrentMediaTime() - start
+            #expect(wallpaper.picture == nil && wallpaper.metal != nil && wallpaper.last?.count == count + 2 && asked == 2 && took > 0.5, "\(took) s")
+        }
+    }
+
+    /// A wake that nothing tells of must not leave the desktop frozen.
+    @MainActor @Test func aWindowInViewIsAwake() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            let wallpaper = try unseen(engine, try Painter(earth: earth, widestGlobe: 400)), center = NSWorkspace.shared.notificationCenter
+            defer { wallpaper.close() }
+            var isOff = true
+            wallpaper.isCovered = { false }
+            wallpaper.isScreenOff = { isOff }
+            @MainActor func sleep() async throws {
+                center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+                try await wait { wallpaper.metal == nil }
+                #expect(wallpaper.metal == nil)
+            }
+            try await sleep()
+            // Something chosen in the menu is no wake.
+            wallpaper.visibilityChanged()
+            #expect(wallpaper.metal == nil)
+            // The window says that it is in view.
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: wallpaper.window)
+            #expect(wallpaper.metal != nil)
+            // It never went out of view, so it says nothing, but the screen is on.
+            try await sleep()
+            isOff = false
+            try await wait { wallpaper.metal != nil }
+            #expect(wallpaper.metal != nil)
+        }
+    }
+
+    /// Seen, covered and seen again in a moment: word of the first layer's frame says nothing of the second's.
+    @MainActor @Test func lateNewsOfAnOldLayerKeepsThePicture() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            let wallpaper = try unseen(engine, try Painter(earth: earth, widestGlobe: 400))
+            defer { wallpaper.close() }
+            var covered = true, news: [() -> Void] = []
+            wallpaper.isCovered = { covered }
+            wallpaper.whenShown = { news.append($1) }
+            engine.paused = true
+            wallpaper.visibilityChanged()
+            try await wait { wallpaper.metal == nil && wallpaper.picture != nil }
+            for now in [false, true, false] {
+                covered = now
+                wallpaper.visibilityChanged()
+            }
+            try #require(news.count == 2)
+            news[0]()
+            #expect(wallpaper.picture != nil)
+            news[1]()
+            #expect(wallpaper.picture == nil && wallpaper.metal != nil)
+        }
+    }
+
+    /// The app itself, set up but not running: what it is told reaches the wallpapers and the glass.
+    @MainActor @Test func theAppFollowsPressureAndLighter() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            // Registered only, so that nothing is saved.
+            let settings = try #require(UserDefaults(suiteName: "test-" + UUID().uuidString))
+            settings.register(defaults: ["lighter": "off", "fullRateOnBattery": false])
+            let app = App(settings: settings), full = try Painter(earth: earth, widestGlobe: 400)
+            (app.engine, app.painter, app.glass) = (engine, full, Glass(engine: engine, painter: full))
+            var heat: (ProcessInfo.ThermalState) -> Void = { _ in }, memory: (DispatchSource.MemoryPressureEvent) -> Void = { _ in }, onBattery = false
+            app.isOnBattery = { onBattery }
+            app.pressure = Pressure(.init { heat = $0; memory = $1 }) { [unowned app] in app.matchPower() }
+            app.wallpapers = [try unseen(engine, full)]
+            defer { app.wallpapers.forEach { $0.close() } }
+            @MainActor func rate() -> Float { app.wallpapers[0].frameRate.preferred ?? 0 }
+
+            app.matchPower()
+            #expect(rate() >= 60 && !app.glass.saving)
+            for (press, clear) in [({ heat(.serious) }, { heat(.nominal) }), ({ memory(.warning) }, { memory(.normal) })] {
+                press()
+                #expect(rate() == 30 && app.glass.saving)
+                clear()
+                #expect(rate() >= 60 && !app.glass.saving)
+            }
+
+            // Chosen, it brings a painter with the smaller lights, and its wallpapers draw less on battery than others do.
+            settings.register(defaults: ["lighter": "on"])
+            app.matchPainter()
+            #expect(app.painter.isLighter)
+            onBattery = true
+            app.matchPower()
+            #expect(rate() == 60, "a wallpaper of the full painter")
+            app.wallpapers[0].close()
+            app.wallpapers = [try unseen(engine, app.painter)]
+            app.matchPower()
+            #expect(rate() == 30)
+            settings.register(defaults: ["lighter": "off"])
+            app.matchPainter()
+            #expect(!app.painter.isLighter)
+        }
     }
 }
 

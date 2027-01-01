@@ -24,17 +24,19 @@ extension ScreenShape {
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let settings = UserDefaults.standard
-    private var engine: Engine!
-    private var painter: Painter!
+    private let settings: UserDefaults
+    // Not private, so that the tests can set up an app that is not running.
+    var engine: Engine!
+    var painter: Painter!
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
-    private var wallpapers: [Wallpaper] = []
-    private var glass: Glass!
+    var wallpapers: [Wallpaper] = []
+    var glass: Glass!
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
-    private var pressure: Pressure?
+    var pressure: Pressure?
+    var isOnBattery = { IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String? == kIOPMBatteryPowerKey }
     private let network = NWPathMonitor()
     private var appearance: NSKeyValueObservation?
     private var isMenuOpen = false
@@ -43,6 +45,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lighter: Lighter { chosen("lighter", .automatic) }
     private var cities: CityDensity { chosen("cities", .standard) }
     private var style: Style { Style(theme: themeChoice.theme, palette: chosen("colors", .byLayer), globe: chosen("globe", .lights), tilt: chosen("from", .south)) }
+    init(settings: UserDefaults = .standard) { self.settings = settings }
+
     /// Before the 30 days, a speed was saved as seconds for each turn of 17: 24, 240 or 1200 for Fast, Normal and Slow.
     static func keepSpeed(in settings: UserDefaults) {
         let old = settings.double(forKey: "secondsPerTurn")
@@ -60,7 +64,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
-            painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe, style: style, isLighter: lighter.isOn())
+            painter = try makePainter(widestGlobe, style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
             painter.style = style
         } catch {
@@ -165,16 +169,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    private func build() {
-        // A wider screen than any before needs a larger earth picture, or the lights are soft.
-        // Lighter has a smaller one.
-        let widest = max(shapes.map(\.widestGlobe).max() ?? 0, widestGlobe), isLighter = lighter.isOn()
-        if widest > widestGlobe || isLighter != painter.isLighter, let other = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest, style: painter.style, isLighter: isLighter) {
+    private func makePainter(_ widest: CGFloat, _ style: Style) throws -> Painter {
+        try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest, style: style, isLighter: lighter.isOn())
+    }
+
+    /// A wider screen than any before needs a larger earth picture, or the lights are soft. Lighter has a smaller one.
+    func matchPainter() {
+        let widest = max(shapes.map(\.widestGlobe).max() ?? 0, widestGlobe)
+        if widest > widestGlobe || lighter.isOn() != painter.isLighter, let other = try? makePainter(widest, painter.style) {
             other.showsBorders = painter.showsBorders
             // Said again, this readies its shaders.
             other.style = painter.style
             (painter, widestGlobe) = (other, widest)
         }
+    }
+
+    private func build() {
+        matchPainter()
         // A city that was removed or moved is no place to be.
         if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
@@ -192,9 +203,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         matchPower()
     }
 
-    private func matchPower() {
-        let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
-        let saving = source == kIOPMBatteryPowerKey && (painter.isLighter || !settings.bool(forKey: "fullRateOnBattery")), isPressed = pressure?.isOn ?? false   // none yet if it is hot from the start
+    func matchPower() {
+        let saving = isOnBattery() && (painter.isLighter || !settings.bool(forKey: "fullRateOnBattery")), isPressed = pressure?.isOn ?? false   // none yet if it is hot from the start
         wallpapers.forEach { $0.setFrameRate(saving: saving, isPressed: isPressed) }
         // Either way the glass draws 30.
         glass.saving = saving || isPressed

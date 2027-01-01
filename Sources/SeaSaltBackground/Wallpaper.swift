@@ -4,15 +4,23 @@ import QuartzCore
 /// One borderless window per screen, above the system wallpaper and below the desktop icons.
 @MainActor
 final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
-    private let window: NSWindow
+    let window: NSWindow
     private let view = NSView()
     /// Gone while nothing of the wallpaper can be seen, and its drawables with it. Its last frame then stays in front of its place.
     private(set) var metal: CAMetalLayer?
     private let still = CALayer(), drawn: CGRect, scale: CGFloat, pixels: CGSize
     var picture: IOSurface? { still.contents as? IOSurface }
     private var stillTime: CFTimeInterval?, hiddenAt: CFTimeInterval = 0, rest: Timer?, isAsleep = false
+    /// Counts the layers, so that news of a frame is never taken for news of another layer's. And the frames drawn on this one.
+    private var generation = 0, fresh = 0, swap: Timer?
+    /// Calls back once macOS has shown the frame.
+    var whenShown: (CAMetalDrawable, @escaping () -> Void) -> Void = { drawable, done in
+        drawable.addPresentedHandler { if $0.presentedTime > 0 { DispatchQueue.main.async(execute: done) } }
+    }
     /// Whether other windows cover all of it.
     lazy var isCovered: () -> Bool = { [window] in !window.occlusionState.contains(.visible) }
+    /// Whether its screen is off, for a wake that nothing told of.
+    lazy var isScreenOff: () -> Bool = { [screenID] in CGDisplayIsAsleep(screenID) != 0 }
     private var isHidden: Bool { isAsleep || isCovered() }
     /// What was last drawn, and how many frames, for the tests.
     private(set) var last: (moment: Engine.Moment, count: Int)?
@@ -29,11 +37,11 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
     let textSizes: Set<TextSize>, globeSizes: Set<GlobeSize>
-    private let engine: Engine
+    private let engine: Engine, screenID: UInt32
     private let painter: Painter
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
     private var link: CAMetalDisplayLink?
-    private var frameRate = CAFrameRateRange.default
+    private(set) var frameRate = CAFrameRateRange.default
     private var saving = false, isPressed = false, isFlying = false
     private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
@@ -41,7 +49,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// The tests give a box of their own to stand in for the screen.
     init(screen: NSScreen, box: CGRect? = nil, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, fadeIn: Bool) {
-        self.engine = engine
+        (self.engine, screenID) = (engine, ScreenShape(screen).id)
         self.painter = painter
         home = own.first(where: \.isHome)
         engine.homeCell = home.map(GridCell.init)
@@ -99,7 +107,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         window.animationBehavior = .none
         window.orderFront(nil)
 
-        NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(homeValuesArrived), name: HomeCache.arrived, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -200,10 +208,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         if isStill || isHidden {
             link?.invalidate()
             link = nil
-        } else if link == nil {
+        } else if link == nil, let metal {
             // It hands over a drawable that is ready and the time that frame will be seen. Asking the layer for one at 120 Hz
             // held the main thread until the next refresh, on every frame.
-            let link = CAMetalDisplayLink(metalLayer: metal!)
+            let link = CAMetalDisplayLink(metalLayer: metal)
             link.delegate = self
             link.preferredFrameLatency = 2
             link.preferredFrameRateRange = frameRate
@@ -217,6 +225,11 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     @objc private func screensSlept() { isAsleep = true; visibilityChanged() }
     @objc private func screensWoke() { isAsleep = false; visibilityChanged() }
+    /// A window that comes into view is on a screen that is awake, whether or not the wake was told.
+    @objc private func occlusionChanged() {
+        if !isCovered() { isAsleep = false }
+        visibilityChanged()
+    }
 
     /// Hidden for a second, the last frame is kept as a picture and every drawable goes. Nothing says that the desktop is about to be seen,
     /// so the picture has to be right at any time: when the glass or another screen moves the globe on, it is drawn again.
@@ -224,7 +237,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         hiddenAt = CACurrentMediaTime()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isHidden, self.isReady, CACurrentMediaTime() - self.hiddenAt > 1 else { return }
+                guard let self, CACurrentMediaTime() - self.hiddenAt > 1 else { return }
+                if self.isAsleep, !self.isCovered(), !self.isScreenOff() { return self.screensWoke() }
+                guard self.isHidden, self.isReady else { return }
                 if self.picture == nil || self.stillTime != self.engine.lastTime { self.keepStill() }
             }
         }
@@ -255,6 +270,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         rest?.invalidate()
         rest = nil
         guard metal == nil else { return }
+        (generation, fresh) = (generation + 1, 0)
+        if picture != nil { awaitNewFrame() }
         let metal = CAMetalLayer()
         metal.device = painter.device
         metal.pixelFormat = .bgr10a2Unorm
@@ -272,8 +289,22 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         self.metal = metal
     }
 
-    private func dropStill() {
-        guard picture != nil, !isHidden, metal != nil else { return }
+    /// News of the first frame can fail to come, and a paused globe draws no other. So every half second, until the picture is gone: with fewer than
+    /// two frames drawn, one more, and with two, the last of them has had its time and the picture goes without the news.
+    private func awaitNewFrame() {
+        swap?.invalidate()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.picture != nil, !self.isHidden else { return timer.invalidate() }
+                if self.fresh < 2 { self.draw() } else { self.dropStill(for: self.generation) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        swap = timer
+    }
+
+    private func dropStill(for shown: Int) {
+        guard shown == generation, picture != nil, !isHidden, metal != nil else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         still.isHidden = true
@@ -302,11 +333,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     private func draw(on drawable: CAMetalDrawable, at time: CFTimeInterval) {
         if picture != nil {
-            drawable.addPresentedHandler { [weak self] shown in
-                guard shown.presentedTime > 0 else { return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.dropStill() } }
-            }
+            whenShown(drawable) { [weak self, generation] in MainActor.assumeIsolated { self?.dropStill(for: generation) } }
         }
+        fresh += 1
         draw(at: time) { painter.present($0, store: engine.store, second: $0.second.map { engine[$0].store }, layout: layout, in: drawn, scale: scale, drawable: drawable) }
     }
 
@@ -350,6 +379,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         link?.invalidate()
         link = nil
         rest?.invalidate()
+        swap?.invalidate()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         window.close()
