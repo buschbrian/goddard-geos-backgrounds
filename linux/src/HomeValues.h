@@ -17,6 +17,8 @@ public:
     /// Analysis only. Forecast fields are kept apart, so they cannot reach the 30-day line.
     const QHash<ModelStep, float> &values() const { return analysis; }
     int revision() const { return changes; }
+    /// The field is no longer here. What comes in its place is read again.
+    void forget(const FieldID &);
     void prepare(const FieldWindow &, GridCell);
     /// For stills, which cannot wait.
     void computeNow(const FieldWindow &, GridCell);

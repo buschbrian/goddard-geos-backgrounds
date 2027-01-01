@@ -36,6 +36,13 @@ void HomeCache::turnTo(GridCell next) {
     ++changes;
 }
 
+void HomeCache::forget(const FieldID &id) {
+    last.reset();
+    if (id.run) forecasts.remove(id); else analysis.remove(id.step);
+    asked.remove(id);
+    ++changes;
+}
+
 void HomeCache::prepare(const FieldWindow &window, GridCell next) {
     turnTo(next);
     const auto now = std::pair(window, store.countIn(window));
@@ -83,7 +90,7 @@ std::optional<HomeNote> homeNote(Engine &engine, const Moment &moment, const Pla
     const FieldID id = moment.window->shown(moment.phase);
     const GridCell cell = GridCell::of(home);
     const auto layers = moment.layers();
-    engine.homeCell = cell;
+
     QStringList now, widest;
     for (const Species s : layers) {
         HomeCache &cache = engine[s].home;

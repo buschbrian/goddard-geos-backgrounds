@@ -1266,6 +1266,55 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
 }
 
+/// The join is looked at again each time the days move on, on both sides.
+@MainActor @Test func aJoinIsCheckedAgainWhenTheDaysMoveOn() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        #expect(salt.runs(after: step) == [run])
+        let next = step.advanced(by: 1), bad = Data(repeating: 0xFF, count: FieldStore.fileSize)
+        try salt.save(Data(count: FieldStore.fileSize), for: next)
+        try bad.write(to: try #require(salt.file(FieldID(step: next.advanced(by: 1), run: run))))
+        #expect(salt.runs(after: next).isEmpty, "a damaged forecast field")
+    }
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: try #require(salt.file(FieldID(step: step))))
+        #expect(try FieldStore(folder: salt.folder).runs(after: step).isEmpty, "a damaged analysis")
+    }
+}
+
+/// A still exactly at its field is drawn whatever its neighbors hold.
+@MainActor @Test func aStillBesideADamagedFieldShowsItsField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), window = FieldWindow(newest: step)
+        for k in [99, 101] { try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: salt.folder.appending(path: window.oldest.advanced(by: k).fileName)) }
+        let store = try FieldStore(folder: salt.folder), engine = Engine(stores: [store])
+        #expect(store.available.count == 240)
+        engine.seek(100.0 / 239)
+        let moment = engine.advance(to: 0), pair = try #require(moment.pair)
+        #expect(moment.saltOpacity == 1 && store.field(window.id(pair.a)) != nil && store.field(window.id(pair.b)) != nil)
+    }
+}
+
+/// A file named for the year 9999 must not make the search long, and the days both have may end at neither layer's newest field.
+@MainActor @Test func twoLayersMeetBeforeAStrayField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+        let far = try #require(ModelStep(date: Date(timeIntervalSince1970: 253_370_764_800 + 5400)))
+        try FileManager.default.removeItem(at: dust.folder.appending(path: step.fileName))
+        let blank = Data(count: FieldStore.fileSize)
+        try blank.write(to: dust.folder.appending(path: FieldWindow(newest: step).oldest.advanced(by: -1).fileName))
+        try blank.write(to: salt.folder.appending(path: FieldWindow(newest: step).oldest.advanced(by: -1).fileName))
+        try blank.write(to: dust.folder.appending(path: step.advanced(by: 1).fileName))
+        try blank.write(to: salt.folder.appending(path: far.fileName))
+        let stores = try [salt, dust].map { try FieldStore(species: $0.species, folder: $0.folder) }
+        let took = ContinuousClock().measure { #expect(Engine(stores: stores, show: .together).window?.newest == step.advanced(by: -1)) }
+        #expect(took < .seconds(2), "\(took)")
+    }
+}
+
 /// What the forecast says must not change a picture of the past.
 @MainActor @Test func aForecastLeavesTheAnalysisAlone() throws {
     try withFolder { folder in

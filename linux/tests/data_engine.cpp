@@ -1,5 +1,6 @@
 // What plays, when, and how it fades.
 #include "data_help.h"
+#include <QElapsedTimer>
 #include <cmath>
 #include <filesystem>
 #include <set>
@@ -438,6 +439,57 @@ private slots:
         QVERIFY(first.open(QIODevice::WriteOnly) && first.write(QByteArray(FieldStore::fileSize, char(0xFF))) == FieldStore::fileSize);
         first.close();
         QVERIFY(!Engine({std::make_shared<FieldStore>(Species::Salt, store->folder)}, Show::Salt, true).window()->run);
+    }
+
+    /// The join is looked at again each time the days move on, on both sides.
+    void aJoinIsCheckedAgainWhenTheDaysMoveOn() {
+        const QByteArray bad(FieldStore::fileSize, char(0xFF));
+        const auto write = [&](const QString &path) { QFile file(path); return file.open(QIODevice::WriteOnly) && file.write(bad) == bad.size(); };
+        {
+            const QTemporaryDir folder;
+            const auto store = filled(Species::Salt, folder.path());
+            save(run, *store, step);
+            QCOMPARE(store->runs(step).size(), 1u);
+            store->save(flat(0), step.advanced(1));
+            QVERIFY(write(store->file({step.advanced(2), run})));
+            QVERIFY2(store->runs(step.advanced(1)).empty(), "a damaged forecast field");
+        }
+        const QTemporaryDir folder;
+        const auto store = filled(Species::Salt, folder.path());
+        save(run, *store, step);
+        QFile::remove(store->file({step, {}}));
+        QVERIFY(write(store->file({step, {}})));
+        QVERIFY2(FieldStore(Species::Salt, store->folder).runs(step).empty(), "a damaged analysis");
+    }
+
+    /// A still exactly at its field is drawn whatever its neighbors hold.
+    void aStillBesideADamagedFieldShowsItsField() {
+        const QTemporaryDir folder;
+        const auto store = filled(Species::Salt, folder.path());
+        for (const int k : {99, 101}) {
+            QFile file(store->file({plain.oldest().advanced(k), {}}));
+            file.remove();
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(QByteArray(FieldStore::fileSize, char(0xFF))) == FieldStore::fileSize);
+        }
+        Engine engine({store});
+        QCOMPARE(store->available().size(), 240);
+        engine.seek(100.0 / 239);
+        const Moment m = engine.advance(0);
+        QVERIFY(m.pair && m.saltOpacity == 1 && store->field(plain.id(m.pair->a)) && store->field(plain.id(m.pair->b)));
+    }
+
+    /// A file named for the year 9999 must not make the search long, and the days both have may end at neither layer's newest field.
+    void twoLayersMeetBeforeAStrayField() {
+        const QTemporaryDir folder;
+        const int far = int(step.distance(*ModelStep::at(at(u"9998-12-31T01:30:00Z"_s))));
+        auto some = range(-240, -1), others = some;
+        for (const int k : {0, far}) some.push_back(k);
+        others.push_back(1);
+        const auto salt = stored(Species::Salt, folder.path(), some), dust = stored(Species::Dust, folder.path(), others);
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(Engine({salt, dust}, Show::Together).window()->newest == step.advanced(-1));
+        QVERIFY(timer.elapsed() < 2000);
     }
 
     /// What the forecast says must not change a picture of the past.

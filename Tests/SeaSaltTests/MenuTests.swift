@@ -342,8 +342,8 @@ private func blank(at file: URL) throws {
     }
     for text in ["Millcreek, Utah", "91, 0", "0, 181", "40.69", "", "40.69 N, 111.88", "40.69 N, 111.88 S", "-40.69 S, 111.88 W", "40°75′ N, 111° W"] { #expect(Place.coordinates(text) == nil, "\(text)") }
     // What could be a position never goes to the map service, even where it cannot be read.
-    for text in ["91, 0", "40.69", "40.69 N, 111.88", "40 N 111 W", "lat 40 lon -111", "home 40.69 / -111.88", "40°75′ N, 111° W", "40,69 -111,88", "GPS 40 -111", "40 -111 home", "UTM 12T 428000 4505000", "DMS 40 41 N 111 53 W", "85GC+XW", "84109", "", "TQ 300800", "TQ 3080", "TQ300800", "Grid 300800", "Home ½, ¼", "TQ 3080 London", "near TQ3080", "Grid 3080", "London SU 41 15"] { #expect(!Place.isName(text), "\(text)") }
-    for text in ["Millcreek, UT 84109", "Millcreek, Utah", "Coeur d'Alene", "Å", "東京", "Paris 75001", "100 Mile House"] { #expect(Place.isName(text), "\(text)") }
+    for text in ["91, 0", "40.69", "40.69 N, 111.88", "40 N 111 W", "lat 40 lon -111", "home 40.69 / -111.88", "40°75′ N, 111° W", "40,69 -111,88", "GPS 40 -111", "40 -111 home", "UTM 12T 428000 4505000", "DMS 40 41 N 111 53 W", "85GC+XW", "84109", "", "TQ 300800", "TQ 3080", "TQ300800", "Grid 300800", "Home ½, ¼", "TQ 3080 London", "near TQ3080", "Grid 3080", "London SU 41 15", "TQ-3080 London", "TQ.30/80", "8FVC0000+", "near 85GC+"] { #expect(!Place.isName(text), "\(text)") }
+    for text in ["Millcreek, UT 84109", "Millcreek, Utah", "Coeur d'Alene", "Å", "東京", "Paris 75001", "Paris-75001", "100 Mile House"] { #expect(Place.isName(text), "\(text)") }
     #expect(Species.dust.peak(0.4567) == "0.457" && Species.dust.peak(4.103) == "4.10" && Species.rain.peak(46.25) == "46.2" && Species.rain.peak(130.125) == "130")
     #expect(every(About.makeKeys().items).contains { $0.action == #selector(NSText.paste(_:)) && $0.keyEquivalent == "v" })
     settings.set([["name": "", "latitude": 1.0, "longitude": 1.0], ["name": "Nowhere", "latitude": 95.0, "longitude": 1.0]], forKey: "ownCities")

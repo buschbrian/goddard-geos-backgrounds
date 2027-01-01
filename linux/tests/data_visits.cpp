@@ -142,12 +142,35 @@ private slots:
         QCOMPARE(cache.values()[at(20)], 0.5f);
     }
 
+    /// What was read from a field goes with it, and is read again from the one that replaces it.
+    void aFieldLostAfterItWasReadLeavesNothingBehind() {
+        const QTemporaryDir folder;
+        Engine engine({numbered(Species::Salt, folder.path(), range(0, 239), true)}, Show::Salt, true);
+        Track &track = engine[Species::Salt];
+        const FieldWindow w = *engine.window();
+        const ModelStep lost = w.oldest().advanced(50);
+        track.statistics.computeNow(w);
+        track.home.computeNow(w, GridCell::of(home));
+        QVERIFY(track.home.values().size() == 240 && track.statistics.values().size() == 240);
+        for (const FieldID &id : {FieldID{lost, {}}, w.forecast()[3]}) {
+            QVERIFY(track.home.value(id) && track.statistics.value(id));
+            QFile file(track.store->file(id));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(field(NAN)) == FieldStore::fileSize);
+            file.close();
+            track.store->recheck(id);
+            QVERIFY(!track.home.value(id) && !track.statistics.value(id) && track.home.values().size() == 239);
+        }
+        track.store->save(field(0.5f), lost);
+        track.home.prepare(w, GridCell::of(home));
+        QTRY_COMPARE(track.home.values().value(lost), 0.5f);
+    }
+
     /// So its first picture says the value, not that there is none. And a paused picture hears of it.
     void theNextLayersValuesAreReadBeforeItShows() {
         Engine engine({salt, dust});
         int arrivals = 0;
         connect(&engine, &Engine::arrived, [&] { ++arrivals; });
-        homeNote(engine, engine.advance(0), home);
+        engine.homeCell = GridCell::of(home);
         engine.setShow(Show::Dust);
         QCOMPARE(engine.layers(), std::vector{Species::Salt});
         QTRY_COMPARE(engine[Species::Dust].home.values().size(), 240);

@@ -77,7 +77,7 @@ GlobePictures GlobePictures::read(int width, bool withLand, bool withLights) {
     GlobePictures pictures;
     if (withLand) {
         const QByteArray rings = contents(":/globe/land-50m.bin");
-        const QSize size(std::min(width, 7344) / 2, std::min(width, 7344) / 4);   // Black Marble's own width, as on the Mac
+        const QSize size(width / 2, width / 4);   // as on the Mac
         QByteArray map(size.width() * size.height(), 0);
         if (salt_land_map(reinterpret_cast<const uint8_t *>(rings.constData()), size_t(rings.size()), quint32(size.width()),
                           quint32(size.height()), reinterpret_cast<uint8_t *>(map.data()))) {

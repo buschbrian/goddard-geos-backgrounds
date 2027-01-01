@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -78,11 +79,14 @@ struct SaltRenderer {
         d->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
         if (bytesPerTexel == 4 && device->supportsFamily(MTL::GPUFamilyApple8)) d->setCompressionType(MTL::TextureCompressionTypeLossy);
         auto texture = NS::TransferPtr(device->newTexture(d));
-        auto from = NS::TransferPtr(device->newBuffer(data, size_t(w) * h * bytesPerTexel, MTL::ResourceStorageModeShared));
+        // Read where it is if it starts on a page, as large pictures do. The rest of its last page is then readable too.
+        const size_t length = size_t(w) * h * bytesPerTexel, page = size_t(getpagesize());
+        auto from = NS::TransferPtr(uintptr_t(data) % page ? device->newBuffer(data, length, MTL::ResourceStorageModeShared)
+                                                           : device->newBuffer(const_cast<uint8_t *>(data), (length + page - 1) / page * page, MTL::ResourceStorageModeShared, nullptr));
         if (!texture || !from) return {};
         auto *buffer = queue->commandBuffer();
         auto *blit = buffer->blitCommandEncoder();
-        blit->copyFromBuffer(from.get(), 0, w * bytesPerTexel, size_t(w) * h * bytesPerTexel, MTL::Size(w, h, 1), texture.get(), 0, 0, MTL::Origin(0, 0, 0));
+        blit->copyFromBuffer(from.get(), 0, w * bytesPerTexel, length, MTL::Size(w, h, 1), texture.get(), 0, 0, MTL::Origin(0, 0, 0));
         blit->generateMipmaps(texture.get());
         blit->endEncoding();
         buffer->commit();

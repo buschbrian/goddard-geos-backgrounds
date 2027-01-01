@@ -19,7 +19,7 @@ final class Painter {
     var style = Style() {
         didSet {
             salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core)
-            // Only a night globe shows the city lights, and they take 140 MB on a large screen.
+            // Only a night globe shows the city lights, and they take 70 MB on a large screen, or 140 on an M1.
             if style.showsLights {
                 if !hasLights { hasLights = Self.loadLights(earth, width, Handle(renderer: renderer)) }
             } else if hasLights {
@@ -62,7 +62,7 @@ final class Painter {
     }
 
     /// Without readable borders the globe is drawn without them. The land is the app's own unless another is given.
-    init(earth: URL, borders: URL? = nil, land: URL? = nil, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
+    init(earth: URL, borders: URL? = nil, land: URL? = nil, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm, style: Style = Style()) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
         self.device = device
         var message = [CChar](repeating: 0, count: 512)
@@ -77,13 +77,13 @@ final class Painter {
         // One texel per pixel at the middle of the globe is enough, and saves memory on small screens.
         width = min(max(Int(widestGlobe * .pi), 4096), 8192)
         self.earth = earth
-        guard let picture = Self.pixels(earth, width) else { throw SetupError(description: "The Black Marble image could not be read") }
-        guard salt_renderer_set_lights(renderer, picture.data!.assumingMemoryBound(to: UInt8.self), UInt32(picture.width), UInt32(picture.height))
-        else { throw SetupError(description: "The Black Marble image did not load on the GPU") }
-        // Half the size of the picture. Without a readable map the globe is all sea.
+        self.style = style
+        hasLights = style.showsLights
+        if hasLights, !Self.loadLights(earth, width, Handle(renderer: renderer)) { throw SetupError(description: "The Black Marble image could not be read") }
+        // Half the size of the lights. Without a readable map the globe is all sea.
         let rings = (try? Data(contentsOf: land ?? App.land)) ?? Data()
         hasLand = rings.withUnsafeBytes {
-            salt_renderer_set_land(renderer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, UInt32(picture.width / 2), UInt32(picture.height / 2))
+            salt_renderer_set_land(renderer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, UInt32(width / 2), UInt32(width / 4))
         }
     }
 

@@ -50,6 +50,13 @@ std::optional<SaltStats> StatsCache::compute(const QString &file, Species specie
     return stats;
 }
 
+void StatsCache::forget(const FieldID &id) {
+    d->last.reset();
+    if (id.run) d->forecasts.remove(id); else d->values.remove(id.step);
+    d->asked.remove(id);
+    ++d->revision;
+}
+
 void StatsCache::prepare(const FieldWindow &window) {
     const auto now = std::pair(window, d->store.countIn(window));
     if (d->last == now) return;

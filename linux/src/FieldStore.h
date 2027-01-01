@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QSet>
+#include <functional>
 #include <stdexcept>
 
 struct SaveError : std::runtime_error {
@@ -27,6 +28,8 @@ public:
     bool has(const FieldID &) const;
     /// Null if it is not here. One that is gone or damaged is given up, so that it is downloaded again.
     Halves field(const FieldID &) const;
+    /// Told of a field that was here and is gone or damaged, so that nothing worked out from it stays.
+    std::function<void(const FieldID &)> onLoss;
     /// Looks at the file again after something else could not read it, and gives the field up if it is gone or damaged, though it may still be open here.
     void recheck(const FieldID &);
     /// The stored fields of a window, its forecast included, and a number that changes as more arrive.

@@ -25,8 +25,7 @@ struct FieldStore::Private {
     QSet<ModelStep> available;
     std::map<ForecastRun, std::unique_ptr<FieldStore>> forecasts;
     std::deque<std::pair<ModelStep, Halves>> open;
-    /// Runs whose first field has been read and is good.
-    QSet<ForecastRun> joined;
+
     bool isReadOnly;
 
     void close(const ModelStep &step) { std::erase_if(open, [&](const auto &known) { return known.first == step; }); }
@@ -47,7 +46,7 @@ struct FieldStore::Private {
     }
 };
 
-FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : species(s), folder(path), d(new Private{s, path, {}, {}, {}, {}, isReadOnly}) {
+FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : species(s), folder(path), d(new Private{s, path, {}, {}, {}, isReadOnly}) {
     if (!isReadOnly && !QDir().mkpath(path)) throw std::runtime_error("The folder for " + species::name(s).toLower().toStdString() + " could not be made");
     // Only the names that QTemporaryFile and the Mac app give.
     static const QRegularExpression part(u"^\\d{8}_\\d{4}\\.f16\\.([A-Za-z0-9]{6}|sb-.*)$"_s);
@@ -75,7 +74,9 @@ const QSet<ModelStep> &FieldStore::available() const { return d->available; }
 FieldStore *FieldStore::forecast(const ForecastRun &run) const {
     if (const auto known = d->forecasts.find(run); known != d->forecasts.end()) return known->second.get();
     try {
-        return (d->forecasts[run] = std::make_unique<FieldStore>(species, d->folderOf(run), d->isReadOnly)).get();
+        auto &made = d->forecasts[run] = std::make_unique<FieldStore>(species, d->folderOf(run), d->isReadOnly);
+        made->onLoss = [this, run](const FieldID &id) { if (onLoss) onLoss({id.step, run}); };
+        return made.get();
     } catch (const std::runtime_error &) {
         d->forecasts.erase(run);
         return nullptr;
@@ -102,6 +103,7 @@ Halves FieldStore::field(const FieldID &id) const {
     Halves data = read(file(id), species);
     if (!data) {
         d->available.remove(id.step);
+        if (onLoss) onLoss(id);
         return nullptr;
     }
     d->open.emplace_back(id.step, data);
@@ -152,10 +154,9 @@ std::vector<ForecastRun> FieldStore::runs(const ModelStep &newest) const {
     std::erase_if(all, [&](const ForecastRun &run) {
         const FieldWindow window{newest, run};
         const auto fields = window.forecast();
-        if (run.first > newest.advanced(1) || !has(window.id(newest)) || !has(fields[0])
-            || std::ranges::count_if(fields, [&](const FieldID &id) { return !has(id); }) > Track::holesAllowed) return true;
-        if (!d->joined.contains(run) && field(fields[0])) d->joined.insert(run);
-        return !d->joined.contains(run);
+        return run.first > newest.advanced(1) || !has(window.id(newest)) || !has(fields[0])
+            || std::ranges::count_if(fields, [&](const FieldID &id) { return !has(id); }) > Track::holesAllowed
+            || !field(window.id(newest)) || !field(fields[0]);
     });
     return all;
 }

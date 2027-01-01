@@ -211,9 +211,10 @@ final class Engine {
             return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
         }
         // One may be a few fields ahead of the other, so this is not always a day that either offers.
-        if let first = all.last?.newest, let last = all.first?.newest {
-            for window in (first...last).reversed().map({ FieldWindow(newest: $0) })
-            where layers.allSatisfy({ tracks[$0]!.store.has(window.id(window.newest)) && tracks[$0]!.isNearlyWhole(window) }) { return forecast(window) }
+        if let last = all.first?.newest {
+            let here = layers.map { tracks[$0]!.store.available }, both = here.dropFirst().reduce(here[0]) { $0.intersection($1) }
+            for window in both.filter({ $0 <= last }).sorted(by: >).prefix(FieldWindow.count).map({ FieldWindow(newest: $0) })
+            where layers.allSatisfy({ tracks[$0]!.isNearlyWhole(window) }) { return forecast(window) }
         }
         if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
         func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
@@ -358,7 +359,7 @@ final class Engine {
 
     /// The two fields to draw, if every layer on screen has both. In a still, a field exactly at its own time needs no other.
     private func drawable(at phase: Double, in window: FieldWindow, still: Bool) -> (a: ModelStep, b: ModelStep, mix: Double)? {
-        func isHere(_ step: ModelStep) -> Bool { shownTracks.allSatisfy { $0.window == window && $0.store.has(window.id(step)) } }
+        func isHere(_ step: ModelStep) -> Bool { shownTracks.allSatisfy { $0.window == window && $0.store.field(window.id(step)) != nil } }
         let pair = window.bracket(at: phase)
         if isHere(pair.a), isHere(pair.b) { return pair }
         guard still else { return nil }
@@ -424,7 +425,7 @@ final class Engine {
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
-        if field?.step != dated?.step { dated = field.map { ($0.step, $0.step.label) } }
+        if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
                       saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),

@@ -32,6 +32,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         self.engine = engine
         self.painter = painter
         home = own.first(where: \.isHome)
+        engine.homeCell = home.map(GridCell.init)
         let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
         layout = Layout(size: size, free: free, arrangement: arrangement)
         (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
@@ -195,9 +196,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         if isStill { draw() }
     }
 
-    /// One picture now. A running link shows any change with its next frame.
+    /// One picture now. A running link shows any change with its next frame, and a covered desktop is drawn when it is uncovered.
     private func draw() {
-        guard isReady, link == nil, let drawable = metal.nextDrawable() else { return }
+        guard isReady, link == nil, window.occlusionState.contains(.visible), let drawable = metal.nextDrawable() else { return }
         draw(on: drawable, at: CACurrentMediaTime())
     }
 

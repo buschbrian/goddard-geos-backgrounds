@@ -1,5 +1,6 @@
 #include "Track.h"
 #include "NASAFeed.h"
+#include <QPointer>
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -7,6 +8,10 @@ using namespace Qt::StringLiterals;
 Track::Track(std::shared_ptr<FieldStore> s, bool forecast)
     : store(std::move(s)), statistics(*store), home(*store), motions(*store), includesForecast(forecast) {
     if (const auto best = store->bestWindow()) shown = complete(*best);
+    store->onLoss = [statistics = QPointer(&statistics), home = QPointer(&home)](const FieldID &id) {
+        if (statistics) statistics->forget(id);
+        if (home) home->forget(id);
+    };
 }
 
 int Track::missing() const {

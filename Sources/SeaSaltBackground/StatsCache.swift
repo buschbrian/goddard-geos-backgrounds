@@ -18,6 +18,14 @@ final class StatsCache {
 
     init(store: FieldStore) { self.store = store }
 
+    /// The field is no longer here. What comes in its place is read again.
+    func forget(_ id: FieldID) {
+        (last, forecasts[id]) = (nil, nil)
+        if id.run == nil { values[id.step] = nil }
+        asked.remove(id)
+        revision += 1
+    }
+
     nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
         guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
         var stats = SaltStats()

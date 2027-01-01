@@ -50,9 +50,10 @@ void landMap(const std::vector<int16_t> &points, int w, int h, uint8_t *map) {
 
 std::vector<int16_t> mapPoints(const uint8_t *bytes, size_t length) {
     constexpr int16_t gap = INT16_MIN;
+    if (!bytes || length < 16 || length % 4) return {};
     std::vector<int16_t> points(length / 2);
-    std::memcpy(points.data(), bytes, points.size() * 2);
-    if (length < 16 || length % 4 || points[0] != gap || points[points.size() - 2] != gap) return {};
+    std::memcpy(points.data(), bytes, length);
+    if (points[0] != gap || points[points.size() - 2] != gap) return {};
     for (size_t i = 0; i < points.size(); i += 2) {
         const int longitude = points[i], latitude = points[i + 1];
         if (longitude == gap ? latitude != gap : std::abs(longitude) > 180 * 180 || std::abs(latitude) > 90 * 180) return {};

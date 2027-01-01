@@ -11,6 +11,8 @@ public:
     std::optional<SaltStats> value(const FieldID &) const;
     const QHash<ModelStep, SaltStats> &values() const;      // analysis only
     int revision() const;
+    /// The field is no longer here. What comes in its place is read again.
+    void forget(const FieldID &);
     void prepare(const FieldWindow &);
     void computeNow(const FieldWindow &);                   // for stills
     /// Nothing for a field that is gone or damaged. Any thread may call it.

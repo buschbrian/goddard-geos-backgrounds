@@ -158,8 +158,14 @@ struct Engine::Private {
         if (all.empty()) return {};
         std::ranges::stable_sort(all, [](const FieldWindow &a, const FieldWindow &b) { return a.newest > b.newest; });
         // One may be a few fields ahead of the other, so this is not always a day that either offers.
-        for (FieldWindow w{all.front().newest, {}}; w.newest >= all.back().newest; w.newest = w.newest.advanced(-1)) {
-            if (std::ranges::all_of(layers, [&](Species s) { return track(s).store->has(w.id(w.newest)) && track(s).isNearlyWhole(w); })) return withForecast(w, layers);
+        std::vector<ModelStep> both;
+        for (const ModelStep &s : track(layers[0]).store->available())
+            if (s <= all.front().newest && std::ranges::all_of(layers, [&](Species other) { return track(other).store->available().contains(s); })) both.push_back(s);
+        std::ranges::sort(both, std::greater());
+        if (both.size() > size_t(FieldWindow::count)) both.resize(size_t(FieldWindow::count));
+        for (const ModelStep &newest : both) {
+            const FieldWindow w{newest, {}};
+            if (std::ranges::all_of(layers, [&](Species s) { return track(s).isNearlyWhole(w); })) return withForecast(w, layers);
         }
         const auto shared = std::ranges::find_if(all, [&](const FieldWindow &w) {
             return std::ranges::all_of(offers, [&](const auto &offer) { return std::ranges::find(offer, w) != offer.end(); });
@@ -267,7 +273,7 @@ struct Engine::Private {
     }
     /// The two fields to draw, if every layer on screen has both. In a still, a field exactly at its own time needs no other.
     std::optional<FieldWindow::Bracket> drawable(const FieldWindow &window, bool isStill) const {
-        const auto isHere = [&](const ModelStep &step) { return everyTrack([&](const Track &t) { return t.window() == window && t.store->has(window.id(step)); }); };
+        const auto isHere = [&](const ModelStep &step) { return everyTrack([&](const Track &t) { return t.window() == window && t.store->field(window.id(step)); }); };
         const auto pair = window.bracket(phase);
         if (isHere(pair.a) && isHere(pair.b)) return pair;
         if (!isStill) return {};

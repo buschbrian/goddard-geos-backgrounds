@@ -10,8 +10,8 @@ final class FieldStore {
     private(set) var available: Set<ModelStep> = []
     private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
-    /// Runs whose first field has been read and is good.
-    private var joined: Set<ForecastRun> = []
+    /// Told of a field that was here and is gone or damaged, so that nothing worked out from it stays.
+    var onLoss: (FieldID) -> Void = { _ in }
     /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
     private let isReadOnly: Bool
 
@@ -41,6 +41,7 @@ final class FieldStore {
     func forecast(_ run: ForecastRun) -> FieldStore? {
         if let known = forecasts[run] { return known }
         let store = try? FieldStore(species: species, folder: runsFolder.appending(path: run.name), isReadOnly: isReadOnly)
+        store?.onLoss = { [weak self] in self?.onLoss(FieldID(step: $0.step, run: run)) }
         forecasts[run] = store
         return store
     }
@@ -68,7 +69,7 @@ final class FieldStore {
             let window = FieldWindow(newest: newest, run: run)
             return run.first <= newest.advanced(by: 1) && has(window.id(newest)) && has(window.forecast[0])
                 && window.forecast.filter { !has($0) }.count <= Track.holesAllowed
-                && (joined.contains(run) || field(window.forecast[0]) != nil && joined.insert(run).inserted)
+                && field(window.id(newest)) != nil && field(window.forecast[0]) != nil
         }
     }
 
@@ -117,6 +118,7 @@ final class FieldStore {
         guard let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
               data.length == Self.fileSize, Self.isValid(data, of: species) else {
             available.remove(step)
+            onLoss(FieldID(step: step))
             return nil
         }
         open.append((step, data))

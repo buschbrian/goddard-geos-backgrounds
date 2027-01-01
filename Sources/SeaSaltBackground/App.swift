@@ -58,7 +58,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
-            painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe)
+            painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe, style: style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
             painter.style = style
         } catch {
