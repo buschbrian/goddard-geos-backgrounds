@@ -56,18 +56,18 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         #expect(Double(stats.maxLatitude) == latitude && Double(stats.maxLongitude) == longitude, "\(column) \(row): \(stats.maxLatitude) \(stats.maxLongitude)")
         for (north, east) in [(0.0, 0.0), (0.49, 0.49), (-0.49, -0.49), (0.49, -0.49), (-0.49, 0.49)] {
             let lat = min(max(latitude + north * 0.25, -90), 90), lon = (longitude + east * 0.3125 + 540).truncatingRemainder(dividingBy: 360) - 180
-            #expect(HomeCache.value(in: file, at: GridCell(latitude: lat, longitude: lon)) == 0.625, "\(column) \(row) at \(lat), \(lon)")
+            #expect(HomeCache.value(in: file, of: .salt, at: GridCell(latitude: lat, longitude: lon)) == 0.625, "\(column) \(row) at \(lat), \(lon)")
         }
         for (north, east) in [(0.0, 0.51), (0.0, -0.51), (0.51, 0.0), (-0.51, 0.0)] {
             let lat = latitude + north * 0.25, lon = (longitude + east * 0.3125 + 540).truncatingRemainder(dividingBy: 360) - 180
             guard abs(lat) <= 90 else { continue }
-            #expect(HomeCache.value(in: file, at: GridCell(latitude: lat, longitude: lon)) == 0, "\(column) \(row) outside at \(lat), \(lon)")
+            #expect(HomeCache.value(in: file, of: .salt, at: GridCell(latitude: lat, longitude: lon)) == 0, "\(column) \(row) outside at \(lat), \(lon)")
         }
     }
     // 180 east is 180 west.
     #expect(GridCell(latitude: 0, longitude: 180) == GridCell(latitude: 0, longitude: -180) && GridCell(latitude: 0, longitude: 179.9).column == 0)
     #expect(GridCell(latitude: 90, longitude: 0).row == top && GridCell(latitude: -90, longitude: 0).row == 0)
-    #expect(HomeCache.value(in: folder.appending(path: "none.f16"), at: GridCell(home)) == nil)
+    #expect(HomeCache.value(in: folder.appending(path: "none.f16"), of: .salt, at: GridCell(home)) == nil)
 }
 
 @MainActor @Test func theHomeIsReadOnceForEveryFieldAndAgainWhenItMoves() async throws {
@@ -98,6 +98,25 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         #expect(other[.dust].home.values.count == 2)
         try other.remove(.dust)
         #expect(other[.dust].home.values.isEmpty)
+    }
+}
+
+/// A damaged field has no value at home, wherever in it the damage is, until it has been downloaded again.
+@MainActor @Test func aDamagedFieldHasNoValueAtHome() async throws {
+    try await inFolder { folder in
+        let stored = try store(.salt, in: folder), window = FieldWindow(newest: newest), cell = GridCell(home)
+        let bad = [10, 20, 30].map(window.oldest.advanced(by:))
+        try field(0.01, elsewhere: .nan).write(to: stored.folder.appending(path: bad[0].fileName))
+        try field(10_000).write(to: stored.folder.appending(path: bad[1].fileName))
+        try field(-1).write(to: stored.folder.appending(path: bad[2].fileName))
+        let cache = HomeCache(store: stored)
+        cache.prepare(window, at: cell)
+        try await read(cache) { cache.values.count == 237 }
+        #expect(bad.allSatisfy { cache.values[$0] == nil && !stored.available.contains($0) })
+        for step in bad { try stored.save(field(0.5), for: step) }
+        cache.prepare(window, at: cell)
+        try await read(cache) { cache.values.count == 240 }
+        #expect(bad.allSatisfy { cache.values[$0] == 0.5 })
     }
 }
 

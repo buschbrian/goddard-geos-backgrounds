@@ -31,11 +31,9 @@ final class HomeCache {
 
     init(store: FieldStore) { self.store = store }
 
-    nonisolated static func value(in file: URL, at cell: GridCell) -> Float? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize else { return nil }
-        let value = Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
-        // The statistics look through the whole field, and give up one that is damaged.
-        return value.isFinite && value >= 0 ? value : nil
+    nonisolated static func value(in file: URL, of species: Species, at cell: GridCell) -> Float? {
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
+        return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
     }
 
     func value(_ id: FieldID) -> Float? { !store.has(id) ? nil : id.run == nil ? values[id.step] : forecasts[id] }
@@ -57,8 +55,9 @@ final class HomeCache {
         let files = fields(in: window).compactMap { id in store.has(id) && !asked.contains(id) ? store.file(id).map { (id: id, url: $0) } : nil }
         guard !files.isEmpty else { return }
         asked.formUnion(files.map(\.id))
+        let species = store.species
         queue.async {
-            let read = files.map { file in (file.id, autoreleasepool { Self.value(in: file.url, at: cell) }) }
+            let read = files.map { file in (file.id, autoreleasepool { Self.value(in: file.url, of: species, at: cell) }) }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(read, at: cell) } }
         }
     }
@@ -68,14 +67,19 @@ final class HomeCache {
         turn(to: cell)
         let here = fields(in: window).filter(store.has)
         asked.formUnion(here)
-        keep(here.map { id in (id, store.file(id).flatMap { Self.value(in: $0, at: cell) }) }, at: cell)
+        keep(here.map { id in (id, store.file(id).flatMap { Self.value(in: $0, of: store.species, at: cell) }) }, at: cell)
     }
 
     private func keep(_ read: [(FieldID, Float?)], at cell: GridCell) {
         guard cell == self.cell else { return }
         for (id, value) in read {
-            // Not read, it is tried again with the next field that arrives.
-            guard let value else { asked.remove(id); continue }
+            // Gone or damaged, it is given up here and read when it has been downloaded again.
+            guard let value else {
+                asked.remove(id)
+                last = nil
+                _ = store.field(id)
+                continue
+            }
             if id.run == nil { values[id.step] = value } else { forecasts[id] = value }
         }
         revision += 1

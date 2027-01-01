@@ -61,6 +61,7 @@ final class StatsCache {
         // Gone or damaged, it is given up here and worked out when it has been downloaded again.
         guard let stats else {
             asked.remove(id)
+            last = nil
             _ = store.field(id)
             return
         }
