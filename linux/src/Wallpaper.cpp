@@ -54,6 +54,8 @@ void Wallpaper::setFacts(const ScreenFacts &facts) {
 void Wallpaper::apply(const Settings &settings, const Look &chosen) {
     wanted = chosen;
     globe->prepare(wanted);
+    arrangement = settings.arrangement;
+    ownCities = settings.ownCities;
     showsBorders = settings.showBorders;
     showsPlaces = settings.showPlaces;
     showsPanels = settings.showPanels;
@@ -101,7 +103,9 @@ void Wallpaper::draw() {
     state.size = window.size();
     state.free = QRectF(QPointF(), state.size).marginsRemoved(now.reserved.value_or(QMargins()));
     state.scale = window.effectiveDevicePixelRatio();
-    const Layout layout(state.size, state.free);
+    state.arrangement = arrangement;
+    state.ownCities = ownCities;
+    const Layout layout(state.size, state.free, arrangement);
     state.center = layout.center;
     state.radius = layout.radius;
     state.showsBorders = showsBorders;

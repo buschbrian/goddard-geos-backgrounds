@@ -1,4 +1,6 @@
 #include "Settings.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QStandardPaths>
 
 namespace themeChoice {
@@ -49,6 +51,9 @@ Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
     if (file.contains("turnsGlobe")) turnsGlobe = flag("turnsGlobe", true);
     if (auto sides = word("margins").split(' ', Qt::SkipEmptyParts); sides.size() == 4)
         margins = QMargins(sides[3].toInt(), sides[0].toInt(), sides[1].toInt(), sides[2].toInt());
+    for (const QString &one : word("hiddenPanels").split(' ')) if (const auto p = panel::named(one)) arrangement.hidden.insert(*p);
+    for (const QString &one : word("swappedPanels").split(' ')) if (const auto r = row::named(one)) arrangement.swapped.insert(*r);
+    ownCities = places::read(QJsonDocument::fromJson(word("ownCities").toUtf8()).array().toVariantList());
     save();
 }
 
@@ -72,5 +77,11 @@ void Settings::save() {
     if (turnsGlobe) file.setValue("turnsGlobe", *turnsGlobe); else file.remove("turnsGlobe");
     if (margins) file.setValue("margins", QString("%1 %2 %3 %4").arg(margins->top()).arg(margins->right()).arg(margins->bottom()).arg(margins->left()));
     else file.remove("margins");
+    QStringList hidden, swapped;
+    for (Panel p : arrangement.hidden) hidden << panel::raw(p);
+    for (Row r : arrangement.swapped) swapped << row::raw(r);
+    file.setValue("hiddenPanels", hidden.join(' '));
+    file.setValue("swappedPanels", swapped.join(' '));
+    file.setValue("ownCities", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(places::saved(ownCities))).toJson(QJsonDocument::Compact)));
     file.sync();
 }

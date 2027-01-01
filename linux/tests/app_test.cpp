@@ -53,10 +53,13 @@ private slots:
             s.from = Tilt::Antarctic;
             s.turnsGlobe = false;
             s.margins = QMargins(4, 1, 2, 3);
+            s.arrangement = {{Panel::Chart, Panel::Legend}, {Row::Middle}};
+            s.ownCities = {{"Saint-Jérôme, \"QC\"", 45.78, -74}};
             s.save();
         }
         Settings s(file);
         QVERIFY(s.show == Show::SulfateNitrate && s.theme == ThemeChoice::Match && s.from == Tilt::Antarctic && s.turnsGlobe == false && s.margins == QMargins(4, 1, 2, 3));
+        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}) && (s.ownCities == std::vector{Place{"Saint-Jérôme, \"QC\"", 45.78, -74}}));
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
     }
 
@@ -188,12 +191,20 @@ private slots:
         QVERIFY(run("pause").ok && now("paused").toBool() && run("status").text.startsWith("Paused: ") && run("pause toggle").ok && !now("paused").toBool() && run("pause").ok && run("resume").ok && !now("paused").toBool());
         QVERIFY(run("turn off").ok && !now("turnsGlobe").toBool() && run("turn auto").ok && now("turnsGlobe").toBool());
         QVERIFY(run("margins 30 0 10 5").ok && !run("margins 30").ok && !run("margins a b c d").ok && run("margins auto").ok);
+        QVERIFY(run("panel legend off").ok && run("panel chart toggle").ok && run("swap middle").ok && run("swap top on").ok && !run("panel legend").ok && !run("panel lid off").ok && !run("swap left").ok);
+        QCOMPARE(now("hiddenPanels").toArray(), QJsonArray({"legend", "chart"}));
+        QCOMPARE(now("swappedPanels").toArray(), QJsonArray({"top", "middle"}));
+        QVERIFY(run("swap middle").ok && now("swappedPanels").toArray().size() == 1 && run("panels reset").ok && now("hiddenPanels").toArray().isEmpty() && now("swappedPanels").toArray().isEmpty());
+        QVERIFY(app.run({"city", "add", "Salt Lake City", "40.76", "-111.89"}).ok && app.run({"city", "add", "Salt Lake City", "40.8,", "-111.9"}).ok && now("places").toBool());
+        QCOMPARE(run("city list").text, "Salt Lake City  40.8, -111.9");
+        QVERIFY(!run("city add Millcreek").ok && !run("city add Nowhere 91 0").ok && !run("city remove Nowhere").ok && !run("city").ok);
+        QVERIFY(app.run({"city", "remove", "Salt Lake City"}).ok && now("ownCities").toArray().isEmpty() && run("city add Here 1 2").ok);
         QVERIFY(run("first-day").ok && run("newest-day").ok && run("check").ok);
         QVERIFY(!run("").ok && !run("dance").ok && run("dance").text.contains("first-day") && run("help").ok);
 
         // The next start finds the same.
         Settings again;
-        QVERIFY(again.show == Show::SulfateNitrate && again.theme == ThemeChoice::Day && again.secondsPerDay == 2 && !again.showPlaces && again.includeForecast);
+        QVERIFY(again.show == Show::SulfateNitrate && again.theme == ThemeChoice::Day && again.secondsPerDay == 2 && again.showPlaces && again.ownCities.size() == 1 && again.includeForecast);
     }
 
     void onlyWhatIsNotInUseIsRemoved() {
@@ -218,6 +229,7 @@ private slots:
             QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));
             QStringList words = row.value().toObject()["action"].toString().split(' ');
             if (words.takeFirst() != "goddard-geos-backgrounds" || words == QStringList{"quit"}) continue;
+            if (words[0] == "swap" || words[0] == "panels") QVERIFY(app.run({"panels", "reset"}).ok);
             if (words == QStringList{"next"}) QVERIFY(app.run({"layer", "salt"}).ok);
             if (words.last() == "toggle" && words.first() != "pause") { words.last() = "off"; QVERIFY(app.run(words).ok); words.last() = "toggle"; }
             QVERIFY2(app.run(words).ok, qPrintable(row.key()));

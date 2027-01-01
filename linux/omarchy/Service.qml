@@ -26,7 +26,7 @@ Item {
     command: ["omarchy-shell", "background", "setSuspended", told ? "true" : "false"]
     onExited: function(code) {
       if (code !== 0) retry.start()
-      else if (told !== root.drawing) root.tell()
+      else if (told !== root.drawing) Qt.callLater(root.tell)
     }
   }
 

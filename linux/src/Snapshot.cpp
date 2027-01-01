@@ -9,12 +9,14 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QQuickRenderControl>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <stdexcept>
 
 static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
-                           "[--forecast] [--events FILE] [--no-places] [--no-borders]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
+                           "[--forecast] [--events FILE] [--no-places] [--no-borders] "
+                           "[--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
 
 static void draw(QStringList arguments) {
     /// Reads "--name value" and takes it out of the arguments.
@@ -48,6 +50,23 @@ static void draw(QStringList arguments) {
         if (!file.open(QFile::ReadOnly)) throw std::runtime_error("--events needs a saved reply");
         events = eventfeed::decode(file.readAll());
     }
+    const auto set = [&]<class T, class Raw>(const QString &name, const std::vector<T> &all, Raw raw) {
+        std::set<T> some;
+        QStringList names;
+        for (T one : all) names << raw(one);
+        for (const QString &word : option(name).value_or("").split(',', Qt::SkipEmptyParts)) {
+            const auto one = chosen(all, raw, word);
+            if (!one) throw std::runtime_error((name + ": " + names.join(", ")).toStdString());
+            some.insert(*one);
+        }
+        return some;
+    };
+    state.arrangement = {set("--hide", panel::all(), panel::raw), set("--swap", row::all(), row::raw)};
+    if (const auto city = option("--city")) {
+        const auto at = places::coordinates(city->section('=', 0, 0));
+        if (!at || city->section('=', 1).isEmpty()) throw std::runtime_error("--city needs LATITUDE,LONGITUDE=NAME");
+        state.ownCities = {{city->section('=', 1), at->first, at->second}};
+    }
     state.showsPlaces = !arguments.removeAll("--no-places");
     state.showsBorders = !arguments.removeAll("--no-borders");
     const bool forecast = arguments.removeAll("--forecast");
@@ -72,14 +91,15 @@ static void draw(QStringList arguments) {
     state.scale = qGuiApp->devicePixelRatio();
     // Room for a bar above and one below, as in the Mac app's stills.
     state.free = {0, 34, state.size.width(), state.size.height() - 104};
-    const Layout layout(state.size, state.free);
+    const Layout layout(state.size, state.free, state.arrangement);
     state.center = layout.center;
     state.radius = layout.radius;
     QImage picture = GlobeStill::drawn(state);
-    if (picture.isNull()) throw std::runtime_error("The globe was not drawn. It needs Vulkan, or OpenGL on a running desktop");
+    if (picture.isNull()) throw std::runtime_error("The globe was not drawn. A still needs Vulkan");
 
     // The words need no GPU.
-    QQuickWindow window;
+    QQuickRenderControl control;
+    QQuickWindow window(&control);
     window.setColor(Qt::transparent);
     window.resize(state.size.toSize());
     PlacesItem places(window.contentItem());
@@ -87,10 +107,10 @@ static void draw(QStringList arguments) {
     places.setStill(true);
     places.setEvents(events);
     for (QQuickItem *item : {static_cast<QQuickItem *>(&places), static_cast<QQuickItem *>(&panels)}) item->setSize(state.size);
-    window.show();
     places.setState(state);
     panels.setState(state);
     QImage words = window.grabWindow();
+    if (words.isNull()) throw std::runtime_error("The words were not drawn");
     words.setDevicePixelRatio(1);
     picture.setDevicePixelRatio(1);
     QPainter(&picture).drawImage(0, 0, words);
@@ -98,7 +118,8 @@ static void draw(QStringList arguments) {
 }
 
 int snapshot(int count, char **words) {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // The only platform of Qt's with Vulkan and without a desktop. Nothing is shown.
+    qputenv("QT_QPA_PLATFORM", "vkkhrdisplay");
     // The scale belongs to the whole program in Qt, so it is read before anything else.
     for (int i = 0; i < count; i++) if (const char *at = strchr(words[i], '@'); at && i == 3) qputenv("QT_SCALE_FACTOR", at + 1);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);

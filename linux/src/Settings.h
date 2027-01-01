@@ -1,6 +1,8 @@
 #pragma once
 // What a person has chosen, kept in $XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf. Same names and standards as the Mac app's.
+#include "Arrangement.h"
 #include "Look.h"
+#include "Place.h"
 #include "Species.h"
 #include <QMargins>
 #include <QSettings>
@@ -42,6 +44,10 @@ struct Settings {
     std::optional<bool> turnsGlobe;
     /// Room for bars that the desktop does not tell of. Empty asks the desktop.
     std::optional<QMargins> margins;
+
+    /// Panels turned off, and rows with their sides the other way around.
+    Arrangement arrangement;
+    std::vector<Place> ownCities;
 
     Look look(bool prefersLight) const;
     void save();

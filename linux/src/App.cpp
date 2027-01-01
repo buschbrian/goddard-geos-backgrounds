@@ -19,6 +19,12 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   globe NAME        lights, dark, outlines
   from NAME         arctic, north, equator, south, antarctic
   places, borders, panels, events, forecast    on, off or toggle
+  panel NAME        on, off or toggle one of dataset, date, legend, numbers, chart, timeline, method, sources
+  swap ROW          the left and right of top, middle or bottom change places, and again to change back
+  panels reset      every panel back where it was
+  city add NAME LATITUDE LONGITUDE             such as city add "Salt Lake City" 40.76 -111.89
+  city remove NAME
+  city list
   pause             on, off or toggle. Alone it is on
   resume
   speed NAME        fast, normal, slow
@@ -119,10 +125,10 @@ Reply App::run(const QStringList &words) {
     const auto refused = [&](const QString &why) { return Reply{false, command + ": " + why}; };
     const auto done = [&](auto &&...changes) { (changes(), ...); settings.save(); wake(); return Reply{}; };
     /// on, off or toggle.
-    const auto flip = [&](bool now) -> std::optional<bool> {
-        if (value == "on") return true;
-        if (value == "off") return false;
-        if (value == "toggle") return !now;
+    const auto flip = [](const QString &word, bool now) -> std::optional<bool> {
+        if (word == "on") return true;
+        if (word == "off") return false;
+        if (word == "toggle") return !now;
         return {};
     };
     const auto choose = [&](Show show) {
@@ -161,10 +167,44 @@ Reply App::run(const QStringList &words) {
         const auto from = chosen(Settings::tilts(), raw, value);
         return from ? done([&] { settings.from = *from; apply(); }) : refused(list(Settings::tilts(), raw));
     }
+    const auto place = [&](auto &set, const auto &one, bool on) { return done([&] { if (on) set.insert(one); else set.erase(one); apply(); }); };
+    if (command == "panel") {
+        const auto one = chosen(panel::all(), panel::raw, value);
+        if (!one) return refused(list(panel::all(), panel::raw));
+        auto &hidden = settings.arrangement.hidden;
+        const auto on = flip(words.value(2), !hidden.contains(*one));
+        return on ? place(hidden, *one, !*on) : refused("on, off or toggle");
+    }
+    if (command == "swap") {
+        const auto one = chosen(row::all(), row::raw, value);
+        if (!one) return refused(list(row::all(), row::raw));
+        auto &swapped = settings.arrangement.swapped;
+        const auto on = flip(words.value(2, "toggle"), swapped.contains(*one));
+        return on ? place(swapped, *one, *on) : refused("on, off or toggle");
+    }
+    if (command == "panels" && value == "reset") return done([&] { settings.arrangement = {}; apply(); });
+    if (command == "city") {
+        auto &own = settings.ownCities;
+        const QString name = words.value(2).simplified().left(40);
+        if (value == "list") {
+            QStringList lines;
+            for (const Place &p : own) lines << QString("%1  %2, %3").arg(p.name).arg(p.latitude).arg(p.longitude);
+            return {true, lines.isEmpty() ? "No cities of your own" : lines.join('\n')};
+        }
+        if (value == "add") {
+            const auto at = places::coordinates(words.mid(3).join(' '));
+            if (name.isEmpty() || !at) return refused("add NAME LATITUDE LONGITUDE. Names are not looked up");
+            std::erase_if(own, [&](const Place &p) { return p.name == name; });
+            own.push_back({name, at->first, at->second});
+            return done([&] { settings.showPlaces = true; apply(); });
+        }
+        if (value == "remove") return std::erase_if(own, [&](const Place &p) { return p.name == name; }) ? done([&] { apply(); }) : refused("no city of yours has that name");
+        return refused("add, remove or list");
+    }
     for (auto [name, setting] : {std::pair{"places", &Settings::showPlaces}, {"borders", &Settings::showBorders}, {"panels", &Settings::showPanels},
                                  {"events", &Settings::showEvents}, {"forecast", &Settings::includeForecast}, {"full-rate", &Settings::fullRateOnBattery}}) {
         if (command != name) continue;
-        const auto on = flip(settings.*setting);
+        const auto on = flip(value, settings.*setting);
         if (!on) return refused("on, off or toggle");
         const bool isNew = settings.*setting != *on;
         settings.*setting = *on;
@@ -173,7 +213,7 @@ Reply App::run(const QStringList &words) {
         return done([&] { matchPower(); }, [&] { apply(); });
     }
     if (command == "pause" || command == "resume") {
-        const auto on = command == "resume" ? false : value.isEmpty() ? true : flip(engine.paused);
+        const auto on = command == "resume" ? false : value.isEmpty() ? true : flip(value, engine.paused);
         if (!on) return refused("on, off or toggle");
         engine.paused = *on;
         wake();
@@ -184,7 +224,7 @@ Reply App::run(const QStringList &words) {
         return refused("fast, normal, slow");
     }
     if (command == "turn") {
-        const auto on = flip(engine.turnsGlobe);
+        const auto on = flip(value, engine.turnsGlobe);
         if (!on && value != "auto") return refused("on, off, toggle or auto");
         // Back to the usual, it follows the desktop's reduced motion again.
         return done([&] { settings.turnsGlobe = on == !power.reducedMotion ? std::nullopt : on; matchPower(); });
@@ -210,7 +250,7 @@ Reply App::run(const QStringList &words) {
     }
     if (command == "status") return {true, value == "--json" ? QString::fromUtf8(QJsonDocument(json()).toJson()).trimmed() : this->words()};
     if (command == "quit") { QTimer::singleShot(0, qGuiApp, &QGuiApplication::quit); return {}; }
-    return {false, command == "help" ? help : "Not a command: " + command + "\n\n" + help};
+    return {command == "help", command == "help" ? help : "Not a command: " + command + "\n\n" + help};
 }
 
 Task<void> App::removeLayer(Species layer) {
@@ -254,12 +294,16 @@ QJsonObject App::json() {
                                {"margins", QJsonArray{bars.top(), bars.right(), bars.bottom(), bars.left()}}, {"framesPerSecond", wallpaper->frameRate()},
                                {"frames", qint64(wallpaper->frames())}, {"covered", wallpaper->facts().isCovered}, {"drawing", wallpaper->isRunning()}};
     }
+    QJsonArray hidden, swapped;
+    for (Panel p : settings.arrangement.hidden) hidden << panel::raw(p);
+    for (Row r : settings.arrangement.swapped) swapped << row::raw(r);
     const auto window = engine.window();
     return {{"version", QCoreApplication::applicationVersion()}, {"status", words()}, {"layer", show::raw(engine.show())}, {"paused", engine.paused}, {"phase", engine.phase()},
             {"first", window ? QJsonValue(window->oldest().date().toString(Qt::ISODate)) : QJsonValue()}, {"last", window ? QJsonValue(window->last().date().toString(Qt::ISODate)) : QJsonValue()},
             {"forecast", settings.includeForecast}, {"forecastRun", window && window->run ? QJsonValue(window->run->name()) : QJsonValue()},
             {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)},
             {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
+            {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"ownCities", QJsonArray::fromVariantList(places::saved(settings.ownCities))},
             {"events", settings.showEvents}, {"fullRateOnBattery", settings.fullRateOnBattery}, {"onBattery", power.onBattery}, {"savesPower", power.savesPower},
             {"layers", layers}, {"screens", screens}};
 }

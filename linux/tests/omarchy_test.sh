@@ -103,7 +103,7 @@ shell
 until_true '[[ $(told) == "background setSuspended true" ]]' 20 || fail "Omarchy's background was not hidden"
 [[ $(grep -c setSuspended "$CALLS") == 1 ]] || fail "it was told more than once"
 pass "starts the program and hides Omarchy's background"
-pkill -9 -x goddard-geos-ba
+pkill -9 -f 'goddard-geos-backgrounds$'
 until_true '[[ $(told) == "background setSuspended false" ]]' || fail "a crash did not give the background back"
 pass "gives it back after a crash"
 "$program" >"$work/program.log" 2>&1 &

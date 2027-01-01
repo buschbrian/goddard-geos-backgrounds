@@ -1,9 +1,11 @@
 #pragma once
 // One borderless surface per screen, on the background layer and below every window. It takes no clicks and no keys.
+#include "Arrangement.h"
 #include "Desktop.h"
 #include "Engine.h"
 #include "Events.h"
 #include "Look.h"
+#include "Place.h"
 #include <QQuickWindow>
 #include <QTimer>
 
@@ -58,6 +60,8 @@ private:
     QTimer next;
     ScreenFacts now;
     Look look, wanted;
+    Arrangement arrangement;
+    std::vector<Place> ownCities;
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     double rate = 60, last = 0, frameTime = 0;
     quint64 drawn = 0;
