@@ -79,6 +79,10 @@ struct SaltRenderer {
         d->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
         if (bytesPerTexel == 4 && device->supportsFamily(MTL::GPUFamilyApple8)) d->setCompressionType(MTL::TextureCompressionTypeLossy);
         auto texture = NS::TransferPtr(device->newTexture(d));
+        if (!texture) {
+            d->setCompressionType(MTL::TextureCompressionTypeLossless);
+            texture = NS::TransferPtr(device->newTexture(d));
+        }
         // Read where it is if it starts on a page, as large pictures do. The rest of its last page is then readable too.
         const size_t length = size_t(w) * h * bytesPerTexel, page = size_t(getpagesize());
         auto from = NS::TransferPtr(uintptr_t(data) % page ? device->newBuffer(data, length, MTL::ResourceStorageModeShared)
