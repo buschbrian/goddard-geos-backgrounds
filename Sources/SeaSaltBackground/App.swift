@@ -291,6 +291,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.secondsPerDay = MenuContents.speeds[item.tag].seconds
         settings.set(engine.secondsPerDay, forKey: "secondsPerDay")
         matchPower()
+        redrawIfPaused()
     }
 
     @objc func toggleFullRate() {
