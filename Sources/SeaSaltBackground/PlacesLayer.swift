@@ -25,30 +25,69 @@ struct Place {
     ]
 }
 
+/// How many cities there are to show. Each choice adds to the one before it, and names still give way where they would meet.
+enum CityDensity: String, CaseIterable {
+    case few, standard, many, most
+
+    var name: String {
+        switch self {
+        case .few: "Fewer"
+        case .standard: "Standard"
+        case .many: "More"
+        case .most: "Most"
+        }
+    }
+
+    /// The cities of More and of Most, from the file made by tools/cities.py.
+    private static let others: [[Place]] = {
+        let file = Bundle.main.url(forResource: "cities", withExtension: "txt") ?? URL(filePath: "Resources/cities.txt")
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n\n").map { group in
+            group.split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t")
+                guard parts.count == 3, let latitude = Double(parts[1]), let longitude = Double(parts[2]) else { return nil }
+                return Place(String(parts[0]), latitude, longitude)
+            }
+        }
+    }()
+
+    /// So many names that one is always near another. Each is then shown or not, with a short fade between, and none stays half faded.
+    var isCrowded: Bool { self == .many || self == .most }
+
+    var places: [Place] {
+        switch self {
+        case .few: Array(Place.all.prefix(16))
+        case .standard: Place.all
+        case .many: Place.all + Self.others.prefix(1).joined()
+        case .most: Place.all + Self.others.joined()
+        }
+    }
+}
+
 /// Names of cities at their places on the globe. They belong to the globe, so they stay while the data changes.
 final class PlacesLayer: CALayer {
     static let textSize: CGFloat = 13
     private static let dot: CGFloat = 2.5
     private let art: NameArt, look: Style
     private var center = CGPoint.zero, radius = 0.0
-    private let marks: [(place: Place, dot: CALayer, text: CALayer)]
+    private let marks: [(place: Place, dot: CALayer, text: CALayer)], pixelsPerPoint: CGFloat
     private(set) var shown: [EventsLayer.Shown] = []
+    /// For a crowded list: how far each name has faded in, and whether it has its place.
+    private let isCrowded: Bool
+    private var fades: [(value: Double, isOn: Bool)], last: Double?
+    private static let fadeTime = 0.35
 
     /// A person's own cities come first, so a name too close to one gives way.
-    init(pixelsPerPoint: CGFloat, look: Style = Style(), own: [Place] = []) {
-        self.look = look
+    init(pixelsPerPoint: CGFloat, look: Style = Style(), own: [Place] = [], cities: CityDensity = .standard) {
+        (self.look, self.pixelsPerPoint) = (look, pixelsPerPoint)
         let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
         self.art = art
         let spot = art.dot(radius: Self.dot), side = 2 * (Self.dot + NameArt.halo)
-        marks = (own + Place.all.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
+        marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
+        (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false), count: marks.count))
         super.init()
-        for (place, dot, text) in marks {
+        for (_, dot, text) in marks {
             dot.contents = spot
             dot.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            if let picture = art.name(place.name) {
-                text.contents = picture
-                text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
-            }
             for part in [dot, text] {
                 part.isHidden = true
                 addSublayer(part)
@@ -57,7 +96,7 @@ final class PlacesLayer: CALayer {
     }
     override init(layer: Any) {
         let other = layer as! PlacesLayer
-        (art, look, marks) = (other.art, other.look, [])
+        (art, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -68,7 +107,8 @@ final class PlacesLayer: CALayer {
     }
 
     /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
-    func update(longitude: Double, events: [EventsLayer.Shown] = []) {
+    /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
+    func update(longitude: Double, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -76,8 +116,10 @@ final class PlacesLayer: CALayer {
         let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(look.tilt.latitude))
         var held = events.map { (box: $0.box.union(CGRect(x: $0.anchor.x - 8, y: $0.anchor.y - 8, width: 16, height: 16)), strength: $0.opacity) }
         shown.removeAll(keepingCapacity: true)
-        for (place, dot, text) in marks {
-            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden) = (true, true); continue }
+        let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, step = passed < 0 || passed > 1 ? 1 : passed / Self.fadeTime
+        last = time
+        for (i, (place, dot, text)) in marks.enumerated() {
+            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false)); continue }
             let width = art.width(place.name), reach = Self.dot + 3
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
@@ -85,14 +127,26 @@ final class PlacesLayer: CALayer {
             let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
             let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
-            for other in held where strength > 0 {
+            if isCrowded {
+                // A name needs more room to come than to stay, so it does not come and go at the edge of another.
+                let room: CGFloat = fades[i].isOn ? 2 : 8
+                fades[i].isOn = strength > 0 && !held.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
+                fades[i].value = fades[i].isOn ? min(fades[i].value + step, 1) : max(fades[i].value - step, 0)
+                if fades[i].isOn { held.append((whole, 1)) }
+                strength = min(strength, fades[i].value)
+            } else { for other in held where strength > 0 {
                 let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
-            }
+            } }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }
             guard !hidden else { continue }
-            held.append((whole, strength))
+            // Drawn when it first shows, because most of a long list is on the far side or gives way.
+            if text.contents == nil, let picture = art.name(place.name) {
+                text.contents = picture
+                text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
+            }
+            if !isCrowded { held.append((whole, strength)) }
             shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: strength))
             (dot.opacity, text.opacity) = (Float(strength), Float(strength))
             dot.position = anchor

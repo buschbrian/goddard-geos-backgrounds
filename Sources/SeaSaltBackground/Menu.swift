@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, own: [Place] = [], showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -163,10 +163,13 @@ struct MenuContents {
             all.append(row)
         }
 
+        func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
+            [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
+        }
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
-                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
-                     heading("Your Cities")]
+                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
+            + group("How Many Cities", cities, #selector(App.setCities), name: \.name) + [heading("Your Cities")]
             + own.enumerated().map { item("Remove \($1.name.count > 24 ? $1.name.prefix(23) + "…" : $1.name)", #selector(App.removeCity), tag: $0) } + [item("Add a City…", #selector(App.addCity), key: "a")]
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
@@ -174,11 +177,10 @@ struct MenuContents {
             + [heading("Swap Left and Right")]
             // Without room beside the globe the legend and the numbers are parts of the other rows.
             + Row.allCases.enumerated().map { item($1.name, showsPanels && (hasSides || $1 != .middle) ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
+            + [heading("Text Size")] + TextSize.allCases.enumerated().map { item($1.name, textSizes.contains($1) ? #selector(App.setTextSize) : nil, on: arrangement.text == $1, tag: $0) }
+            + group("Globe Size", arrangement.globe, #selector(App.setGlobeSize), name: \.name)
             + [line(), item("Put Everything Back", arrangement == Arrangement() ? nil : #selector(App.resetPanels))]
 
-        func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
-            [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
-        }
         let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)
         for (item, palette) in zip(colors.dropFirst(), Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
         let next = next
@@ -186,7 +188,7 @@ struct MenuContents {
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
                 submenu("On the Globe", globe),
-                submenu("Data Panels", panels),
+                submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
                     + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
                 submenu("Playback", [

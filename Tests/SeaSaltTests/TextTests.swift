@@ -91,7 +91,7 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String] {
     var out: [String] = []
     let blocks: [CGRect] = [layout.timeline, layout.scale] + [layout.sources, layout.data, layout.statistics].compactMap { $0 }
-    let left = blocks.map(\.minX).min()!, right = blocks.map(\.maxX).max()!, near: CGFloat = 0.6
+    let left = blocks.map(\.minX).min()!, right = blocks.map(\.maxX).max()!, near = max(0.6, 0.5 / layout.zoom + 0.01)
     let middle = layout.center.x / layout.zoom, column = right - Layout.labelWidth
     for t in all {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
@@ -296,6 +296,31 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
         let layout = layouts(screens[3], Arrangement(hidden: [.timeline]))[0].layout
         #expect(engine.advance(to: 0).loaded != nil)
         #expect(written(engine, layout, size: screens[3], status: "Loading sea salt, 130 of 240 fields", drawn: false).contains { $0.text.contains("130 of 240") })
+    }
+}
+
+/// Every size keeps the rules, smaller words are smaller everywhere, and larger ones never cost the panels.
+@MainActor @Test func wordsAndGlobeComeInSizes() throws {
+    try inFolder { folder in
+        for show in [Show.carbon, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }, show: show, includesForecast: true)
+            engine.seek(0.95)
+            for size in screens + [CGSize(width: 1080, height: 1920)] {
+                let usual = layouts(size)
+                for globe in GlobeSize.allCases {
+                    for text in TextSize.allCases where text != .standard || globe != .full {
+                        for (i, (name, layout)) in layouts(size, Arrangement(text: text, globe: globe)).enumerated() {
+                            let found = problems(written(engine, layout, size: size), layout, size: size)
+                            #expect(found.isEmpty, "\(show) \(name) \(text) \(globe):\n\(found.joined(separator: "\n"))")
+                            let before = usual[i].layout
+                            #expect(text == .small ? layout.zoom < before.zoom - 0.05 : layout.zoom >= before.zoom, "\(name) \(text) \(globe): \(layout.zoom)")
+                            #expect((layout.flanks != nil) == (before.flanks != nil) && layout.data != nil, "\(name) \(text) \(globe)")
+                            #expect(globe == .full ? layout.radius > before.radius * 0.7 : layout.radius <= before.radius * 0.95, "\(name) \(text) \(globe): \(layout.radius)")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

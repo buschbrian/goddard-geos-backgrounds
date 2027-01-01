@@ -304,7 +304,7 @@ private func blank(at file: URL) throws {
     let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Arrangement(in: settings) == Arrangement())
-    let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle])
+    let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle], text: .large, globe: .medium)
     chosen.save(in: settings)
     #expect(Arrangement(in: settings) == chosen)
     try withLayers([.salt: 240]) { stores in
@@ -312,6 +312,9 @@ private func blank(at file: URL) throws {
         let panels = every(contents.items()).filter { $0.action == #selector(App.togglePanel) }
         #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.chart, .method] && panels.count == Panel.allCases.count)
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) && $0.state == .on }.map { Row.allCases[$0.tag] } == [.middle])
+        #expect(every(contents.items()).filter { [#selector(App.setTextSize), #selector(App.setGlobeSize)].contains($0.action) && $0.state == .on }.map(\.title) == ["Large", "Medium"])
+        contents.textSizes = [.small, .standard]
+        #expect(every(contents.items()).filter { $0.action == #selector(App.setTextSize) }.map { TextSize.allCases[$0.tag] } == [.small, .standard], "a size that changes nothing cannot be chosen")
         contents.hasSides = false
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) }.map { Row.allCases[$0.tag] } == [.top, .bottom], "nothing stands beside the globe to swap")
         contents.showsPanels = false

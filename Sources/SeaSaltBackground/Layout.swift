@@ -73,6 +73,17 @@ struct Layout {
             .integral.intersection(CGRect(origin: .zero, size: size))
     }
 
+    /// The text sizes that change something here. Large needs room that some screens do not have.
+    static func textSizes(size: CGSize, free: CGRect, _ arrangement: Arrangement) -> Set<TextSize> {
+        func zoom(_ text: TextSize) -> CGFloat {
+            var a = arrangement
+            a.text = text
+            return Layout(size: size, free: free, arrangement: a).zoom
+        }
+        let usual = zoom(.standard)
+        return Set(TextSize.allCases.filter { $0 == .standard || abs(zoom($0) - usual) > 0.01 })
+    }
+
     /// free is the part of the screen not covered by the menu bar or Dock.
     init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
         self.arrangement = arrangement
@@ -123,6 +134,17 @@ struct Layout {
             if best != nil { break }
         }
         if best == nil { area = whole }
+        if arrangement.globe != .full || arrangement.text == .small || arrangement.text == .large && best != nil {
+            // A chosen size starts from the standard one. Larger words take their room from the globe, and stop where they would meet each other.
+            let usual = area, side = min(whole.width, whole.height), smaller = side * (1 - arrangement.globe.factor) / 2, wanted = (best ?? 1) * arrangement.text.factor
+            search: for zoom in stride(from: wanted, to: min(wanted, best ?? 0.85) - 0.001, by: -0.02) {
+                for inset in stride(from: max(smaller, usual.minX - whole.minX), through: side * 0.25, by: 5) {
+                    area = whole.insetBy(dx: inset, dy: inset)
+                    if fits(zoom) { best = zoom; break search }
+                }
+                area = usual.width < whole.width - 2 * smaller ? usual : whole.insetBy(dx: smaller, dy: smaller)
+            }
+        }
         zoom = best ?? 1
         let c = corners(zoom)
         let beside = best == nil ? nil : sides(zoom), swapped = arrangement.swapped
