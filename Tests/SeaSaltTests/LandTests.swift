@@ -1,0 +1,136 @@
+import Foundation
+import SaltCore
+import Testing
+@testable import SeaSaltBackground
+
+private let file = URL(filePath: "Resources/land-50m.bin"), earth = URL(filePath: "Resources/black-marble-2016.jpg")
+
+private func landMap(_ bytes: [UInt8], _ width: Int, _ height: Int) -> [UInt8]? {
+    var map = [UInt8](repeating: 7, count: width * height)
+    return salt_land_map(bytes, bytes.count, UInt32(width), UInt32(height), &map) ? map : nil
+}
+
+/// A file of these rings, each a list of longitude and latitude in degrees.
+private func rings(_ all: [[(Double, Double)]]) -> [UInt8] {
+    let gap = (Int16.min, Int16.min)
+    var pairs: [(Int16, Int16)] = [gap]
+    for ring in all {
+        for point in ring + [ring[0]] { pairs.append((Int16(point.0 * 180), Int16(point.1 * 180))) }
+        pairs.append(gap)
+    }
+    var bytes: [UInt8] = []
+    for value in pairs.flatMap({ [$0.0, $0.1] }) { bytes += [UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8)] }
+    return bytes
+}
+
+/// The size of the map for a picture 7344 wide.
+private let width = 3672, height = 1836
+
+private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> Int {
+    Int(map[min(Int((90 - latitude) / 180 * Double(height)), height - 1) * width + min(Int((longitude + 180) / 360 * Double(width)), width - 1)])
+}
+
+@Test func knownPlacesAreLandOrWater() throws {
+    let map = try #require(landMap([UInt8](try Data(contentsOf: file)), width, height))
+    let water: [(String, Double, Double)] = [
+        ("Strait of Juan de Fuca", 48.25, -124.0), ("Puget Sound", 47.7, -122.5), ("Strait of Georgia", 49.25, -123.6),
+        ("Caspian Sea", 42, 50.5), ("Lake Superior", 47.5, -87), ("Lake Michigan", 44, -87), ("Great Salt Lake", 41.15, -112.6), ("Lake Victoria", -1, 33),
+        ("Hudson Bay", 60, -85), ("Pacific off Oregon", 44, -126), ("North Pole", 89.9, 0), ("west of Fiji", -17, 176.5), ("east of Fiji", -17.5, -179),
+    ]
+    let dry: [(String, Double, Double)] = [
+        ("Oregon forest", 43.5, -122.5), ("British Columbia forest", 53, -125), ("Quebec forest", 50, -72), ("Seattle", 47.6, -122.25),
+        ("Millcreek", 40.69, -111.85), ("Auckland", -36.95, 174.85), ("London", 51.5, -0.12), ("Tokyo", 35.68, 139.6), ("Sahara", 23, 10),
+        ("South Pole", -89.9, 0), ("Antarctica at 180", -85, 179.99), ("Antarctica at -180", -85, -179.99), ("Greenland", 72, -40),
+        ("Viti Levu, Fiji", -17.8, 178.0), ("Vanua Levu, Fiji", -16.6, 179.3), ("Taveuni, east of 180", -16.85, -179.98), ("Chukotka past 180", 67, -175),
+    ]
+    for (name, latitude, longitude) in water { #expect(land(map, latitude, longitude) < 64, "\(name)") }
+    for (name, latitude, longitude) in dry { #expect(land(map, latitude, longitude) > 192, "\(name)") }
+}
+
+@Test func landCoversAboutAsMuchAsOnEarth() throws {
+    let map = try #require(landMap([UInt8](try Data(contentsOf: file)), width, height))
+    var covered = 0.0, all = 0.0
+    for y in 0..<height {
+        let area = cos((0.5 - (Double(y) + 0.5) / Double(height)) * .pi)
+        covered += area * Double(map[y * width..<(y + 1) * width].reduce(0) { $0 + Int($1) }) / 255
+        all += area * Double(width)
+    }
+    #expect(covered / all > 0.285 && covered / all < 0.295, "\(covered / all)")
+}
+
+/// Borders run on land or through lakes and rivers, so nearly every point of them is on the map's land.
+@Test func theBordersRunOnTheLand() throws {
+    let map = try #require(landMap([UInt8](try Data(contentsOf: file)), width, height))
+    let bytes = [UInt8](try Data(contentsOf: URL(filePath: "Resources/borders-50m.bin")))
+    let values = stride(from: 0, to: bytes.count, by: 2).map { Int16(bitPattern: UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8) }
+    let points = stride(from: 0, to: values.count, by: 2).filter { values[$0] != .min }.map { (Double(values[$0 + 1]) / 180, Double(values[$0]) / 180) }
+    let share = Double(points.filter { land(map, $0.0, $0.1) >= 128 }.count) / Double(points.count)
+    #expect(share > 0.96, "\(share) of \(points.count)")
+}
+
+/// Each texel holds the share of its own area, with holes, and out to both edges and the South Pole.
+@Test func theCoverIsExact() throws {
+    // Texels of 10 degrees.
+    let box: [(Double, Double)] = [(-95.0, 12.5), (-72.5, 12.5), (-72.5, 35), (-95, 35)], hole: [(Double, Double)] = [(-87.5, 22.5), (-87.5, 27.5), (-82.5, 27.5), (-82.5, 22.5)]
+    let far: [(Double, Double)] = [(177.5, -90), (180.0, -90), (180, -75), (177.5, -75)], near: [(Double, Double)] = [(-180.0, -90), (-175, -90), (-175, -75), (-180, -75)]
+    let slant: [(Double, Double)] = [(0.0, 0.0), (30, 0), (0, 30)]
+    let map = try #require(landMap(rings([box, hole, far, near, slant]), 36, 18))
+    func share(_ x: Int, _ y: Int) -> Double { Double(map[y * 36 + x]) / 255 }
+    var expected = [Double](repeating: 0, count: 36 * 18)
+    func add(_ west: Double, _ east: Double, _ south: Double, _ north: Double, _ sign: Double) {
+        for y in 0..<18 { for x in 0..<36 {
+            let w = -180 + 10 * Double(x), n = 90 - 10 * Double(y)
+            expected[y * 36 + x] += sign * max(0, min(east, w + 10) - max(west, w)) * max(0, min(north, n) - max(south, n - 10)) / 100
+        } }
+    }
+    add(-95, -72.5, 12.5, 35, 1)
+    add(-87.5, -82.5, 22.5, 27.5, -1)
+    add(177.5, 180, -90, -75, 1)
+    add(-180, -175, -90, -75, 1)
+    // The slanted edge halves the texels it runs through, corner to corner.
+    for row in 0..<3 { for column in 0..<3 where column + row <= 2 { expected[(8 - row) * 36 + 18 + column] = column + row == 2 ? 0.5 : 1 } }
+    for y in 0..<18 { for x in 0..<36 { #expect(abs(share(x, y) - expected[y * 36 + x]) <= 1.0 / 255, "\(x) \(y)") } }
+}
+
+@MainActor @Test func aBadLandFileIsRefused() throws {
+    let whole = try Data(contentsOf: file), folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var outside = whole, open = whole
+    outside.replaceSubrange(4..<6, with: [0xFF, 0x7F])
+    open.replaceSubrange(4..<6, with: [UInt8(whole[4] ^ 1), whole[5]])
+    let short = Data(rings([[(0, 0), (1, 0)]]))
+    let bad: [Data] = [Data(), Data([0, 0x80]), whole.prefix(whole.count - 4), whole.prefix(1001), Data(whole.dropFirst(4)), outside, open, short, Data("<html>not found, sorry</html>".utf8)]
+    for (i, data) in bad.enumerated() {
+        #expect(landMap([UInt8](data), 64, 32) == nil, "\(i)")
+        let place = folder.appending(path: "\(i)")
+        try data.write(to: place)
+        #expect(try !Painter(earth: earth, land: place, widestGlobe: 200).hasLand, "\(i)")
+    }
+    #expect(try !Painter(earth: earth, land: folder.appending(path: "missing"), widestGlobe: 200).hasLand)
+    #expect(try Painter(earth: earth, widestGlobe: 200).hasLand)
+}
+
+/// The globe on screen takes its land from the map, the right way round.
+@MainActor @Test func theGlobeShowsTheLandWhereItIs() throws {
+    let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let painter = try Painter(earth: earth, widestGlobe: 1200, format: .bgra8Unorm)
+    painter.style = Style(theme: .day, globe: .dark, tilt: .north)
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let moment = Engine.Moment(phase: 0, window: nil, label: nil, longitude: -100, saltOpacity: 0, pair: nil, path: nil)
+    let image = try #require(painter.snapshot(moment, store: try FieldStore(folder: folder), layout: layout, size: size, scale: 1, labels: nil))
+    let pixels = [UInt8](image.dataProvider!.data! as Data)
+    /// Red of the pixel at a place, seen with 100 W in the middle and the tilt north, 30 degrees. The camera is 6 Earth radii away.
+    func red(_ latitude: Double, _ longitude: Double) -> Int {
+        let lat = latitude * .pi / 180, lon = (longitude + 100) * .pi / 180, t = 30 * Double.pi / 180
+        let g = (x: cos(lat) * sin(lon), y: sin(lat), z: cos(lat) * cos(lon))
+        let n = (x: g.x, y: g.y * cos(t) - g.z * sin(t), z: g.y * sin(t) + g.z * cos(t)), away = Double(layout.radius) * 35.0.squareRoot() / (6 - n.z)
+        let x = Int(Double(layout.center.x) + n.x * away), y = Int(Double(size.height - layout.center.y) - n.y * away)
+        return Int(pixels[(y * 1200 + x) * 4 + 2])
+    }
+    let sea = red(35, -135), ground = red(38.5, -98.5)
+    #expect(ground - sea > 15)
+    for (latitude, longitude) in [(43.5, -122.5), (53.0, -125.0), (50.0, -72.0)] { #expect(abs(red(latitude, longitude) - ground) < 8, "forest \(latitude)") }
+    for (latitude, longitude) in [(47.5, -87.0), (60.0, -85.0), (25.0, -90.0)] { #expect(abs(red(latitude, longitude) - sea) < 8, "water \(latitude)") }
+}

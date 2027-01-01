@@ -130,6 +130,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Bundle.main.url(forResource: "black-marble-2016", withExtension: "jpg") ?? URL(filePath: "Resources/black-marble-2016.jpg")
     }
 
+    static var land: URL {
+        Bundle.main.url(forResource: "land-50m", withExtension: "bin") ?? URL(filePath: "Resources/land-50m.bin")
+    }
+
     static var borders: URL {
         Bundle.main.url(forResource: "borders-50m", withExtension: "bin") ?? URL(filePath: "Resources/borders-50m.bin")
     }

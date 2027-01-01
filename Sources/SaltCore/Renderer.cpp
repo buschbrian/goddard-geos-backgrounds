@@ -40,55 +40,56 @@ struct Slot {
     uint64_t lastUsed = 0;
 };
 
-// Half the size of the picture: 255 on land, 0 at sea, softened at the shore. Black Marble's sea is one flat
-// color, so anything greener is land. Islands, lakes and lit platforms under 4,000 square km are left out.
-// Dark forest in Oregon, British Columbia and Quebec is as dim as water but greener. The second value of each pair has it as land.
-std::vector<uint8_t> landMap(const uint8_t *rgba, uint32_t width, uint32_t height) {
-    const int w = int(width / 2), h = int(height / 2);
-    std::vector<uint8_t> map(size_t(w) * size_t(h));
-    const auto greens = [&](int x, int y) {
-        const uint8_t *p = rgba + (size_t(y) * 2 * width + size_t(x) * 2) * 4 + 1;
-        return p[0] + p[4] + p[width * 4] + p[width * 4 + 4];
-    };
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) map[size_t(y * w + x)] = greens(x, y) >= 4 * 8 ? 255 : 0;
-    std::vector<uint8_t> close = map;
-    std::vector<bool> seen(map.size());
-    std::vector<int> patch;
-    for (int start = 0; start < w * h; ++start) {
-        if (seen[size_t(start)]) continue;
-        const uint8_t kind = map[size_t(start)];
-        double area = 0, green = 0;
-        patch.assign(1, start);
-        seen[size_t(start)] = true;
-        for (size_t i = 0; i < patch.size(); ++i) {
-            const int x = patch[i] % w, y = patch[i] / w;
-            area += std::cos((0.5 - (y + 0.5) / h) * M_PI);
-            green += greens(x, y) / 4.0;
-            const int around[] = {y * w + (x + 1) % w, y * w + (x + w - 1) % w, y > 0 ? patch[i] - w : patch[i], y < h - 1 ? patch[i] + w : patch[i]};
-            for (int next : around)
-                if (!seen[size_t(next)] && map[size_t(next)] == kind) { seen[size_t(next)] = true; patch.push_back(next); }
-        }
-        const bool isSmall = area * (40'030.0 / w) * (20'015.0 / h) < 4'000;
-        if (isSmall) for (int i : patch) map[size_t(i)] = close[size_t(i)] = 255 - kind;
-        else if (kind == 0) {
-            const bool isForest = green > 6.25 * double(patch.size());
-            for (int i : patch) if (isForest || greens(i % w, i / w) >= 4 * 6.5) close[size_t(i)] = 255;
+// How much of each texel is land, 0 to 255, from the rings of tools/land.py. Row 0 is 90N, column 0 is 180W.
+// Each edge adds the area it leaves to its right, signed by its direction, so a running sum along a row is the exact cover.
+void landMap(const std::vector<int16_t> &points, int w, int h, uint8_t *map) {
+    const size_t stride = size_t(w) + 2;
+    std::vector<float> area(stride * size_t(h));
+    const float across = float(w) / (360 * 180), down = float(h) / (180 * 180);
+    for (size_t i = 0; i + 2 < points.size(); i += 2) {
+        if (points[i] == INT16_MIN || points[i + 2] == INT16_MIN) continue;
+        const float x0 = float(points[i] + 180 * 180) * across, y0 = float(90 * 180 - points[i + 1]) * down;
+        const float x1 = float(points[i + 2] + 180 * 180) * across, y1 = float(90 * 180 - points[i + 3]) * down;
+        if (y0 == y1) continue;
+        const float slope = (x1 - x0) / (y1 - y0), top = std::min(y0, y1), bottom = std::max(y0, y1);
+        for (int y = int(top); y < h && float(y) < bottom; ++y) {
+            // The part of the edge in this row, and then each part of that in one column.
+            const float from = std::max(top, float(y)), to = std::min(bottom, float(y + 1));
+            const float a = x0 + (from - y0) * slope, b = x0 + (to - y0) * slope;
+            const float left = std::min(a, b), right = std::max(a, b), height = y1 > y0 ? to - from : from - to;
+            float *row = &area[size_t(y) * stride];
+            float start = left;
+            do {
+                const int x = std::clamp(int(start), 0, w);
+                const float end = std::min(right, float(x + 1));
+                const float part = right > left ? height * (end - start) / (right - left) : height;
+                const float middle = (start + end) * 0.5f - float(x);
+                row[x] += part * (1 - middle);
+                row[x + 1] += part * middle;
+                start = end;
+            } while (start < right);
         }
     }
-    for (auto *each : {&map, &close}) for (int pass = 0; pass < 2; ++pass) {
-        const auto from = *each;
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                int sum = 0;
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx) sum += from[size_t(std::clamp(y + dy, 0, h - 1) * w + (x + dx + w) % w)];
-                (*each)[size_t(y * w + x)] = uint8_t(sum / 9);
-            }
+    for (int y = 0; y < h; ++y) {
+        float sum = 0;
+        for (int x = 0; x < w; ++x) {
+            sum += area[size_t(y) * stride + size_t(x)];
+            map[size_t(y) * size_t(w) + size_t(x)] = uint8_t(std::clamp(sum, 0.0f, 1.0f) * 255 + 0.5f);
+        }
     }
-    std::vector<uint8_t> both(map.size() * 2);
-    for (size_t i = 0; i < map.size(); ++i) { both[i * 2] = map[i]; both[i * 2 + 1] = close[i]; }
-    return both;
+}
+
+// The int16 pairs of a file of lines or rings. Empty unless a break stands first and last and every other pair is a place.
+std::vector<int16_t> places(const uint8_t *bytes, size_t length) {
+    constexpr int16_t gap = INT16_MIN;
+    std::vector<int16_t> points(length / 2);
+    std::memcpy(points.data(), bytes, points.size() * 2);
+    if (length < 16 || length % 4 || points[0] != gap || points[points.size() - 2] != gap) return {};
+    for (size_t i = 0; i < points.size(); i += 2) {
+        const int longitude = points[i], latitude = points[i + 1];
+        if (longitude == gap ? latitude != gap : std::abs(longitude) > 180 * 180 || std::abs(latitude) > 90 * 180) return {};
+    }
+    return points;
 }
 
 }  // namespace
@@ -100,7 +101,7 @@ struct SaltRenderer {
     NS::SharedPtr<MTL::Library> libraries[2];   // for the whole globe and for a closer view
     static constexpr int kGlobes = 3, kScales = 4;
     NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales][2];
-    NS::SharedPtr<MTL::Texture> earth, land;
+    NS::SharedPtr<MTL::Texture> earth, land, sea;   // sea is one texel of water, the land until there is a map
     NS::SharedPtr<MTL::RenderPipelineState> borderPipelines[2];
     NS::SharedPtr<MTL::Buffer> borders;   // int16 pairs, as in the file
     std::vector<NS::SharedPtr<MTL::Texture>> coverages;   // one for each size of drawing
@@ -294,6 +295,10 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
     if (!r->pipeline(SALT_LOOK_NIGHT, SALT_GLOBE_LIGHTS, 0, false, &problem)) return fail("Render pipeline was not created");
 
     if (!r->fill(r->pools[0])) return fail("Field textures were not created");
+    r->sea = r->land = r->makeTexture(MTL::PixelFormatR8Unorm, 1, 1, false);
+    if (!r->sea) return fail("Land texture was not created");
+    constexpr uint8_t water = 0;
+    r->sea->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &water, 1);
 
     for (int look = 0; look < SALT_LOOK_COUNT; ++look)
     for (int palette = 0; palette < SALT_PALETTE_COUNT; ++palette)
@@ -316,10 +321,29 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
 
 void salt_renderer_destroy(SaltRenderer *renderer) { delete renderer; }
 
-bool salt_renderer_set_earth(SaltRenderer *r, const uint8_t *rgba, uint32_t width, uint32_t height) {
+bool salt_land_map(const uint8_t *bytes, size_t length, uint32_t width, uint32_t height, uint8_t *out) {
+    const auto points = places(bytes, length);
+    if (points.empty() || !width || !height || width > 16384 || height > 16384) return false;
+    // A ring that does not end where it starts would spill along its rows.
+    size_t first = 2;
+    for (size_t i = 2; i < points.size(); i += 2) {
+        if (points[i] != INT16_MIN) continue;
+        if (i - first < 8 || points[first] != points[i - 2] || points[first + 1] != points[i - 1]) return false;
+        first = i + 2;
+    }
+    landMap(points, int(width), int(height), out);
+    return true;
+}
+
+bool salt_renderer_set_land(SaltRenderer *r, const uint8_t *bytes, size_t length, uint32_t width, uint32_t height) {
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-    r->land = r->makeMipmapped(MTL::PixelFormatRG8Unorm, width / 2, height / 2, landMap(rgba, width, height).data(), 2);
-    return r->land && salt_renderer_set_lights(r, rgba, width, height);
+    r->land = r->sea;
+    if (width > 16384 || height > 16384) return false;
+    std::vector<uint8_t> map(size_t(width) * size_t(height));
+    if (!salt_land_map(bytes, length, width, height, map.data())) return false;
+    auto made = r->makeMipmapped(MTL::PixelFormatR8Unorm, width, height, map.data(), 1);
+    if (made) r->land = made;
+    return bool(made);
 }
 
 bool salt_renderer_set_lights(SaltRenderer *r, const uint8_t *rgba, uint32_t width, uint32_t height) {
@@ -332,14 +356,8 @@ bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t len
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     r->borders.reset();
     // Every line stands between two breaks, so the shader never looks past either end.
-    constexpr int16_t gap = INT16_MIN;
-    std::vector<int16_t> points(length / 2);
-    std::memcpy(points.data(), bytes, points.size() * 2);
-    if (length < 16 || length % 4 || points[0] != gap || points[points.size() - 2] != gap) return false;
-    for (size_t i = 0; i < points.size(); i += 2) {
-        const int longitude = points[i], latitude = points[i + 1];
-        if (longitude == gap ? latitude != gap : std::abs(longitude) > 180 * 180 || std::abs(latitude) > 90 * 180) return false;
-    }
+    const auto points = places(bytes, length);
+    if (points.empty()) return false;
     for (bool isClose : {false, true}) {
         if (r->borderPipelines[isClose]) continue;
         NS::Error *problem = nullptr;

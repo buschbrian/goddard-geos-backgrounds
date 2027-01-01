@@ -8,7 +8,7 @@ swift build -c release --product SeaSaltBackground
 app="build/Goddard GEOS Backgrounds.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/SeaSaltBackground" "$app/Contents/MacOS/"
-cp Resources/black-marble-2016.jpg Resources/borders-50m.bin Resources/cities.txt "$app/Contents/Resources/"
+cp Resources/black-marble-2016.jpg Resources/borders-50m.bin Resources/land-50m.bin Resources/cities.txt "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
 cp LICENSE NOTICE "$app/Contents/Resources/"
 cp vendor/metal-cpp/LICENSE.txt "$app/Contents/Resources/metal-cpp-LICENSE.txt"

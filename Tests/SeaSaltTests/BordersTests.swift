@@ -102,7 +102,9 @@ private func changed(_ a: [UInt8], _ b: [UInt8], latitude: Double, east: Double,
     var message = [CChar](repeating: 0, count: 512)
     let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
     defer { salt_renderer_destroy(renderer) }
-    #expect(salt_renderer_set_earth(renderer, [UInt8](repeating: 20, count: 4096 * 2048 * 4), 4096, 2048))
+    #expect(salt_renderer_set_lights(renderer, [UInt8](repeating: 20, count: 4096 * 2048 * 4), 4096, 2048))
+    let rings = [UInt8](try Data(contentsOf: URL(filePath: "Resources/land-50m.bin")))
+    #expect(salt_renderer_set_land(renderer, rings, rings.count, 2048, 1024))
     let lines = [UInt8](try Data(contentsOf: file))
     #expect(salt_renderer_set_borders(renderer, lines, lines.count))
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 3600, height: 2338, mipmapped: false)

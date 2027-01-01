@@ -1021,7 +1021,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     var message = [CChar](repeating: 0, count: 512)
     let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
     defer { salt_renderer_destroy(renderer) }
-    #expect(salt_renderer_set_earth(renderer, [UInt8](repeating: 20, count: 64 * 32 * 4), 64, 32))
+    #expect(salt_renderer_set_lights(renderer, [UInt8](repeating: 20, count: 64 * 32 * 4), 64, 32))
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 100, height: 100, mipmapped: false)
     d.usage = .renderTarget
     d.storageMode = .shared
@@ -1057,7 +1057,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let lit = x % 5 == 0 && y % 5 == 0
         for c in 0..<3 { earth[(y * 1024 + x) * 4 + c] = (lit ? [255, 225, 180] : [5, 8, 20])[c] }
     } }
-    #expect(salt_renderer_set_earth(renderer, earth, 1024, 512))
+    #expect(salt_renderer_set_lights(renderer, earth, 1024, 512))
     /// Linear green of the middle 100 pixels square, each the mean of its samples.
     func middle(samples: Int, longitude: Float) throws -> [Double] {
         let width = 100 * samples
@@ -1722,48 +1722,6 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     docked.visible.size.width -= 80
     #expect(docked != built)
     #expect(built.widestGlobe == 2338)
-}
-
-/// Black Marble's sea has faint noise near coasts. Only real land may be outlined under vapor.
-@MainActor @Test func noiseAtSeaIsNotOutlined() throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    var message = [CChar](repeating: 0, count: 512)
-    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
-    defer { salt_renderer_destroy(renderer) }
-    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 400, mipmapped: false)
-    d.usage = .renderTarget
-    d.storageMode = .shared
-    let texture = try #require(device.makeTexture(descriptor: d))
-    let cells = [Float16](repeating: 60, count: Int(SALT_CELLS))
-    let (w, h) = (1024, 512)
-    /// Green channel of a vapor globe over a sea of Black Marble's color.
-    func draw(_ change: (inout [UInt8]) -> Void) -> [Int] {
-        var earth = [UInt8](repeating: 255, count: w * h * 4)
-        for i in 0..<w * h { (earth[4 * i], earth[4 * i + 1], earth[4 * i + 2]) = (5, 5, 15) }
-        change(&earth)
-        #expect(salt_renderer_set_earth(renderer, earth, UInt32(w), UInt32(h)))
-        cells.withUnsafeBytes { raw in
-            var frame = SaltFrame()
-            frame.layer = SALT_LAYER_WATER_VAPOR
-            (frame.centerX, frame.centerY, frame.radius, frame.saltOpacity) = (200, 200, 180, 1)
-            frame.fieldA = raw.bindMemory(to: UInt16.self).baseAddress
-            (frame.fieldB, frame.idA, frame.idB) = (frame.fieldA, 1, 2)
-            salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &frame)
-        }
-        var out = [UInt8](repeating: 0, count: 640_000)
-        texture.getBytes(&out, bytesPerRow: 1600, from: MTLRegionMake2D(0, 0, 400, 400), mipmapLevel: 0)
-        return stride(from: 1, to: out.count, by: 4).map { Int(out[$0]) }
-    }
-    func darkened(_ a: [Int], from b: [Int]) -> Int { zip(a, b).filter { $0 < $1 - 8 }.count }
-    let clean = draw { _ in }
-    let noisy = draw { earth in
-        for y in stride(from: 100, to: 400, by: 12) { for x in stride(from: 300, to: 700, by: 12) { earth[4 * (y * w + x) + 1] = 7 } }
-    }
-    let land = draw { earth in
-        for y in 200..<300 { for x in 450..<580 { earth[4 * (y * w + x) + 1] = 14 } }
-    }
-    #expect(darkened(noisy, from: clean) == 0)
-    #expect(darkened(land, from: clean) > 100)
 }
 
 @MainActor @Test func movementAskedForIsReadyOnceAwaited() async throws {
