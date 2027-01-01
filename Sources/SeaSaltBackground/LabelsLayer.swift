@@ -249,12 +249,15 @@ final class LabelsLayer: CALayer {
         self.layout = layout
         let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
         timeline = l
-        date.put(x: l.minX, baseline: l.minY + Layout.titleLine)
-        span.put(x: l.minX, baseline: l.minY + Layout.titleLine)
+        // Under the chart the line of words above the timeline is empty. Elsewhere it starts at the edge of the screen.
+        let isLeft = hasLegend || layout.isOnLeft(l), near = isLeft ? l.minX : l.maxX, far = isLeft ? l.maxX : l.minX
+        let start = isLeft ? CATextLayerAlignmentMode.left : .right, end = isLeft ? CATextLayerAlignmentMode.right : .left
+        date.put(x: near, baseline: l.minY + Layout.titleLine, edge: start)
+        span.put(x: near, baseline: l.minY + Layout.titleLine, edge: start)
         // Under the chart there is no room above the line, and the panel names the run.
-        percent.put(x: hasLegend ? l.midX : l.maxX, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : .right)
+        percent.put(x: hasLegend ? l.midX : far, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : end)
         run.isHidden = hasLegend
-        run.put(x: l.minX, baseline: l.minY + Layout.titleLine + (layout.statistics == nil ? Layout.line : 0))
+        run.put(x: near, baseline: l.minY + Layout.titleLine + (layout.statistics == nil ? Layout.line : 0), edge: start)
         key.isHidden = hasLegend || !layout.shows(.legend)
         for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (i >= species.count, species.count < 2) }
         divide()
@@ -280,9 +283,10 @@ final class LabelsLayer: CALayer {
         needsBanner = layout.method == nil
         banner.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 22, edge: layout.isOnLeft(r) ? .left : .right)
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
-        title.put(x: r.maxX, baseline: titleLine, edge: .right)
-        unit.put(x: r.minX, baseline: titleLine)
-        scaleNote.put(x: r.maxX, baseline: r.minY + Layout.noteLine, edge: .right)
+        let isScaleLeft = layout.isOnLeft(r)
+        title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
+        unit.put(x: isScaleLeft ? r.maxX : r.minX, baseline: titleLine, edge: isScaleLeft ? .right : .left)
+        scaleNote.put(x: isScaleLeft ? r.minX : r.maxX, baseline: r.minY + Layout.noteLine, edge: isScaleLeft ? .left : .right)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
         for (i, bar) in bars.enumerated() {

@@ -196,7 +196,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 

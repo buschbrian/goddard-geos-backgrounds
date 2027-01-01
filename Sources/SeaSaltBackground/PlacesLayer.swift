@@ -73,7 +73,7 @@ final class PlacesLayer: CALayer {
     private(set) var shown: [EventsLayer.Shown] = []
     /// For a crowded list: how far each name has faded in, and whether it has its place.
     private let isCrowded: Bool
-    private var fades: [(value: Double, isOn: Bool)], last: Double?
+    private var fades: [(value: Double, isOn: Bool, box: CGRect)], last: Double?
     private static let fadeTime = 0.35
 
     /// A person's own cities come first, so a name too close to one gives way.
@@ -83,7 +83,7 @@ final class PlacesLayer: CALayer {
         self.art = art
         let spot = art.dot(radius: Self.dot), side = 2 * (Self.dot + NameArt.halo)
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
-        (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false), count: marks.count))
+        (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
         super.init()
         for (_, dot, text) in marks {
             dot.contents = spot
@@ -119,7 +119,7 @@ final class PlacesLayer: CALayer {
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, step = passed < 0 || passed > 1 ? 1 : passed / Self.fadeTime
         last = time
         for (i, (place, dot, text)) in marks.enumerated() {
-            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false)); continue }
+            guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null)); continue }
             let width = art.width(place.name), reach = Self.dot + 3
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
@@ -129,9 +129,12 @@ final class PlacesLayer: CALayer {
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
             if isCrowded {
                 // A name needs more room to come than to stay, so it does not come and go at the edge of another.
-                let room: CGFloat = fades[i].isOn ? 2 : 8
+                let room: CGFloat = fades[i].isOn ? 6 : 12
                 fades[i].isOn = strength > 0 && !held.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
-                fades[i].value = fades[i].isOn ? min(fades[i].value + step, 1) : max(fades[i].value - step, 0)
+                fades[i].box = whole
+                // It waits for a name that is leaving the same spot.
+                let waits = step < 1 && fades[i].value < 1 && fades.indices.contains { $0 != i && fades[$0].value > 0 && fades[$0].box.intersects(whole) }
+                fades[i].value = !fades[i].isOn ? max(fades[i].value - step, 0) : waits ? fades[i].value : min(fades[i].value + step, 1)
                 if fades[i].isOn { held.append((whole, 1)) }
                 strength = min(strength, fades[i].value)
             } else { for other in held where strength > 0 {

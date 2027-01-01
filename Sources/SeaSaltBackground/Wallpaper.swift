@@ -17,7 +17,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
-    let textSizes: Set<TextSize>
+    let textSizes: Set<TextSize>, globeSizes: Set<GlobeSize>
     private let engine: Engine
     private let painter: Painter
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
@@ -32,7 +32,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         self.painter = painter
         let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
         layout = Layout(size: size, free: free, arrangement: arrangement)
-        textSizes = Layout.textSizes(size: size, free: free, arrangement)
+        (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)

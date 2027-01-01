@@ -67,6 +67,19 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
     #expect(seen == seen.sorted() && Set(seen).count == 4, "\(seen)")
 }
 
+/// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.
+@MainActor @Test func namesThatTakeTurnsNeverCross() {
+    for (cities, rate) in [(CityDensity.many, 60.0), (.most, 60), (.most, 120)] {
+        let places = PlacesLayer(pixelsPerPoint: 1, cities: cities)
+        places.place(layout(sizes[1]))
+        for i in 0..<Int(240 * rate) {
+            places.update(longitude: Double(i) / rate * 1.5, at: Double(i) / rate)
+            let all = places.shown.filter { $0.opacity > 0.15 }
+            for (i, a) in all.enumerated() { for b in all[(i + 1)...] where a.box.intersects(b.box) { Issue.record("\(a.name) \(a.opacity) and \(b.name) \(b.opacity), \(cities)") } }
+        }
+    }
+}
+
 /// Millcreek is beside Salt Lake City, which gives way to it.
 @MainActor @Test func yourOwnCityComesFirst() {
     for own in [[], [Place("Millcreek", 40.69, -111.88)]] {

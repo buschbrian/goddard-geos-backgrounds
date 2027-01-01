@@ -316,6 +316,10 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                             #expect(text == .small ? layout.zoom < before.zoom - 0.05 : layout.zoom >= before.zoom, "\(name) \(text) \(globe): \(layout.zoom)")
                             #expect((layout.flanks != nil) == (before.flanks != nil) && layout.data != nil, "\(name) \(text) \(globe)")
                             #expect(globe == .full ? layout.radius > before.radius * 0.7 : layout.radius <= before.radius * 0.95, "\(name) \(text) \(globe): \(layout.radius)")
+                            // What can be chosen looks different from every other choice.
+                            let free = i == 0 ? CGRect(x: 0, y: 70, width: size.width, height: size.height - 104) : CGRect(x: 70, y: 0, width: size.width - 70, height: size.height - 34)
+                            let sizes = Layout.globeSizes(size: size, free: free, Arrangement(text: text)).map { Layout(size: size, free: free, arrangement: Arrangement(text: text, globe: $0)).radius }.sorted()
+                            #expect(zip(sizes, sizes.dropFirst()).allSatisfy { $0 < $1 * 0.97 }, "\(name) \(text): \(sizes)")
                         }
                     }
                 }

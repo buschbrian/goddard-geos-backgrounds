@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -149,7 +149,8 @@ struct MenuContents {
 
         // What is on screen, and how its download is going. Kept to short lines, because the longest one sets the width of the menu.
         let names = engine.layers.map(\.name).enumerated().map { $0 == 0 ? $1 : $1.lowercased() }.joined(separator: " and ")
-        var all = [item((engine.paused ? "Paused: " : "") + names, under: engine.window.map { "\($0.oldest.dayLabel) to \($0.newest.dayLabel)" + forecastWords } ?? "No data yet")]
+        let dates = engine.window.map { "\($0.oldest.dayLabel) to \($0.newest.dayLabel)" + forecastWords } ?? "No data yet"
+        var all = [engine.paused ? item("Paused", under: names + "\n" + dates) : item(names, under: dates)]
         all += engine.statuses.map { let (title, words) = Self.short($0); return item(title, under: words) }
         all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
@@ -178,7 +179,8 @@ struct MenuContents {
             // Without room beside the globe the legend and the numbers are parts of the other rows.
             + Row.allCases.enumerated().map { item($1.name, showsPanels && (hasSides || $1 != .middle) ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
             + [heading("Text Size")] + TextSize.allCases.enumerated().map { item($1.name, textSizes.contains($1) ? #selector(App.setTextSize) : nil, on: arrangement.text == $1, tag: $0) }
-            + group("Globe Size", arrangement.globe, #selector(App.setGlobeSize), name: \.name)
+            + [heading("Globe Size")]
+            + GlobeSize.allCases.enumerated().map { item($1.name, globeSizes.contains($1) ? #selector(App.setGlobeSize) : nil, on: arrangement.globe == $1, tag: $0) }
             + [line(), item("Put Everything Back", arrangement == Arrangement() ? nil : #selector(App.resetPanels))]
 
         let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)

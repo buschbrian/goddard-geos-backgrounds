@@ -74,7 +74,7 @@ private func blank(at file: URL) throws {
         let engine = Engine(stores: stores, show: .together), contents = MenuContents(engine: engine)
         #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
-        #expect(contents.items().first?.title == "Paused: Sea salt and dust")
+        #expect(contents.items().first?.title == "Paused" && contents.items().first?.accessibilityLabel()?.hasPrefix("Paused. Sea salt and dust") == true)
         #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Layers"])
     }
 }
@@ -291,6 +291,7 @@ private func blank(at file: URL) throws {
             let engine = Engine(stores: again, show: show, includesForecast: true)
             for species in show.species { engine[species].problem = problem }
             if here == 60 { #expect(!engine.statuses.isEmpty) }
+            engine.paused = problem == nil && here == 60
             let menu = NSMenu()
             menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")], own: [long]).items()
             #expect(menu.size.width <= 290, "\(show), \(problem ?? "loading"): \(menu.size.width)")
@@ -315,6 +316,8 @@ private func blank(at file: URL) throws {
         #expect(every(contents.items()).filter { [#selector(App.setTextSize), #selector(App.setGlobeSize)].contains($0.action) && $0.state == .on }.map(\.title) == ["Large", "Medium"])
         contents.textSizes = [.small, .standard]
         #expect(every(contents.items()).filter { $0.action == #selector(App.setTextSize) }.map { TextSize.allCases[$0.tag] } == [.small, .standard], "a size that changes nothing cannot be chosen")
+        contents.globeSizes = [.full, .small]
+        #expect(every(contents.items()).filter { $0.action == #selector(App.setGlobeSize) }.map { GlobeSize.allCases[$0.tag] } == [.small, .full])
         contents.hasSides = false
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) }.map { Row.allCases[$0.tag] } == [.top, .bottom], "nothing stands beside the globe to swap")
         contents.showsPanels = false
@@ -339,7 +342,7 @@ private func blank(at file: URL) throws {
     }
     for text in ["Millcreek, Utah", "91, 0", "0, 181", "40.69", "", "40.69 N, 111.88", "40.69 N, 111.88 S", "-40.69 S, 111.88 W", "40°75′ N, 111° W"] { #expect(Place.coordinates(text) == nil, "\(text)") }
     // What could be a position never goes to the map service, even where it cannot be read.
-    for text in ["91, 0", "40.69", "40.69 N, 111.88", "40 N 111 W", "lat 40 lon -111", "home 40.69 / -111.88", "40°75′ N, 111° W", "40,69 -111,88", "84109", ""] { #expect(!Place.isName(text), "\(text)") }
+    for text in ["91, 0", "40.69", "40.69 N, 111.88", "40 N 111 W", "lat 40 lon -111", "home 40.69 / -111.88", "40°75′ N, 111° W", "40,69 -111,88", "GPS 40 -111", "40 -111 home", "UTM 12T 428000 4505000", "DMS 40 41 N 111 53 W", "85GC+XW", "84109", ""] { #expect(!Place.isName(text), "\(text)") }
     for text in ["Millcreek, Utah", "Coeur d'Alene", "Å", "東京", "Paris 75001", "100 Mile House"] { #expect(Place.isName(text), "\(text)") }
     #expect(every(About.makeKeys().items).contains { $0.action == #selector(NSText.paste(_:)) && $0.keyEquivalent == "v" })
     settings.set([["name": "", "latitude": 1.0, "longitude": 1.0], ["name": "Nowhere", "latitude": 95.0, "longitude": 1.0]], forKey: "ownCities")

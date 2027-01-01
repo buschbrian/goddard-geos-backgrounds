@@ -84,6 +84,18 @@ struct Layout {
         return Set(TextSize.allCases.filter { $0 == .standard || abs(zoom($0) - usual) > 0.01 })
     }
 
+    /// The globe sizes that look different here. Large words may already have made it smaller.
+    static func globeSizes(size: CGSize, free: CGRect, _ arrangement: Arrangement) -> Set<GlobeSize> {
+        var last = CGFloat.infinity, out: Set<GlobeSize> = []
+        for globe in GlobeSize.allCases.reversed() {
+            var a = arrangement
+            a.globe = globe
+            let radius = Layout(size: size, free: free, arrangement: a).radius
+            if radius < last * 0.96 { (last, _) = (radius, out.insert(globe)) }
+        }
+        return out
+    }
+
     /// free is the part of the screen not covered by the menu bar or Dock.
     init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
         self.arrangement = arrangement
@@ -136,7 +148,7 @@ struct Layout {
         if best == nil { area = whole }
         if arrangement.globe != .full || arrangement.text == .small || arrangement.text == .large && best != nil {
             // A chosen size starts from the standard one. Larger words take their room from the globe, and stop where they would meet each other.
-            let usual = area, side = min(whole.width, whole.height), smaller = side * (1 - arrangement.globe.factor) / 2, wanted = (best ?? 1) * arrangement.text.factor
+            let usual = area, side = min(whole.width, whole.height), smaller = side * (1 - arrangement.globe.factor) / 2, wanted = max((best ?? 1) * arrangement.text.factor, 0.75)
             search: for zoom in stride(from: wanted, to: min(wanted, best ?? 0.85) - 0.001, by: -0.02) {
                 for inset in stride(from: max(smaller, usual.minX - whole.minX), through: side * 0.25, by: 5) {
                     area = whole.insetBy(dx: inset, dy: inset)

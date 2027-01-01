@@ -46,7 +46,8 @@ extension Place {
 
     /// Whether a text may go to the map service. Anything that could be someone's position, even one that cannot be read, stays here.
     static func isName(_ text: String) -> Bool {
-        if text.contains(/[°º′″]|\d[.,]\d/) { return false }
+        // A name has one number at most, as a postal code. Grid references and plus codes are positions too.
+        if text.contains(/[°º′″]|\d[.,]\d|\w\+\w/) || text.matches(of: /\d+/).count > 1 { return false }
         let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND"]
         let words = text.uppercased().split { !$0.isLetter }.map(String.init)
         return text.contains(where: \.isNumber) ? words.contains { $0.count > 1 && !directions.contains($0) } : !words.isEmpty
