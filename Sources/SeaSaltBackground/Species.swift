@@ -107,7 +107,7 @@ enum Species: String, CaseIterable, Sendable {
     var method: [String] { [observed, Self.motion, Self.computed] }
     /// Said once on every screen with any words beside the globe, whichever panels are off.
     static let honesty = "A NASA model, not a measurement", motion = "This app estimates motion between 3-hour steps", computed = "Numbers calculated by this app",
-               forecast = "Dashed: experimental forecast, for research"
+               forecast = "Dashed: experimental forecast, for research", forecastAlone = "Experimental forecast, for research"
     /// The first for this layer. The satellite layer is neither model output nor a measurement.
     var honesty: String { isModel ? Self.honesty : "An estimate, not a measurement or model output" }
     /// What stays of it with How It Is Made off. Faint satellite rain is a minimum, and no other panel says so.
@@ -116,7 +116,7 @@ enum Species: String, CaseIterable, Sendable {
     var small: String { isModel ? "\(honesty). Motion estimated" : "An estimate, not a measurement. Motion estimated" }
     /// The full credit for the data, and the short one where there is no room for that.
     var credit: (lines: [String], short: String) {
-        isModel ? (["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"], "GEOS-FP: NASA Goddard")
+        isModel ? (["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"], "Model: GEOS-FP, NASA Goddard")
             : (["IMERG: NASA Goddard Space Flight Center", "Pictures: NASA GIBS"], "Satellite estimate: NASA IMERG, NASA GIBS")
     }
     /// The numbers are about the globe from this latitude south to this latitude north. Beyond 60° IMERG has only microwave data,

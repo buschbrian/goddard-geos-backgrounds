@@ -185,7 +185,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         @MainActor func check(_ species: Species) {
             credit.update(engine.advance(to: 0), showsPanels: true)
             let words = (credit.sublayers?.first as? CATextLayer)?.string as? String ?? ""
-            #expect(engine.species == species && words.hasPrefix(species == .observedRain ? "Satellite estimate: NASA IMERG, NASA GIBS" : "GEOS-FP: NASA Goddard"), "\(species): \(words)")
+            #expect(engine.species == species && words.hasPrefix(species == .observedRain ? "Satellite estimate: NASA IMERG, NASA GIBS" : "Model: GEOS-FP, NASA Goddard"), "\(species): \(words)")
         }
         engine.paused = true
         check(.salt)
