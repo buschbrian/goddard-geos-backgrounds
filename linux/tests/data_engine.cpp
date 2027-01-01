@@ -441,6 +441,50 @@ private slots:
         QVERIFY(!Engine({std::make_shared<FieldStore>(Species::Salt, store->folder)}, Show::Salt, true).window()->run);
     }
 
+    /// The estimate is made a few rows at a time. These values are from the version that swept whole grids, near both poles and across the date line.
+    void motionIsAsItWasBeforeItWasStreamed() {
+        using Half = _Float16;
+        constexpr int columns = SALT_MOTION_COLUMNS, rows = SALT_MOTION_ROWS;
+        const auto field = [](double t) {
+            std::vector<Half> cells(SALT_CELLS);
+            for (int y = 0; y < SALT_ROWS; ++y)
+                for (int x = 0; x < SALT_COLUMNS; ++x) {
+                    const double a = x * 2 * M_PI / 1152, b = y;
+                    const double broad = 0.06 * (1 + std::sin(9 * a + 0.021 * b - t)) * (1 + std::cos(14 * a - 0.043 * b + t));
+                    cells[size_t(y * SALT_COLUMNS + x)] = Half(broad + 0.03 * (1 + std::sin(31 * a + 0.11 * b - 2 * t)));
+                }
+            return cells;
+        };
+        const auto motion = [](const std::vector<Half> &a, const std::vector<Half> &b) {
+            std::vector<Half> out(SALT_MOTION_VALUES);
+            salt_motion(species::core(Species::Salt), reinterpret_cast<const uint16_t *>(a.data()), reinterpret_cast<const uint16_t *>(b.data()), reinterpret_cast<uint16_t *>(out.data()));
+            return out;
+        };
+        const auto a = field(0), b = field(0.3), moved = motion(a, b);
+        struct Known { int x, y; double east, north; };
+        for (const auto &[x, y, east, north] : std::initializer_list<Known>{
+                 {0, 9, 0.0797, 0.1989}, {575, 9, 0.0795, 0.1993}, {288, 10, 0.1624, 0.4353}, {0, 40, -0.5283, 5.9492}, {575, 40, -0.5210, 5.9336}, {288, 120, -0.3330, 5.9844},
+                 {1, 180, -0.5112, 5.9023}, {574, 250, -0.4465, 5.9570}, {288, 330, 0.3110, 5.1836}, {0, 350, 0.0141, 0.6396}, {288, 351, 0.1510, 0.1490}, {575, 351, 0.0187, 0.3044}}) {
+            const size_t i = size_t(2 * (y * columns + x));
+            QVERIFY2(std::abs(double(moved[i]) - east) < 0.01 && std::abs(double(moved[i + 1]) - north) < 0.01,
+                     qPrintable(QString("%1, %2: %3, %4").arg(x).arg(y).arg(double(moved[i])).arg(double(moved[i + 1]))));
+        }
+        // Upside down, the same movement goes the other way, to every row.
+        const auto flipped = [](const std::vector<Half> &cells) {
+            std::vector<Half> out;
+            for (int y = SALT_ROWS - 1; y >= 0; --y) out.insert(out.end(), cells.begin() + y * SALT_COLUMNS, cells.begin() + (y + 1) * SALT_COLUMNS);
+            return out;
+        };
+        const auto other = motion(flipped(a), flipped(b));
+        double worst = 0;
+        for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < columns; ++x) {
+                const size_t here = size_t(2 * (y * columns + x)), there = size_t(2 * ((rows - 1 - y) * columns + x));
+                worst = std::max({worst, std::abs(double(moved[here]) - double(other[there])), std::abs(double(moved[here + 1]) + double(other[there + 1]))});
+            }
+        QVERIFY2(worst < 0.03, qPrintable(QString::number(worst)));
+    }
+
     /// The join is looked at again each time the days move on, on both sides.
     void aJoinIsCheckedAgainWhenTheDaysMoveOn() {
         const QByteArray bad(FieldStore::fileSize, char(0xFF));

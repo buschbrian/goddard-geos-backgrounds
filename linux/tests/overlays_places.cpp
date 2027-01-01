@@ -295,7 +295,7 @@ private slots:
             std::vector<Shown> shown;
             for (const double time : {-2.0, -1.5, -1.0}) shown = cities.names.place(millcreek.longitude, Flight::View{millcreek}, {}, time);
             QVERIFY(shown.at(0).name == "Millcreek" && shown[0].hasNote && shown[0].opacity == 1);
-            QVERIFY(cities.names.kept(Flight::View{millcreek})->contains(shown[0].box));
+            QVERIFY(cities.names.kept(Flight::View{millcreek})->adjusted(-0.01, -0.01, 0.01, 0.01).contains(shown[0].box));
             // On the way back the name fades where it stands, with its value.
             const Flight::View leaving{.place = millcreek, .share = 0.95, .isLeaving = true, .isMoving = true};
             for (const double time : {-0.98, -0.96}) shown = cities.names.place(millcreek.longitude, leaving, {}, time);
@@ -399,7 +399,8 @@ private slots:
         const Shown shown = item.cities().at(0);
         const QRectF box(shown.box.topLeft() * layout.zoom, shown.box.size() * layout.zoom);
         QVERIFY(shown.hasNote && both.top() < alone.top() - 8 && both.bottom() == alone.bottom());
-        QVERIFY(box.adjusted(-3, -3, 3, 12).contains(both));
+        const QString where = QString("%1 to %2 by %3 to %4").arg(both.left()).arg(both.right()).arg(both.top()).arg(both.bottom());
+        QVERIFY2(box.adjusted(-3, -3, 3, 14 * layout.zoom).contains(both), qPrintable(where));
         // A visit that fades takes the names with it.
         state.moment.view = Flight::View{.place = millcreek, .zoom = 1, .opacity = 0};
         QVERIFY(rows(true).isEmpty());

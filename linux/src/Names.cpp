@@ -175,13 +175,15 @@ std::vector<Shown> CityNames::place(double longitude, const std::optional<Flight
             if (fade.isOn) held.push_back({whole, 1});
             strength = std::min(strength, fade.value);
         } else {
+            const double most = strength;
             for (const Held &other : held) {
                 if (strength <= 0) break;
                 const double gap = std::max({whole.left() - other.box.right(), other.box.left() - whole.right(),
                                              whole.top() - other.box.bottom(), other.box.top() - whole.bottom()});
                 strength = std::min(strength, std::max((gap - 4) / 5, 1 - other.strength * 10));
             }
-            if (settling > 0) strength = std::min(std::max(strength, fade.value - step), fade.value + step);
+            // Never more than it has near the edge of the globe.
+            if (settling > 0) strength = std::min({most, std::max(strength, fade.value - step), fade.value + step});
             fade = {std::max(strength, 0.0), strength > 0, whole};
         }
         if (strength <= 0) continue;

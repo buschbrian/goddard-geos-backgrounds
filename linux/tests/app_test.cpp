@@ -490,7 +490,7 @@ private slots:
         // One older than any kept, and what a save left behind.
         for (const int i : {-400, -1, 0}) store.save(QByteArray(FieldStore::fileSize, 0), step.advanced(i));
         QFile old(folder + "/20261215_1330.f16.V2XuRo");
-        QVERIFY(old.open(QFile::WriteOnly) && old.write("old") == 3 && old.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFile::FileModificationTime));
+        QVERIFY(old.open(QFile::WriteOnly) && old.write("old") == 3 && old.flush() && old.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFile::FileModificationTime));
         old.close();
         const auto list = [&] { return QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot); };
         const QStringList before = list();
