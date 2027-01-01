@@ -1,4 +1,5 @@
 #include "Names.h"
+#include <QFile>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -47,20 +48,59 @@ static const std::vector<Place> &builtIn()
     return places;
 }
 
-std::vector<City> citiesWith(const std::vector<Place> &own)
+/// The cities of More and of Most, from the file made by tools/cities.py.
+static const std::vector<std::vector<Place>> &others()
 {
+    static const auto groups = [] {
+        std::vector<std::vector<Place>> all;
+        QFile file(QStringLiteral(":/places/cities.txt"));
+        if (!file.open(QFile::ReadOnly)) qWarning("The list of cities is missing");
+        for (const QString &group : QString::fromUtf8(file.readAll()).split(QStringLiteral("\n\n"), Qt::SkipEmptyParts)) {
+            auto &places = all.emplace_back();
+            for (const QString &line : group.split(u'\n', Qt::SkipEmptyParts)) {
+                const QStringList parts = line.split(u'\t');
+                if (parts.size() != 3) continue;
+                bool hasLatitude = false, hasLongitude = false;
+                const double latitude = parts[1].toDouble(&hasLatitude), longitude = parts[2].toDouble(&hasLongitude);
+                if (hasLatitude && hasLongitude) places.push_back({parts[0], latitude, longitude});
+            }
+        }
+        return all;
+    }();
+    return groups;
+}
+
+std::vector<City> citiesWith(const std::vector<Place> &own, CityDensity density)
+{
+    std::vector<Place> listed = builtIn();
+    if (density == CityDensity::Few) listed.resize(16);
+    const size_t groups = density == CityDensity::Many ? 1 : density == CityDensity::Most ? others().size() : 0;
+    for (size_t i = 0; i < std::min(groups, others().size()); ++i) listed.insert(listed.end(), others()[i].begin(), others()[i].end());
     std::vector<Place> all = own;
-    for (const Place &place : builtIn())
+    for (const Place &place : listed)
         if (std::none_of(own.begin(), own.end(), [&](const Place &p) { return p.name == place.name; })) all.push_back(place);
     std::vector<City> cities;
     for (const Place &p : all) cities.push_back({p.name, NaturalEvent::point(p.latitude, p.longitude), p.latitude < 0});
     return cities;
 }
 
+bool CityFades::isSettled() const
+{
+    return std::all_of(marks.begin(), marks.end(), [](const Fade &f) { return f.value == (f.isOn ? 1 : 0); });
+}
+
 std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sight, QPointF center, double radius, const std::vector<double> &widths, double height,
-                               const std::vector<Shown> &events)
+                               const std::vector<Shown> &events, CityFades *fades, std::optional<double> time)
 {
     constexpr double reach = 2.5 + 3;   // from the dot's radius
+    constexpr double fadeTime = 0.35;
+    double step = 1;
+    if (fades) {
+        fades->marks.resize(places.size());
+        const double passed = time && fades->last ? *time - *fades->last : std::numeric_limits<double>::infinity();
+        if (passed >= 0 && passed <= 1) step = passed / fadeTime;
+        fades->last = time;
+    }
     struct Held { QRectF box; double strength; };
     std::vector<Held> held;
     for (const Shown &e : events)
@@ -68,7 +108,10 @@ std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sig
     std::vector<Shown> shown;
     for (size_t i = 0; i < places.size(); ++i) {
         const auto seen = sight.see(places[i].point);
-        if (!seen) continue;
+        if (!seen) {
+            if (fades) fades->marks[i] = {};
+            continue;
+        }
         const QPointF anchor = seen->point;
         const double width = widths[i];
         // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
@@ -78,14 +121,30 @@ std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sig
         const double y = std::max(std::abs(box.top() - center.y()), std::abs(box.bottom() - center.y()));
         const QRectF whole = box.united({anchor.x() - 4, anchor.y() - 4, 8, 8});
         double strength = std::min({(radius - 10 - std::hypot(x, y)) / 10, (seen->facing - 0.2) / 0.06, 1.0});
-        for (const Held &other : held) {
-            if (strength <= 0) break;
-            const double gap = std::max({whole.left() - other.box.right(), other.box.left() - whole.right(),
-                                         whole.top() - other.box.bottom(), other.box.top() - whole.bottom()});
-            strength = std::min(strength, std::max((gap - 4) / 5, 1 - other.strength * 10));
+        if (fades) {
+            auto &fade = fades->marks[i];
+            // A name needs more room to come than to stay, so it does not come and go at the edge of another.
+            const double room = fade.isOn ? 6 : 12;
+            const QRectF around = whole.adjusted(-room, -room, room, room);
+            fade.isOn = strength > 0 && std::none_of(held.begin(), held.end(), [&](const Held &o) { return o.strength > 0 && around.intersects(o.box); });
+            fade.box = whole;
+            // It waits for a name that is leaving the same spot.
+            const bool waits = step < 1 && fade.value < 1 && std::any_of(fades->marks.begin(), fades->marks.end(), [&](const CityFades::Fade &other) {
+                return &other != &fade && other.value > 0 && other.box.intersects(whole);
+            });
+            fade.value = !fade.isOn ? std::max(fade.value - step, 0.0) : waits ? fade.value : std::min(fade.value + step, 1.0);
+            if (fade.isOn) held.push_back({whole, 1});
+            strength = std::min(strength, fade.value);
+        } else {
+            for (const Held &other : held) {
+                if (strength <= 0) break;
+                const double gap = std::max({whole.left() - other.box.right(), other.box.left() - whole.right(),
+                                             whole.top() - other.box.bottom(), other.box.top() - whole.bottom()});
+                strength = std::min(strength, std::max((gap - 4) / 5, 1 - other.strength * 10));
+            }
         }
         if (strength <= 0) continue;
-        held.push_back({whole, strength});
+        if (!fades) held.push_back({whole, strength});
         shown.push_back({places[i].name, anchor, box, strength, int(i)});
     }
     return shown;

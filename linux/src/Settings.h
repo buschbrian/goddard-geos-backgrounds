@@ -48,6 +48,9 @@ struct Settings {
     /// Panels turned off, and rows with their sides the other way around.
     Arrangement arrangement;
     std::vector<Place> ownCities;
+    CityDensity cities = CityDensity::Standard;
+    /// Choices that change nothing on the screens there are, for the menu to leave out. Written only.
+    QStringList unavailable;
 
     Look look(bool prefersLight) const;
     void save();

@@ -4,6 +4,7 @@
 #include "Desktop.h"
 #include "Engine.h"
 #include "Events.h"
+#include "Layout.h"
 #include "Look.h"
 #include "Place.h"
 #include <QQuickWindow>
@@ -36,12 +37,15 @@ public:
     QScreen *screen() const { return window.screen(); }
     const ScreenFacts &facts() const { return now; }
     QSize size() const { return window.size(); }
+    /// Not covered by bars.
+    QRectF free() const { return QRectF(QPointF(), window.size()).marginsRemoved(now.reserved.value_or(QMargins())); }
     double scale() const { return window.effectiveDevicePixelRatio(); }
     double frameRate() const { return rate; }
     quint64 frames() const { return drawn; }
 
 signals:
     void shown();
+    void resized();
 
 protected:
     bool eventFilter(QObject *, QEvent *) override;
@@ -62,6 +66,12 @@ private:
     Look look, wanted;
     Arrangement arrangement;
     std::vector<Place> ownCities;
+    CityDensity cities = CityDensity::Standard;
+    /// For these, worked out again only when one of them changes.
+    Layout layout;
+    QSizeF laidSize;
+    QRectF laidFree;
+    std::optional<Arrangement> laid;
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     double rate = 60, last = 0, frameTime = 0;
     quint64 drawn = 0;

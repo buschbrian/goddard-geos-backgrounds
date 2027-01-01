@@ -1,6 +1,7 @@
 #include "App.h"
 #include "FieldStore.h"
 #include "LayerState.h"
+#include "Layout.h"
 #include "Track.h"
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -21,7 +22,10 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   places, borders, panels, events, forecast    on, off or toggle
   panel NAME        on, off or toggle one of dataset, date, legend, numbers, chart, timeline, method, sources
   swap ROW          the left and right of top, middle or bottom change places, and again to change back
-  panels reset      every panel back where it was
+  panels reset      every panel back where it was, at its usual size
+  text NAME         the size of the words: small, standard, large
+  globe-size NAME   small, medium, full
+  cities NAME       how many city names: few, standard, many, most
   city add NAME LATITUDE LONGITUDE             such as city add "Salt Lake City" 40.76 -111.89
   city remove NAME
   city list
@@ -60,6 +64,7 @@ bool App::start() {
     connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &App::apply);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *screen) {
         std::erase_if(wallpapers, [&](auto &w) { return w->screen() == screen; });
+        findChoices();
     });
     for (Species s : engine.layers()) engine[s].prepareMotion(engine.phase());
     showScreens();
@@ -81,7 +86,11 @@ void App::add(QScreen *screen) {
     // Without any output Qt has a screen with no name, to have one at all.
     if (screen->name().isEmpty()) return;
     auto &wallpaper = wallpapers.emplace_back(std::make_unique<Wallpaper>(screen, engine));
-    connect(wallpaper.get(), &Wallpaper::shown, this, [this] { control.announceDrawing(); });
+    connect(wallpaper.get(), &Wallpaper::shown, this, [this] {
+        control.announceDrawing();
+        findChoices();
+    });
+    connect(wallpaper.get(), &Wallpaper::resized, this, &App::findChoices);
     matchPower();
     matchScreens();
     wallpaper->setEvents(settings.showEvents ? std::optional(events.events()) : std::nullopt);
@@ -91,6 +100,7 @@ void App::add(QScreen *screen) {
 void App::apply() {
     const Look look = settings.look(qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Light);
     for (auto &wallpaper : wallpapers) wallpaper->apply(settings, look);
+    findChoices();
 }
 
 void App::matchPower() {
@@ -104,6 +114,33 @@ void App::matchScreens() {
         if (settings.margins) facts.reserved = settings.margins;
         wallpaper->setFacts(facts);
     }
+    findChoices();
+}
+
+bool App::changes(const QString &choice) const {
+    if (wallpapers.empty()) return true;
+    return std::ranges::any_of(wallpapers, [&](const auto &w) {
+        const QSizeF size = w->size();
+        const QRectF free = w->free();
+        const Arrangement &a = settings.arrangement;
+        if (choice == "swap-middle") return Layout(size, free, a).flanks.has_value();
+        const QString value = choice.section('-', 1);
+        if (choice.startsWith("text-")) return Layout::textSizes(size, free, a).contains(*textSize::named(value));
+        return Layout::globeSizes(size, free, a).contains(*globeSize::named(value));
+    });
+}
+
+void App::findChoices() {
+    QStringList none;
+    // What is chosen stays listed, so that it can be seen and undone.
+    if (!settings.arrangement.swapped.contains(Row::Middle) && !changes("swap-middle")) none << "swap-middle";
+    for (TextSize t : textSize::all())
+        if (t != settings.arrangement.text && !changes("text-" + textSize::raw(t))) none << "text-" + textSize::raw(t);
+    for (GlobeSize g : globeSize::all())
+        if (g != settings.arrangement.globe && !changes("globe-" + globeSize::raw(g))) none << "globe-" + globeSize::raw(g);
+    if (none == settings.unavailable) return;
+    settings.unavailable = none;
+    settings.save();
 }
 
 void App::showEvents() { for (auto &wallpaper : wallpapers) wallpaper->setEvents(settings.showEvents ? std::optional(events.events()) : std::nullopt); }
@@ -180,9 +217,31 @@ Reply App::run(const QStringList &words) {
         if (!one) return refused(list(row::all(), row::raw));
         auto &swapped = settings.arrangement.swapped;
         const auto on = flip(words.value(2, "toggle"), swapped.contains(*one));
-        return on ? place(swapped, *one, *on) : refused("on, off or toggle");
+        if (!on) return refused("on, off or toggle");
+        if (*one == Row::Middle && *on && !swapped.contains(*one) && !changes("swap-middle"))
+            return refused("no screen here has the legend and the numbers beside the globe, so they cannot change places");
+        return place(swapped, *one, *on);
     }
     if (command == "panels" && value == "reset") return done([&] { settings.arrangement = {}; apply(); });
+    if (command == "text") {
+        const auto one = chosen(textSize::all(), textSize::raw, value);
+        if (!one) return refused(list(textSize::all(), textSize::raw));
+        if (*one != settings.arrangement.text && !changes("text-" + textSize::raw(*one)))
+            return refused(textSize::raw(*one) + " words would look no different on any screen here, so the size stays " + textSize::raw(settings.arrangement.text));
+        return done([&] { settings.arrangement.text = *one; apply(); });
+    }
+    if (command == "globe-size") {
+        const auto one = chosen(globeSize::all(), globeSize::raw, value);
+        if (!one) return refused(list(globeSize::all(), globeSize::raw));
+        if (*one != settings.arrangement.globe && !changes("globe-" + globeSize::raw(*one)))
+            return refused("a " + globeSize::raw(*one) + " globe would look no different on any screen here, where the words have already made it smaller");
+        return done([&] { settings.arrangement.globe = *one; apply(); });
+    }
+    if (command == "cities") {
+        const auto one = chosen(cityDensity::all(), cityDensity::raw, value);
+        if (!one) return refused(list(cityDensity::all(), cityDensity::raw));
+        return done([&] { settings.cities = *one; settings.showPlaces = true; apply(); });
+    }
     if (command == "city") {
         auto &own = settings.ownCities;
         const QString name = words.value(2).simplified().left(40);
@@ -304,7 +363,8 @@ QJsonObject App::json() {
             {"forecast", settings.includeForecast}, {"forecastRun", window && window->run ? QJsonValue(window->run->name()) : QJsonValue()},
             {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)},
             {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
-            {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"ownCities", QJsonArray::fromVariantList(places::saved(settings.ownCities))},
+            {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"textSize", textSize::raw(settings.arrangement.text)},
+            {"globeSize", globeSize::raw(settings.arrangement.globe)}, {"cities", cityDensity::raw(settings.cities)}, {"ownCities", QJsonArray::fromVariantList(places::saved(settings.ownCities))},
             {"events", settings.showEvents}, {"fullRateOnBattery", settings.fullRateOnBattery}, {"onBattery", power.onBattery}, {"savesPower", power.savesPower},
             {"layers", layers}, {"screens", screens}};
 }

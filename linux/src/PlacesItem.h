@@ -63,6 +63,8 @@ private:
     std::vector<Place> own;
     std::vector<City> cityList;
     std::vector<double> cityWidths;
+    CityDensity density = CityDensity::Standard;
+    CityFades fades;
     int cityVersion = 0;
     EventNames eventNames;
     bool showsEvents = false, still = false;
@@ -75,6 +77,6 @@ private:
     Look look;
     double scale = 1;
 
-    void listCities(std::vector<Place>);
+    void listCities(std::vector<Place>, CityDensity);
     QImage picture(const Sprite &, double pixelsPerPoint) const;
 };

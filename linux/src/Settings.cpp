@@ -53,6 +53,10 @@ Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
         margins = QMargins(sides[3].toInt(), sides[0].toInt(), sides[1].toInt(), sides[2].toInt());
     for (const QString &one : word("hiddenPanels").split(' ')) if (const auto p = panel::named(one)) arrangement.hidden.insert(*p);
     for (const QString &one : word("swappedPanels").split(' ')) if (const auto r = row::named(one)) arrangement.swapped.insert(*r);
+    arrangement.text = textSize::named(word("textSize")).value_or(arrangement.text);
+    arrangement.globe = globeSize::named(word("globeSize")).value_or(arrangement.globe);
+    cities = cityDensity::named(word("cities")).value_or(cities);
+    unavailable = word("unavailable").split(' ', Qt::SkipEmptyParts);
     ownCities = places::read(QJsonDocument::fromJson(word("ownCities").toUtf8()).array().toVariantList());
     save();
 }
@@ -82,6 +86,10 @@ void Settings::save() {
     for (Row r : arrangement.swapped) swapped << row::raw(r);
     file.setValue("hiddenPanels", hidden.join(' '));
     file.setValue("swappedPanels", swapped.join(' '));
+    file.setValue("textSize", textSize::raw(arrangement.text));
+    file.setValue("globeSize", globeSize::raw(arrangement.globe));
+    file.setValue("cities", cityDensity::raw(cities));
+    file.setValue("unavailable", unavailable.join(' '));
     file.setValue("ownCities", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(places::saved(ownCities))).toJson(QJsonDocument::Compact)));
     file.sync();
 }

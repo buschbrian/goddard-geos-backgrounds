@@ -14,14 +14,16 @@ PlacesItem::PlacesItem(QQuickItem *parent)
       eventNames({[this](const QString &name) { return eventArt.width(name); }, eventArt.height()})
 {
     setFlag(ItemHasContents);
-    listCities({});
+    listCities({}, CityDensity::Standard);
     clock.start();
 }
 
-void PlacesItem::listCities(std::vector<Place> mine)
+void PlacesItem::listCities(std::vector<Place> mine, CityDensity cities)
 {
     own = std::move(mine);
-    cityList = citiesWith(own);
+    density = cities;
+    fades = {};
+    cityList = citiesWith(own, density);
     cityWidths.clear();
     for (const City &city : cityList) cityWidths.push_back(cityArt.width(city.name));
     ++cityVersion;
@@ -49,14 +51,14 @@ std::vector<PlacesItem::Line> PlacesItem::credit() const
 
 void PlacesItem::setState(const ScreenState &state)
 {
-    if (state.ownCities != own) listCities(state.ownCities);
+    if (state.ownCities != own || state.cities != density) listCities(state.ownCities, state.cities);
     const Moment &moment = state.moment;
     const bool paused = still || (state.engine && state.engine->paused);
     const double secondsPerDay = !state.engine ? 8 : state.engine->paused ? std::numeric_limits<double>::infinity() : state.engine->secondsPerDay;
     const Inputs inputs{moment.longitude, moment.phase, std::min(moment.saltOpacity, moment.captions), state.radius, state.scale, secondsPerDay,
                         moment.isWaiting, state.showsPlaces, state.showsPanels, paused,
                         moment.window, moment.layers(), state.look, state.center, state.size, state.free, list, cityVersion, state.arrangement};
-    if (last == inputs && (!showsEvents || eventNames.isSettled())) return;
+    if (last == inputs && (!showsEvents || eventNames.isSettled()) && (paused || fades.isSettled())) return;
     if (!last || last->size != state.size || last->free != state.free || last->arrangement != inputs.arrangement)
         layout = Layout(state.size, state.free, state.arrangement);
     last = inputs;
@@ -65,14 +67,15 @@ void PlacesItem::setState(const ScreenState &state)
     const QPointF center = state.center / zoom;
     std::vector<Sprite> next;
 
+    const std::optional<double> time = paused ? std::nullopt : std::optional(state.time.value_or(clock.nsecsElapsed() / 1e9));
     std::vector<Shown> reported;
     if (showsEvents) {
-        const std::optional<double> time = paused ? std::nullopt : std::optional(clock.nsecsElapsed() / 1e9);
         eventNames.update(moment, latitude, center, radius, time, secondsPerDay);
         reported = eventNames.shown();
     }
     // Events are placed first, and cities give way to them.
-    shownCities = state.showsPlaces ? placeCities(cityList, Sight(center, radius, moment.longitude, latitude), center, radius, cityWidths, cityArt.height(), reported)
+    shownCities = state.showsPlaces ? placeCities(cityList, Sight(center, radius, moment.longitude, latitude), center, radius, cityWidths, cityArt.height(), reported,
+                                                  cityDensity::isCrowded(density) ? &fades : nullptr, time)
                                     : std::vector<Shown>{};
     for (const Shown &city : shownCities) {
         next.push_back({Kind::CityDot, city.name, city.anchor, city.opacity, city.city});

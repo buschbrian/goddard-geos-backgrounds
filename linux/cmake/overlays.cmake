@@ -3,6 +3,7 @@ add_library(geosoverlays STATIC
 target_include_directories(geosoverlays PUBLIC src)
 target_link_libraries(geosoverlays PUBLIC geosscreen geosdata Qt6::Quick)
 set_target_properties(geosoverlays PROPERTIES AUTOMOC ON)
+qt_add_resources(geosoverlays city_list PREFIX /places BASE ${CMAKE_CURRENT_SOURCE_DIR}/../Resources FILES ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/cities.txt)
 
 foreach(test places events)
   add_executable(overlays_${test} tests/overlays_${test}.cpp)

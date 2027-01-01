@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 
 namespace {
 struct Corners { QRectF timeline, scale, sources, method, data, statistics; };
@@ -11,6 +12,28 @@ QRectF taller(const QRectF &r, int bars) { return r.adjusted(0, -(bars - 1) * La
 }
 
 QRectF Layout::scaleFor(int bars) const { return taller(scale, bars); }
+
+std::set<TextSize> Layout::textSizes(QSizeF size, QRectF free, Arrangement a) {
+    const auto at = [&](TextSize text) { a.text = text; return Layout(size, free, a).zoom; };
+    const double usual = at(TextSize::Standard);
+    std::set<TextSize> out{TextSize::Standard};
+    for (TextSize text : textSize::all())
+        if (std::abs(at(text) - usual) > 0.01) out.insert(text);
+    return out;
+}
+
+std::set<GlobeSize> Layout::globeSizes(QSizeF size, QRectF free, Arrangement a) {
+    double last = std::numeric_limits<double>::infinity();
+    std::set<GlobeSize> out;
+    for (GlobeSize globe : {GlobeSize::Full, GlobeSize::Medium, GlobeSize::Small}) {
+        a.globe = globe;
+        if (const double radius = Layout(size, free, a).radius; radius < last * 0.96) {
+            last = radius;
+            out.insert(globe);
+        }
+    }
+    return out;
+}
 
 Layout::Layout(QSizeF, QRectF free, const Arrangement &chosen) : arrangement(chosen) {
     QRectF area = free.adjusted(14, 14, -14, -14);
@@ -62,6 +85,22 @@ Layout::Layout(QSizeF, QRectF free, const Arrangement &chosen) : arrangement(cho
         if (best) break;
     }
     if (!best) area = whole;
+    if (arrangement.globe != GlobeSize::Full || arrangement.text == TextSize::Small || (arrangement.text == TextSize::Large && best)) {
+        // A chosen size starts from the standard one. Larger words take their room from the globe, and stop where they would meet each other.
+        const QRectF usual = area;
+        const double side = std::min(whole.width(), whole.height()), smaller = side * (1 - globeSize::factor(arrangement.globe)) / 2;
+        const double wanted = std::max(best.value_or(1) * textSize::factor(arrangement.text), 0.75);
+        const double stop = std::min(wanted, best.value_or(0.85)) - 0.001;
+        bool found = false;
+        for (int i = 0; !found && wanted - 0.02 * i > stop; ++i) {
+            const double at = wanted - 0.02 * i;
+            for (double inset = std::max(smaller, usual.left() - whole.left()); !found && inset <= side * 0.25; inset += 5) {
+                area = whole.adjusted(inset, inset, -inset, -inset);
+                if (fits(at)) { best = at; found = true; }
+            }
+            if (!found) area = usual.width() < whole.width() - 2 * smaller ? usual : whole.adjusted(smaller, smaller, -smaller, -smaller);
+        }
+    }
     zoom = best.value_or(1);
     const Corners c = corners(zoom);
     const std::optional<Flanks> beside = best ? sides(zoom) : std::nullopt;

@@ -23,6 +23,10 @@ struct Layout {
         return (i < 1 ? 21 : 48) + (i > 1 ? (i - 1) * line : 0) + (i > ruleAfter ? 8 : 0);
     }
     Layout() = default;
+    /// The text sizes that change something here. Large needs room that some screens do not have.
+    static std::set<TextSize> textSizes(QSizeF size, QRectF free, Arrangement);
+    /// The globe sizes that look different here. Large words may already have made it smaller.
+    static std::set<GlobeSize> globeSizes(QSizeF size, QRectF free, Arrangement);
     /// size, free and arrangement as in ScreenState.
     Layout(QSizeF size, QRectF free, const Arrangement & = {});
 

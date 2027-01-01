@@ -58,7 +58,9 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `forecast on` | NASA's 5-day forecast, experimental and for research |
 | `theme day`, `colors neon`, `globe outlines`, `from north` | the look |
 | `places`, `borders`, `events`, `panels` | each takes `on`, `off` or `toggle` |
-| `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back |
+| `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back with its usual sizes |
+| `text large`, `globe-size small` | the size of the words (small, standard, large) and of the globe (small, medium, full) |
+| `cities most` | how many city names: few (16), standard (38), many (199) or most (561) |
 | `city add "Salt Lake City" 40.76 -111.89` | a city of your own, also `city remove NAME` and `city list` |
 | `pause`, `resume`, `speed slow`, `turn off` | the motion |
 | `check`, `remove dust` | look for new data now, and delete a layer that is not in use |
@@ -68,6 +70,8 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
 
 Cities are added by their coordinates only, written as `40.76 -111.89`, `40.76° N, 111.89° W` or `40°45′ N 111°53′ W`. Names are not sent to any service.
+
+Large words take their room from the globe. Where a choice would look no different on any screen there is, such as large words where the standard size is already as large as the screen allows, the command says so and changes nothing, and the Omarchy menu leaves the choice out. Without room beside the globe, as on an upright screen, only the top and bottom rows swap.
 
 Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
 

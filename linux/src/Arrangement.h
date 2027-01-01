@@ -1,5 +1,5 @@
 #pragma once
-// Port of Arrangement.swift, without the settings: which panels are shown, and which rows have their sides the other way around.
+// Port of Arrangement.swift, without the settings: which panels are shown, which rows are swapped, and the sizes.
 #include <QString>
 #include <optional>
 #include <set>
@@ -23,8 +23,30 @@ QString name(Row);
 std::optional<Row> named(const QString &raw);
 }
 
+/// How large the words beside the globe and the names on it are. Standard is as large as the room beside a full globe allows.
+enum class TextSize { Small, Standard, Large };
+namespace textSize {
+const std::vector<TextSize> &all();
+QString raw(TextSize);
+QString name(TextSize);
+double factor(TextSize);
+std::optional<TextSize> named(const QString &raw);
+}
+
+enum class GlobeSize { Small, Medium, Full };
+namespace globeSize {
+const std::vector<GlobeSize> &all();
+QString raw(GlobeSize);
+QString name(GlobeSize);
+double factor(GlobeSize);
+std::optional<GlobeSize> named(const QString &raw);
+}
+
+/// Which panels are shown, which rows have their sides the other way around, and how large everything is.
 struct Arrangement {
     std::set<Panel> hidden;
     std::set<Row> swapped;
+    TextSize text = TextSize::Standard;
+    GlobeSize globe = GlobeSize::Full;
     bool operator==(const Arrangement &) const = default;
 };

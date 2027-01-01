@@ -21,4 +21,6 @@ struct ScreenState {
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     std::optional<QString> status;
     std::vector<Place> ownCities;
+    CityDensity cities = CityDensity::Standard;
+    std::optional<double> time;     // of the frame, in seconds on a steady clock
 };

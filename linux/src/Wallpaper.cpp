@@ -56,6 +56,7 @@ void Wallpaper::apply(const Settings &settings, const Look &chosen) {
     globe->prepare(wanted);
     arrangement = settings.arrangement;
     ownCities = settings.ownCities;
+    cities = settings.cities;
     showsBorders = settings.showBorders;
     showsPlaces = settings.showPlaces;
     showsPanels = settings.showPanels;
@@ -86,6 +87,8 @@ void Wallpaper::wake() { if (!next.isActive()) next.start(0); }
 bool Wallpaper::eventFilter(QObject *, QEvent *event) {
     // A compositor that stops its frame callbacks is told to Qt as not exposed, and exposed again when they return.
     if (event->type() == QEvent::Expose || event->type() == QEvent::Resize || event->type() == QEvent::DevicePixelRatioChange) wake();
+    // Queued, so that the window has its new size.
+    if (event->type() == QEvent::Resize) QMetaObject::invokeMethod(this, &Wallpaper::resized, Qt::QueuedConnection);
     return false;
 }
 
@@ -101,11 +104,18 @@ void Wallpaper::draw() {
     state.moment = engine.advance(frameTime);
     state.look = look;
     state.size = window.size();
-    state.free = QRectF(QPointF(), state.size).marginsRemoved(now.reserved.value_or(QMargins()));
+    state.free = free();
     state.scale = window.effectiveDevicePixelRatio();
     state.arrangement = arrangement;
     state.ownCities = ownCities;
-    const Layout layout(state.size, state.free, arrangement);
+    state.cities = cities;
+    state.time = frameTime;
+    if (!laid || !(*laid == arrangement) || laidSize != state.size || laidFree != state.free) {
+        layout = Layout(state.size, state.free, arrangement);
+        laid = arrangement;
+        laidSize = state.size;
+        laidFree = state.free;
+    }
     state.center = layout.center;
     state.radius = layout.radius;
     state.showsBorders = showsBorders;

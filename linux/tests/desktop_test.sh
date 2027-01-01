@@ -73,6 +73,21 @@ swaymsg -q output HEADLESS-1 enable
 until_true '[[ $(status ".screens | length") == 1 ]] && (( $(status ".screens[0].frames") > 5 ))' || fail "nothing after all outputs were gone"
 pass "survives having no output at all"
 
+# On an upright screen nothing stands beside the globe to swap.
+conf=$XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf
+swaymsg -q output HEADLESS-1 resolution 1080x1920 scale 1
+until_true 'grep -q "^unavailable=.*swap-middle" "$conf"' || fail "the menu keeps a swap that changes nothing"
+if geos swap middle 2>"$work/refused.log"; then fail "a swap that changes nothing must be refused"; fi
+grep -q "beside the globe" "$work/refused.log" || fail "the refusal must say why"
+swaymsg -q output HEADLESS-1 resolution 1920x1080
+until_true '! grep -q "^unavailable=.*swap-middle" "$conf"' || fail "the swap did not come back"
+geos swap middle; geos text large; geos globe-size small; geos cities most
+[[ $(status '"\(.textSize) \(.globeSize) \(.cities) \(.swappedPanels[0])"') == "large small most middle" ]] || fail "sizes"
+pause 2
+grim -o HEADLESS-1 "$pictures/sizes.png"
+geos panels reset; geos cities standard
+pass "leaves out what changes nothing, and takes sizes"
+
 geos layer dust; geos theme day; geos colors neon; geos globe outlines; geos from north; geos places off; geos borders off; geos speed fast; geos panel legend off; geos swap top; geos city add "Null Island" 0 0
 [[ $(status '"\(.layer) \(.theme) \(.colors) \(.globe) \(.from) \(.places) \(.borders) \(.secondsPerDay) \(.hiddenPanels[0]) \(.swappedPanels[0]) \(.ownCities[0].name)"') == "dust day neon outlines north true false 2 legend top Null Island" ]] || fail "commands"
 pause 3

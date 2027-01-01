@@ -1,5 +1,5 @@
 #pragma once
-// Port of Cities.swift without its dialog: a city a person adds to those on the globe.
+// Port of Cities.swift without its dialog: how many cities to show, and one a person adds to those on the globe.
 #include <QRegularExpression>
 #include <QString>
 #include <QVariant>
@@ -13,6 +13,25 @@ struct Place {
     double latitude = 0, longitude = 0;
     bool operator==(const Place &) const = default;
 };
+
+/// How many cities there are to show. Each choice adds to the one before it, and names still give way where they would meet.
+enum class CityDensity { Few, Standard, Many, Most };
+namespace cityDensity {
+inline const std::vector<CityDensity> &all()
+{
+    static const std::vector<CityDensity> list{CityDensity::Few, CityDensity::Standard, CityDensity::Many, CityDensity::Most};
+    return list;
+}
+inline QString raw(CityDensity c) { static const char *const names[] = {"few", "standard", "many", "most"}; return QString::fromLatin1(names[int(c)]); }
+inline std::optional<CityDensity> named(const QString &word)
+{
+    for (CityDensity c : all())
+        if (raw(c) == word) return c;
+    return std::nullopt;
+}
+/// So many names that one is always near another. Each is then shown or not, with a short fade between, and none stays half faded.
+inline bool isCrowded(CityDensity c) { return c == CityDensity::Many || c == CityDensity::Most; }
+}
 
 namespace places {
 /// A latitude and longitude as people write them: 40.69, -111.88 or 40.69° N, 111.88° W or 40°41′ N 111°53′ W. Nothing for anything else.

@@ -34,7 +34,7 @@ struct City {
     bool isSouth;
 };
 /// A person's own cities come first, so a name too close to one gives way, and one of the same name replaces the built-in one.
-std::vector<City> citiesWith(const std::vector<Place> &own = {});
+std::vector<City> citiesWith(const std::vector<Place> &own = {}, CityDensity = CityDensity::Standard);
 
 struct Shown {
     QString name;
@@ -51,9 +51,22 @@ struct NameSize {
     double height = 0;
 };
 
+/// For a crowded list: how far each name has faded in, and whether it has its place.
+struct CityFades {
+    struct Fade {
+        double value = 0;
+        bool isOn = false;
+        QRectF box;
+    };
+    std::vector<Fade> marks;
+    std::optional<double> last;     // the time of the frame before
+    bool isSettled() const;
+};
+
 /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
+/// With fades, for a crowded list, each name is shown or not. Only those need the time: without one, as in a still, names are there at once.
 std::vector<Shown> placeCities(const std::vector<City> &, const Sight &, QPointF center, double radius, const std::vector<double> &widths, double height,
-                               const std::vector<Shown> &events = {});
+                               const std::vector<Shown> &events = {}, CityFades *fades = nullptr, std::optional<double> time = {});
 
 /// Which reported events are named, and how strongly. Times of the screen are in seconds on a steady clock.
 class EventNames {

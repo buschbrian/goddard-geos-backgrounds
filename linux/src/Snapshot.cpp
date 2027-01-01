@@ -17,7 +17,7 @@
 
 static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
                            "[--forecast] [--events FILE] [--no-places] [--no-borders] "
-                           "[--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
+                           "[--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
 
 static void draw(QStringList arguments) {
     /// Reads "--name value" and takes it out of the arguments.
@@ -62,7 +62,9 @@ static void draw(QStringList arguments) {
         }
         return some;
     };
-    state.arrangement = {set("--hide", panel::all(), panel::raw), set("--swap", row::all(), row::raw)};
+    state.arrangement = {set("--hide", panel::all(), panel::raw), set("--swap", row::all(), row::raw),
+                         pick("--text", textSize::all(), textSize::raw, TextSize::Standard), pick("--globe-size", globeSize::all(), globeSize::raw, GlobeSize::Full)};
+    state.cities = pick("--cities", cityDensity::all(), cityDensity::raw, CityDensity::Standard);
     if (const auto city = option("--city")) {
         const auto at = places::coordinates(city->section('=', 0, 0));
         if (!at || city->section('=', 1).isEmpty()) throw std::runtime_error("--city needs LATITUDE,LONGITUDE=NAME");

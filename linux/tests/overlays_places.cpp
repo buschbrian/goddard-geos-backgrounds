@@ -24,13 +24,17 @@ struct Cities {
     NameArt art{13, QFont::Medium};
     std::vector<City> list;
     std::vector<double> widths;
-    Cities(const Frame &globe, Tilt tilt, const std::vector<Place> &own = {}) : globe(globe), latitude(Look{.tilt = tilt}.latitude()), list(citiesWith(own))
+    CityDensity density;
+    mutable CityFades fades;
+    Cities(const Frame &globe, Tilt tilt, const std::vector<Place> &own = {}, CityDensity density = CityDensity::Standard)
+        : globe(globe), latitude(Look{.tilt = tilt}.latitude()), list(citiesWith(own, density)), density(density)
     {
         for (const City &city : list) widths.push_back(art.width(city.name));
     }
-    std::vector<Shown> at(double longitude, const std::vector<Shown> &events = {}) const
+    std::vector<Shown> at(double longitude, const std::vector<Shown> &events = {}, std::optional<double> time = {}) const
     {
-        return placeCities(list, Sight(globe.center, globe.radius, longitude, latitude), globe.center, globe.radius, widths, art.height(), events);
+        return placeCities(list, Sight(globe.center, globe.radius, longitude, latitude), globe.center, globe.radius, widths, art.height(), events,
+                           cityDensity::isCrowded(density) ? &fades : nullptr, time);
     }
 };
 const Shown *find(const std::vector<Shown> &all, const QString &name)
@@ -52,13 +56,22 @@ private slots:
     void cityNamesStayApartAndOnTheGlobe()
     {
         for (const QSizeF &size : sizes)
-            for (Tilt tilt : {Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic}) {
-                const Cities cities(Frame(size), tilt);
+            for (Tilt tilt : {Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic})
+            for (CityDensity density : cityDensity::all()) {
+                const Cities cities(Frame(size), tilt, {}, density);
                 for (int longitude = 0; longitude < 360; longitude += 3) {
                     const auto all = cities.at(longitude);
-                    const QString where = QString("tilt %1 longitude %2 width %3").arg(int(tilt)).arg(longitude).arg(size.width());
-                    QVERIFY2(std::count_if(all.begin(), all.end(), [](const Shown &s) { return s.opacity > 0.9; }) >= 2, qPrintable(where));
+                    const QString where = QString("tilt %1 %2 longitude %3 width %4").arg(int(tilt)).arg(cityDensity::raw(density)).arg(longitude).arg(size.width());
+                    QVERIFY2(std::count_if(all.begin(), all.end(), [](const Shown &s) { return s.opacity > 0.9; }) >= (density == CityDensity::Few ? 0 : 2), qPrintable(where));
                     for (size_t i = 0; i < all.size(); ++i) {
+                        // A crowded list leaves no name half faded, away from the edge.
+                        const QRectF &box = all[i].box;
+                        const QPointF middle = cities.globe.center;
+                        const double x = std::max(std::abs(box.left() - middle.x()), std::abs(box.right() - middle.x()));
+                        const double y = std::max(std::abs(box.top() - middle.y()), std::abs(box.bottom() - middle.y()));
+                        if (cityDensity::isCrowded(density))
+                            QVERIFY2(all[i].opacity == 1 || std::hypot(x, y) > cities.globe.radius - 20 || QLineF(all[i].anchor, middle).length() > cities.globe.radius * 0.9,
+                                     qPrintable(all[i].name + " half faded at " + where));
                         const QRectF &a = all[i].box;
                         for (const QPointF &corner : {a.topLeft(), a.topRight(), a.bottomLeft(), a.bottomRight()})
                             QVERIFY2(QLineF(corner, cities.globe.center).length() < cities.globe.radius, qPrintable(all[i].name + " at " + where));
@@ -71,22 +84,66 @@ private slots:
     }
 
     /// Names fade as the globe turns. At the Fast speed a frame turns it by a tenth of a degree.
+    void cityNamesNeverBlink_data()
+    {
+        QTest::addColumn<int>("density");
+        for (CityDensity density : {CityDensity::Standard, CityDensity::Many, CityDensity::Most}) QTest::newRow(qPrintable(cityDensity::raw(density))) << int(density);
+    }
     void cityNamesNeverBlink()
     {
-        const Cities cities(Frame(sizes[1]), Tilt::South);
+        QFETCH(int, density);
+        const Cities cities(Frame(sizes[1]), Tilt::South, {}, CityDensity(density));
+        const double most = cityDensity::isCrowded(CityDensity(density)) ? 0.15 : 0.35;
         QHash<QString, double> before;
         for (int i = 0; i <= 3600; ++i) {
             QHash<QString, double> now;
-            for (const Shown &s : cities.at(i / 10.0)) now[s.name] = s.opacity;
+            for (const Shown &s : cities.at(i / 10.0, {}, i / 60.0)) now[s.name] = s.opacity;
             if (i > 0) {
                 QSet<QString> names(before.keyBegin(), before.keyEnd());
                 names.unite(QSet<QString>(now.keyBegin(), now.keyEnd()));
                 for (const QString &name : names)
-                    QVERIFY2(std::abs(before.value(name) - now.value(name)) < 0.35, qPrintable(QString("%1 at %2").arg(name).arg(i / 10.0)));
+                    QVERIFY2(std::abs(before.value(name) - now.value(name)) < most, qPrintable(QString("%1 at %2").arg(name).arg(i / 10.0)));
             }
             before = now;
         }
         QVERIFY(before.size() > 3);
+    }
+
+    void moreCitiesAddToTheOnesBefore()
+    {
+        std::vector<QStringList> lists;
+        std::vector<int> seen;
+        for (CityDensity density : cityDensity::all()) {
+            auto &names = lists.emplace_back();
+            for (const City &city : citiesWith({}, density)) names << city.name;
+            const Cities cities(Frame(sizes[1]), Tilt::South, {}, density);
+            int count = 0;
+            for (int longitude = 0; longitude < 360; longitude += 30) count += int(cities.at(longitude).size());
+            seen.push_back(count);
+        }
+        QCOMPARE(lists[0].size(), 16);
+        QCOMPARE(lists[1].size(), 38);
+        QCOMPARE(lists[2].size(), 199);
+        QCOMPARE(lists[3].size(), 561);
+        for (size_t i = 1; i < lists.size(); ++i) QCOMPARE(lists[i].mid(0, lists[i - 1].size()), lists[i - 1]);
+        QCOMPARE(QSet<QString>(lists[3].begin(), lists[3].end()).size(), lists[3].size());
+        QVERIFY2(std::is_sorted(seen.begin(), seen.end()) && std::adjacent_find(seen.begin(), seen.end()) == seen.end(),
+                 qPrintable(QString("%1 %2 %3 %4").arg(seen[0]).arg(seen[1]).arg(seen[2]).arg(seen[3])));
+    }
+
+    /// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.
+    void namesThatTakeTurnsNeverCross()
+    {
+        for (const auto &[density, rate] : {std::pair{CityDensity::Many, 60.0}, {CityDensity::Most, 60.0}, {CityDensity::Most, 120.0}}) {
+            const Cities cities(Frame(sizes[1]), Tilt::South, {}, density);
+            for (int i = 0; i < int(240 * rate); ++i) {
+                auto all = cities.at(i / rate * 1.5, {}, i / rate);
+                std::erase_if(all, [](const Shown &s) { return s.opacity <= 0.15; });
+                for (size_t a = 0; a < all.size(); ++a)
+                    for (size_t b = a + 1; b < all.size(); ++b)
+                        QVERIFY2(!all[a].box.intersects(all[b].box), qPrintable(all[a].name + " and " + all[b].name + " " + cityDensity::raw(density)));
+            }
+        }
     }
 
     /// A dot is where the shader draws that place, and a reported event has the room it needs.

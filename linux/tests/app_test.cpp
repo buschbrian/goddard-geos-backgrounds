@@ -54,13 +54,15 @@ private slots:
             s.from = Tilt::Antarctic;
             s.turnsGlobe = false;
             s.margins = QMargins(4, 1, 2, 3);
-            s.arrangement = {{Panel::Chart, Panel::Legend}, {Row::Middle}};
+            s.arrangement = {{Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium};
+            s.cities = CityDensity::Most;
             s.ownCities = own;
             s.save();
         }
         Settings s(file);
         QVERIFY(s.show == Show::SulfateNitrate && s.theme == ThemeChoice::Match && s.from == Tilt::Antarctic && s.turnsGlobe == false && s.margins == QMargins(4, 1, 2, 3));
-        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}) && s.ownCities == own);
+        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium) && s.ownCities == own);
+        QVERIFY(s.cities == CityDensity::Most);
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
     }
 
@@ -200,6 +202,11 @@ private slots:
         QCOMPARE(run("city list").text, "Salt Lake City  40.8, -111.9");
         QVERIFY(!run("city add Millcreek").ok && !run("city add Nowhere 91 0").ok && !run("city remove Nowhere").ok && !run("city").ok);
         QVERIFY(app.run({"city", "remove", "Salt Lake City"}).ok && now("ownCities").toArray().isEmpty() && run("city add Here 1 2").ok);
+        QVERIFY(app.run({"city", "add", "There", "40°41′24″ N, 111°52′48″ W"}).ok && app.run({"city", "remove", "There"}).ok);
+        QVERIFY(run("text large").ok && run("globe-size medium").ok && run("cities most").ok && run("places off").ok && run("cities few").ok);
+        QVERIFY(now("textSize") == "large" && now("globeSize") == "medium" && now("cities") == "few" && now("places").toBool());
+        QVERIFY(!run("text huge").ok && !run("globe-size").ok && !run("cities all").ok);
+        QVERIFY(run("panels reset").ok && now("textSize") == "standard" && now("globeSize") == "full" && now("cities") == "few");
         QVERIFY(run("first-day").ok && run("newest-day").ok && run("check").ok);
         QVERIFY(!run("").ok && !run("dance").ok && run("dance").text.contains("first-day") && run("help").ok);
 

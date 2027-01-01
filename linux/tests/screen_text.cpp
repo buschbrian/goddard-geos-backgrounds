@@ -109,7 +109,7 @@ QStringList problems(const std::vector<Seen> &all, const Screen &screen) {
     QRectF blocks = layout.timeline.united(layout.scale);
     for (const auto &r : {layout.sources, layout.data, layout.statistics})
         if (r) blocks = blocks.united(*r);
-    const double left = blocks.left(), right = blocks.right(), near = 0.6;
+    const double left = blocks.left(), right = blocks.right(), near = std::max(0.6, 0.5 / layout.zoom + 0.01);
     const double middle = layout.center.x() / layout.zoom, column = right - Layout::labelWidth;
     for (const Seen &t : all) {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
@@ -356,6 +356,43 @@ private slots:
         QVERIFY(engine.advance(0).loaded);
         const auto all = written(engine, screen, {}, QString("Loading sea salt, 130 of 240 fields"));
         QVERIFY(std::any_of(all.begin(), all.end(), [](const Seen &t) { return t.text.contains("130 of 240"); }));
+    }
+
+    /// Every size keeps the rules, smaller words are smaller everywhere, and larger ones never cost the panels.
+    void wordsAndGlobeComeInSizes() {
+        QTemporaryDir folder;
+        QStringList failures;
+        auto sizes = screens;
+        sizes.push_back({1080, 1920});
+        for (Show show : {Show::Carbon, Show::Together}) {
+            Engine engine(stores(show, folder.filePath(show::raw(show)), 0, FieldWindow::count, true), show, true);
+            engine.seek(0.95);
+            for (const QSizeF &size : sizes) {
+                const auto usual = layouts(size);
+                for (GlobeSize globe : globeSize::all()) {
+                    for (TextSize text : textSize::all()) {
+                        if (text == TextSize::Standard && globe == GlobeSize::Full) continue;
+                        const auto chosen = layouts(size, {{}, {}, text, globe});
+                        for (size_t i = 0; i < chosen.size(); ++i) {
+                            const Layout &layout = chosen[i].layout, &before = usual[i].layout;
+                            const QString what = show::raw(show) + " " + chosen[i].name + " " + textSize::raw(text) + " " + globeSize::raw(globe);
+                            for (const QString &p : problems(written(engine, chosen[i]), chosen[i])) failures << what + ": " + p;
+                            const auto check = [&](bool ok, const char *rule) { if (!ok) failures << what + ": " + rule; };
+                            check(text == TextSize::Small ? layout.zoom < before.zoom - 0.05 : layout.zoom >= before.zoom, "zoom");
+                            check(layout.flanks.has_value() == before.flanks.has_value() && layout.data.has_value(), "panels kept");
+                            check(globe == GlobeSize::Full ? layout.radius > before.radius * 0.7 : layout.radius <= before.radius * 0.95, "radius");
+                            // What can be chosen looks different from every other choice.
+                            std::vector<double> radii;
+                            for (GlobeSize one : Layout::globeSizes(size, chosen[i].free, {{}, {}, text}))
+                                radii.push_back(Layout(size, chosen[i].free, {{}, {}, text, one}).radius);
+                            std::sort(radii.begin(), radii.end());
+                            for (size_t r = 1; r < radii.size(); ++r) check(radii[r - 1] < radii[r] * 0.97, "choices that look alike");
+                        }
+                    }
+                }
+            }
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));
     }
 
     /// Each row can have its sides the other way around, and every panel can go, without anything touching or leaving its edge.

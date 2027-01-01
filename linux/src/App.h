@@ -29,6 +29,10 @@ private:
     void apply();
     void matchPower();
     void matchScreens();
+    /// Keeps which sizes and swaps change nothing on the screens there are.
+    void findChoices();
+    /// Whether any screen shows this choice differently from the standard. With no screens, every choice may.
+    bool changes(const QString &choice) const;
     void showEvents();
     void wake();
     QString words();
