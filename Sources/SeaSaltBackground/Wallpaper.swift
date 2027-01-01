@@ -16,6 +16,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private var showsPanels = true, showsHomeValue = true
     private let home: Place?
     private let forecast: ForecastWord
+    private let credit: CreditLine, positionsCredit: PositionsCredit
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
@@ -29,7 +30,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private var frameRate = CAFrameRateRange.default
     private var saving = false, isFlying = false
     /// Satellites follow the real time, so they move on while everything else is paused.
-    private var satelliteTimer: Timer?, satelliteStep = 0.25, lastMoment: Engine.Moment?
+    private var satelliteTimer: Timer?, satelliteStep = 0.25, saysMissing = false, lastMoment: Engine.Moment?
     private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
@@ -49,6 +50,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         satellites = SatellitesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         caption = NowCaption(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
+        credit = CreditLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
+        positionsCredit = PositionsCredit(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -93,6 +96,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         view.layer?.addSublayer(panels)
         layout.cover(forecast, size: size)
         view.layer?.addSublayer(forecast)
+        layout.cover(credit, size: size)
+        view.layer?.addSublayer(credit)
+        layout.cover(positionsCredit, size: size)
+        view.layer?.addSublayer(positionsCredit)
         panels.place(layout)
 
         window.contentView = view
@@ -177,7 +184,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         showsPanels = visible
         panels.isHidden = !visible
         labels.isHidden = !visible
-        events.showsCredit = visible && layout.shows(.sources)
+        events.showsPanels = visible
         draw()
     }
 
@@ -189,9 +196,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         draw()
     }
 
-    /// Nil hides them.
-    func setSatellites(_ tracks: [SatelliteTrack]?) {
+    /// Nil hides them. Before the center's first answer, nothing is said about positions that are missing.
+    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool) {
         satellites.setTracks(tracks)
+        saysMissing = hasAnswer
         matchSatelliteTimer()
         draw()
     }
@@ -209,11 +217,12 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// The names on the globe, and what is said about those shown as they are now.
     private func updateNames(_ moment: Engine.Moment, at time: CFTimeInterval?) {
-        let now = Date.now
+        let now = Date.now, knows = satellites.knows(now)
         if hasNow {
-            let knows = satellites.knows(now)
-            caption.update(knows ? [SatellitesLayer.thing] : [], credits: knows ? [SatellitesLayer.credit] : [], at: now, day: moment.globeDay)
+            caption.update(knows ? [SatellitesLayer.thing] : [], credits: knows ? [SatellitesLayer.credit] : [], at: now, day: moment.globeDay,
+                           missing: saysMissing && !knows && !satellites.isHidden ? SatellitesLayer.missing : nil)
         }
+        positionsCredit.update(shows: knows, showsPanels: !labels.isHidden, hasEvents: !events.isHidden, caption: caption.words)
         satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, caption: caption.words,
                            events: events, places: places)
     }
@@ -276,6 +285,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         updateNames(moment, at: moves)
         forecast.update(moment, showsPanels: !hidden)
         lastMoment = moment
+        credit.update(showsPanels: !hidden)
+        events.showsPanels = !hidden
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
     }

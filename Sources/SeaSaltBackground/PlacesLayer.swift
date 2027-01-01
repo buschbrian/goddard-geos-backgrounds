@@ -85,6 +85,7 @@ final class PlacesLayer: CALayer {
     /// For a crowded list: how far each name has faded in, and whether it has its place.
     private let isCrowded: Bool
     private var fades: [(value: Double, isOn: Bool, box: CGRect)], last: Double?
+    private var clearances: [Clearance]
     private static let fadeTime = 0.35
     /// Seconds after a visit in which names still take their time.
     private var settling = 0.0
@@ -98,7 +99,7 @@ final class PlacesLayer: CALayer {
         noteArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .monospacedDigitSystemFont(ofSize: Self.textSize, weight: .medium), ink: look.theme.home)
         let own = own.filter(\.isHome) + own.filter { !$0.isHome }
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
-        (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
+        (isCrowded, fades, clearances) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count), Array(repeating: Clearance(), count: marks.count))
         super.init()
         let spots = [art, homeArt].map { ($0.dot(), 2 * ($0.dotRadius + NameArt.halo)) }
         for (place, dot, text) in marks {
@@ -117,7 +118,7 @@ final class PlacesLayer: CALayer {
     }
     override init(layer: Any) {
         let other = layer as! PlacesLayer
-        (art, homeArt, noteArt, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.homeArt, other.noteArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
+        (art, homeArt, noteArt, look, marks, pixelsPerPoint, isCrowded, fades, clearances) = (other.art, other.homeArt, other.noteArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [], [])
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -154,10 +155,10 @@ final class PlacesLayer: CALayer {
         return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - height : center.y - 8, width: width, height: reach + height + 8)
     }
 
-    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events and satellites come first.
+    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first, and what is clear is for satellites.
     /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
     /// During a visit names take turns as in a crowded list, and the city visited comes first.
-    func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
+    func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], clear: [CGRect] = [], at time: Double? = nil) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -169,6 +170,7 @@ final class PlacesLayer: CALayer {
         last = time
         settling = view != nil ? 1 : max(settling - passed, 0)
         let takesTurns = isCrowded || view != nil, first = visited(view)
+        if takesTurns { held += clear.map { ($0, 1) } }
         for n in marks.indices {
             let i = first.map { n == 0 ? $0 : n <= $0 ? n - 1 : n } ?? n, (place, dot, text) = marks[i]
             guard let (anchor, facing) = sight.see(place.point) else {
@@ -185,6 +187,7 @@ final class PlacesLayer: CALayer {
             let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
             let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
+            let most = strength
             if takesTurns {
                 // A name needs more room to come than to stay, so it does not come and go at the edge of another.
                 let room: CGFloat = fades[i].isOn ? 6 : 12
@@ -200,8 +203,11 @@ final class PlacesLayer: CALayer {
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
             if !takesTurns {
-                if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step) }
+                // Never more than it has near the edge of the globe.
+                if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step, most) }
                 fades[i] = (max(strength, 0), strength > 0, whole)
+                clearances[i].step(whole, from: clear, by: step)
+                strength = min(strength, clearances[i].value)
             }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }

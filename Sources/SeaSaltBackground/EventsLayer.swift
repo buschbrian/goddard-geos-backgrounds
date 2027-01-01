@@ -36,6 +36,19 @@ struct Sight {
     }
 }
 
+/// Whether a name is there, near the marks of satellites: whole or not at all, never faded under one. It needs more room to come back than to stay.
+struct Clearance {
+    private(set) var value = 1.0
+    private var isClear = true
+
+    /// The step is how much of the way it may come or go now.
+    mutating func step(_ box: CGRect, from marks: [CGRect], by step: Double) {
+        let room = marks.map(box.gap).min() ?? .infinity
+        isClear = room >= (isClear ? 3 : 8)
+        value = min(max(value + (isClear ? step : -step), 0), 1)
+    }
+}
+
 extension CGRect {
     /// Across or up and down, whichever is more. Below 0 they overlap.
     func gap(to other: CGRect) -> CGFloat { max(minX - other.maxX, other.minX - maxX, minY - other.maxY, other.minY - maxY) }
@@ -51,7 +64,7 @@ final class EventsLayer: CALayer {
     private final class Label {
         let ring = CALayer(), text = CALayer()
         var event: NaturalEvent?
-        var alpha = 0.0, leaving = false
+        var alpha = 0.0, leaving = false, clearance = Clearance()
         var anchor = CGPoint.zero, box = CGRect.zero
     }
     struct Shown { let name: String, anchor: CGPoint, box: CGRect, opacity: Double }
@@ -70,10 +83,10 @@ final class EventsLayer: CALayer {
     private var last: CFTimeInterval?
     private var stage = 0
     private let globe = CALayer(), heading: TextLine, credit: TextLine
-    private var hasRoom = true
-    /// The words beside the globe. The names on it stay.
-    var showsCredit = true {
-        didSet { (heading.isHidden, credit.isHidden) = (!hasRoom || !showsCredit, !showsCredit) }
+    private var layout: Layout?
+    /// The words beside the globe stay without the panels, and move to the short credit.
+    var showsPanels = true {
+        didSet { if showsPanels != oldValue, let layout { place(layout) } }
     }
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
@@ -108,15 +121,20 @@ final class EventsLayer: CALayer {
     func place(_ layout: Layout) {
         center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
         radius = layout.radius / layout.zoom
-        // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
-        let isLine = layout.flanks != nil || layout.sources == nil
-        let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
+        self.layout = layout
+        // With the full credit: the last line of how it is made, or a block above the sources. Without it: over the short credit,
+        // or, on a small screen, over the date and level with the word Forecast.
+        let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
+        let y = isFull && layout.flanks != nil ? layout.method!.snapped(to: pixelsPerPoint).minY + Layout.lowerLine(4)
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + 16
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
-        hasRoom = !isLine
-        heading.isHidden = !hasRoom || !showsCredit
-        credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
+        heading.isHidden = !isFull || layout.flanks != nil
+        sayCredit()
     }
+
+    /// It may reach a little into the clear space beside its column.
+    private func sayCredit() { credit.say(EventFeed.credit(wanted) { credit.width(of: $0) <= Layout.labelWidth + 4 }) }
 
     private var strength = 1.0
     var shown: [Shown] {
@@ -124,8 +142,8 @@ final class EventsLayer: CALayer {
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    /// What is kept is for the name of a city visited, which labels make room for. A satellite passes, so a label fades near one and comes back.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil, satellites: [Shown] = []) {
+    /// What is kept is for the name of a city visited, which labels make room for. What is clear is for satellites, which pass, so a label comes back.
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil, clear: [CGRect] = []) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -137,6 +155,7 @@ final class EventsLayer: CALayer {
             (layers, isStale) = (moment.layers, false)
             let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
             wanted = events.filter { kinds.contains($0.kind) }
+            sayCredit()
             gone.removeAll()
             for i in held.indices.reversed() {
                 if let same = wanted.first(where: { $0.id == held[i].event!.id && $0.name == held[i].event!.name }) { held[i].event = same } else { release(i) }
@@ -187,7 +206,8 @@ final class EventsLayer: CALayer {
         for label in held {
             label.text.opacity *= Float(label.alpha)
             let whole = label.box.union(CGRect(x: label.anchor.x - Self.ring, y: label.anchor.y - Self.ring, width: 2 * Self.ring, height: 2 * Self.ring))
-            for other in satellites { label.text.opacity *= Float(min(max((whole.gap(to: other.box) - 4) / 5, 0), 1)) }
+            label.clearance.step(whole, from: clear, by: elapsed.map { $0 / 0.3 } ?? 1)
+            label.text.opacity *= Float(label.clearance.value)
             label.ring.opacity = label.text.opacity
             label.ring.position = label.anchor
             label.text.position = CGPoint(x: label.box.midX, y: label.box.midY)
@@ -217,7 +237,7 @@ final class EventsLayer: CALayer {
 
     private func hold(_ event: NaturalEvent, _ at: Spot, alpha: Double) {
         guard let label = labels.first(where: { $0.event == nil }), let picture = art.name(event.name) else { return }
-        (label.event, label.alpha, label.leaving, label.anchor, label.box) = (event, alpha, false, at.anchor, at.box)
+        (label.event, label.alpha, label.leaving, label.anchor, label.box, label.clearance) = (event, alpha, false, at.anchor, at.box, Clearance())
         label.text.contents = picture
         label.text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
         label.text.opacity = Float(at.strength)

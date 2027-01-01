@@ -2,14 +2,14 @@ import AppKit
 
 extension Theme {
     /// What follows the real clock, and the words that say so, have a color of their own.
-    var now: CGColor { self == .day ? CGColor(srgbRed: 0.36, green: 0.10, blue: 0.50, alpha: 1) : CGColor(srgbRed: 0.80, green: 1, blue: 0.55, alpha: 1) }
+    var now: CGColor { SatelliteStyle(self).ink }
 }
 
 /// Under the globe: what is drawn as it is at this moment, the date and time of that, and the date the rest of the globe is from.
 /// Covers the screen in text points, like the other text.
 final class NowCaption: CALayer {
     private let title: TextLine, note: TextLine
-    private struct Words: Equatable { let things: [String], credits: [String], minute: Int, day: String? }
+    private struct Words: Equatable { let things: [String], credits: [String], minute: Int, day: String?, missing: String? }
     private var written: Words?
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
@@ -36,9 +36,6 @@ final class NowCaption: CALayer {
     /// Where its words are. Empty while there are none.
     var words: [CGRect] { isHidden ? [] : [title.frame, note.frame] }
 
-    /// Whether anything that is turned on is shown as it is now, and so needs the room under the globe.
-    static func isWanted(_ settings: UserDefaults) -> Bool { settings.bool(forKey: "showSatellites") }
-
     /// "Satellites and daylight now". Each thing is named as it would be alone.
     static func title(_ things: [String], at now: Date) -> String {
         let names = things.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }
@@ -47,13 +44,14 @@ final class NowCaption: CALayer {
     }
     private static let timeFormat = ModelStep.format("d MMM yyyy, HH:mm 'UTC'")
 
-    /// Things are what is shown as it is now, and nothing is said without any. The day is that of the globe's field.
-    func update(_ things: [String], credits: [String] = [], at now: Date, day: String?) {
-        if isHidden != things.isEmpty { isHidden = things.isEmpty }
-        let words = Words(things: things, credits: credits, minute: Int((now.timeIntervalSince1970 / 60).rounded(.down)), day: day)
+    /// Things are what is shown as it is now. Without any, only what is missing is said. The day is that of the globe's field.
+    func update(_ things: [String], credits: [String] = [], at now: Date, day: String?, missing: String? = nil) {
+        let isEmpty = things.isEmpty && missing == nil
+        if isHidden != isEmpty { isHidden = isEmpty }
+        let words = Words(things: things, credits: credits, minute: Int((now.timeIntervalSince1970 / 60).rounded(.down)), day: day, missing: missing)
         guard !isHidden, words != written else { return }
         written = words
-        title.say(Self.title(things, at: now))
+        title.say(things.isEmpty ? missing ?? "" : Self.title(things, at: now))
         note.say(((day.map { ["The globe shows \($0)"] } ?? []) + credits).joined(separator: ". "))
     }
 }

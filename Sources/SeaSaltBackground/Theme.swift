@@ -128,6 +128,19 @@ struct Style: Equatable, Sendable {
     }
 }
 
+/// How satellites look on the globe, all of it here: another shape and another ink than the white of cities and the amber of the home.
+struct SatelliteStyle {
+    let ink: CGColor
+    /// The font of a name, and of the one in the spotlight.
+    let font = NSFont.systemFont(ofSize: 12, weight: .medium), strongFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    /// Half the width of a mark, of the one in the spotlight, and the width of its line.
+    static let half: CGFloat = 5.5, strongHalf: CGFloat = 7, line: CGFloat = 1.5
+
+    init(_ theme: Theme) {
+        ink = theme == .day ? CGColor(srgbRed: 0, green: 0.33, blue: 0.40, alpha: 1) : CGColor(srgbRed: 0.42, green: 0.89, blue: 1, alpha: 1)
+    }
+}
+
 /// The choice in the menu.
 enum ThemeChoice: String, CaseIterable {
     case night, dusk, day, mac

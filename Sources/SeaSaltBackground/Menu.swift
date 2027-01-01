@@ -81,24 +81,33 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, fullRateOnBattery = false, opensAtLogin = false
     var showsHomeValue = true
+    /// The person's own switches, and the overlays with nothing to show now.
+    var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
 
-    func state(of show: Show) -> LayerState {
-        LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
+    func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
+    private func state(of species: [Species]) -> LayerState {
+        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false)
     }
 
-    /// The next choice whose data is already here, so that a key press never starts a large download.
+    /// The next choice in the subject whose data is already here, so that a key press never starts a large download.
     var next: Show? {
-        let all = Show.allCases, i = all.firstIndex(of: engine.show)!
+        let all = engine.choice.subject.shows, i = all.firstIndex(of: engine.show)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { show in
             show != .turns && show.species.allSatisfy { engine[$0].isReady }
         }
     }
 
+    /// The next subject that would show what is already here.
+    var nextSubject: Subject? {
+        let all = Subject.allCases, i = all.firstIndex(of: engine.choice.subject)!
+        return (1..<all.count).map { all[(i + $0) % all.count] }.first { engine.choice(in: $0).species.allSatisfy { engine[$0].isReady } }
+    }
+
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { !engine.show.species.contains($0) && !engine.layers.contains($0) }
+        Species.allCases.filter { !engine.choice.species.contains($0) && !engine.layers.contains($0) }
             .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
     }
 
@@ -156,21 +165,32 @@ struct MenuContents {
         all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
         // The state stands at the end of the line, and only where there is something to say.
-        all.append(heading("Layers"))
-        for (i, show) in Show.allCases.enumerated() {
-            let state = state(of: show), row = item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: i)
+        func say(_ state: LayerState, before: String = "", on row: NSMenuItem) -> NSMenuItem {
             row.badge = state.badge.map { NSMenuItemBadge(string: $0) }
-            row.toolTip = state.words
-            row.setAccessibilityLabel("\(show.name). \(state.words)")
-            all.append(row)
+            row.toolTip = before + state.words
+            row.setAccessibilityLabel("\(row.title). \(before)\(state.words)")
+            return row
+        }
+        let subject = engine.choice.subject, nextSubject = nextSubject
+        // It names the subject in place of a heading, so that the menu is no longer than without subjects.
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().map { i, one in
+            let choice = engine.choice(in: one)
+            return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
+        } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
+        all += subject.shows.map { show in
+            say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
         func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
             [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
         }
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
-                     item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
-                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
+                     item("Country Borders", #selector(App.toggleBorders), on: showsBorders)]
+            // One that is always on in the subject cannot be switched off there.
+            + Overlay.allCases.enumerated().map { i, one in
+                let isOn = subject.draws(one, chosen: overlays)
+                return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
+            }
             + [heading("How Many Cities")]
             + CityDensity.allCases.enumerated().map { item($1.name, $1 == .own && own.isEmpty ? nil : #selector(App.setCities), on: cities == $1, tag: $0) } + [heading("Your Cities")]
             + own.enumerated().map { i, place in
@@ -231,9 +251,9 @@ struct MenuContents {
             return menu.items = items
         }
         for (old, new) in zip(menu.items, items) {
+            old.title = new.title
             // The menu of a submenu is an action of its own, set by AppKit.
             if let inner = old.submenu, let next = new.submenu { refresh(inner, with: next.items); continue }
-            old.title = new.title
             old.state = new.state
             old.tag = new.tag
             old.badge = new.badge

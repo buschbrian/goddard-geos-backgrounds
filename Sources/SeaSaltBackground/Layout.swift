@@ -51,6 +51,10 @@ struct Layout {
 
     let arrangement: Arrangement
     func shows(_ panel: Panel) -> Bool { !arrangement.hidden.contains(panel) }
+    /// Whether the panels, when on, give the full credit.
+    var hasFullCredit: Bool { sources != nil && shows(.sources) }
+    /// The baseline of the short credit, a line below where the full one ends or below the timeline's note.
+    var creditLine: CGFloat { (sources ?? timeline).minY + Self.noteLine - 16 }
     /// Words keep to the edge of the screen they are at.
     func isOnLeft(_ r: CGRect) -> Bool { r.midX * zoom < center.x }
 
