@@ -74,7 +74,7 @@ extension Species {
     /// What can explain something seen in this layer.
     var events: Set<NaturalEvent.Kind> {
         switch self {
-        case .salt, .vapor, .rain: [.storm]
+        case .salt, .vapor, .rain, .observedRain: [.storm]
         case .carbon: [.fire]
         case .allAerosols: [.storm, .fire]
         // Its volcanic part is an average of past years, so an eruption does not explain it.

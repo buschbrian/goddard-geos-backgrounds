@@ -127,12 +127,9 @@ final class LabelsLayer: CALayer {
     private var theme: Theme { look.theme }
     /// Coastlines, borders and city places are Natural Earth's over the lights too.
     private static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
-    private static let estimate = "Model output. Between fields it is an estimate."
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
-    private static func shownCredit(_ look: Style) -> [String] { [
-        "GEOS-FP: NASA Goddard Space Flight Center,",
-        "Global Modeling and Assimilation Office",
+    private static func shownCredit(_ look: Style, _ species: Species = .salt) -> [String] { species.credit.lines + [
         earthCredit(look),
         "This app is not made or endorsed by NASA",
     ] }
@@ -197,6 +194,7 @@ final class LabelsLayer: CALayer {
         let words = (isShared ? "Aerosol optical depth (dimensionless)" : first.title).split(separator: " (")
         title.say(String(words[0]))
         unit.say(words.count > 1 ? String(words[1].dropLast()) : "")
+        for (line, words) in zip((sources.sublayers ?? []).dropFirst(), Self.shownCredit(look, first)) { (line as? TextLine)?.say(words) }
         scaleNote.say(isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote)
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
@@ -370,9 +368,9 @@ final class LabelsLayer: CALayer {
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
-            credit.say("GEOS-FP: NASA Goddard · \(Self.earthCredit(look))")
+            credit.say("\(species[0].credit.short) · \(Self.earthCredit(look))")
             let isBeside = moment.isWaiting && layout?.flanks != nil
-            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : Self.estimate)
+            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : moment.species.estimate)
         }
         if drawnTo != snapped {
             drawnTo = snapped

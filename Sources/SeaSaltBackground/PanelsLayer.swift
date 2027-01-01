@@ -29,7 +29,6 @@ final class PanelsLayer: CALayer {
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
     /// The layers the words are about, kept even while there are no numbers.
     private var arranged: [Species] = []
-    private static let computedWords = "Numbers computed by this app, area-weighted"
     private(set) var sparkline = CGRect.zero
     /// The home city, whose own line the chart shows unless the menu chose the global mean.
     private let home: Place?
@@ -56,8 +55,8 @@ final class PanelsLayer: CALayer {
         }
 
         subject = text(in: data, size: 28, alpha: 1)
-        makers = [text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1), text("NASA Goddard Space Flight Center", in: data)]
-        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "")]
+        makers = [text(in: data, size: 15, weight: .medium, alpha: 1), text(in: data)]
+        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", ""), ("Cadence", ""), ("Window", "")]
             .map { (text($0.0, in: data), text($0.1, in: data)) }
         more = text(in: data)
         (collection, measure, measured, cadence) = (facts[0].value, facts[2].name, facts[2].value, facts[4].value)
@@ -66,13 +65,13 @@ final class PanelsLayer: CALayer {
         day = text(in: statistics, size: 28, alpha: 1)
         time = text(in: statistics, size: 15, weight: .medium, alpha: 1)
         average = text(in: statistics)
-        rows = ["Global mean", "Maximum", "Where", "Area above"].map { name in
+        rows = ["", "", "Where", ""].map { name in
             (text(name, in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
         }
         columns = (0..<2).map { i in
             Column(name: text(in: statistics, weight: .medium, alpha: 1), mean: rows[0].values[i], peak: rows[1].values[i], place: rows[2].values[i], share: rows[3].values[i])
         }
-        computed = text(Self.computedWords, in: statistics, alpha: TextLine.quiet)
+        computed = text(in: statistics, alpha: TextLine.quiet)
         spans = heading("", in: trend)
         range = text(in: trend)
 
@@ -265,10 +264,14 @@ final class PanelsLayer: CALayer {
         measure.say(first.measure.label)
         measured.say(first.measure.value)
         cadence.say(first.cadence)
-        let words = first.method + (layout?.flanks == nil ? [Self.computedWords] : [])
+        for (line, words) in zip(makers, [first.maker.name, first.maker.place]) { line.say(words) }
+        facts[3].value.say(first.grid)
+        let counted = first.counted, words = first.method + (layout?.flanks == nil ? [counted.computed] : [])
+        computed.say(counted.computed)
+        for (row, words) in zip(rows, [counted.mean, counted.peak]) { row.label.say(words) }
         for (i, line) in method.dropFirst().enumerated() { line.say(i < words.count ? words[i] : "") }
         let above = "above " + String(format: "%g", first.shareLevel) + first.shareUnit
-        rows[3].label.say("Area " + above)
+        rows[3].label.say("\(counted.area) " + above)
         for (i, column) in columns.enumerated() {
             column.name.isHidden = i >= species.count || !isShared
             column.line.isHidden = i >= species.count
@@ -283,7 +286,7 @@ final class PanelsLayer: CALayer {
         }
         // The mean of each layer, or the mean of one and the area it covers.
         for (i, part) in large.enumerated() {
-            part.name.say(isShared ? "\(species[i].name), global mean" : i == 0 ? "Global mean" + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit) : "Global area " + above)
+            part.name.say(isShared ? "\(species[i].name), global mean" : i == 0 ? counted.mean + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit) : "\(counted.largeArea) " + above)
             part.number.foregroundColor = species[isShared ? i : 0].textColor(in: colors, on: theme)
         }
         showLegend(species)
@@ -352,7 +355,7 @@ final class PanelsLayer: CALayer {
         func head(_ words: String) {
             range.say(words)
             let ending = moment.loaded != nil ? ", \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) FIELDS" : ", \(FieldWindow.days) DAYS"
-            var name = home?.name.uppercased() ?? "GLOBAL MEAN"
+            var name = home?.name.uppercased() ?? species[0].counted.chart
             let room = Layout.labelWidth - (words.isEmpty ? 0 : range.frame.width + 12)
             if home != nil, spans.width(of: name + ending) > room {
                 while !name.isEmpty, spans.width(of: name + "…" + ending) > room { name.removeLast() }

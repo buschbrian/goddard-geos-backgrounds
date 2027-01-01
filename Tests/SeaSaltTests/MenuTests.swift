@@ -35,7 +35,7 @@ private func blank(at file: URL) throws {
 /// The sizes come from what NASA sends: 4 bytes a cell for each variable, 240 times.
 @Test func sizesFollowFromTheData() {
     #expect(Species.salt.downloadBytes == 240 * (721 * 1152 * 4 + (721 + 1152) * 8))
-    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB"])
+    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB", "1.1 GB"])
     #expect(LayerState.size(FieldStore.fileSize * FieldWindow.count) == "400 MB" && LayerState.size(3_300_000) == "5 MB" && LayerState.size(10) == "1 MB")
 }
 
@@ -49,7 +49,7 @@ private func blank(at file: URL) throws {
         #expect(words(.rain, in: contents) == "Loading, 45 of 240 fields, about 650 MB to go")
         #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
-        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
+        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1920 fields, about 7.") == true)
         #expect(contents.items().contains { $0.title == "Loading" && $0.accessibilityLabel() == "Loading. Rain and snow 45 of 240 fields" })
         // At the end of each line, in a few characters.
         #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
@@ -87,7 +87,7 @@ private func blank(at file: URL) throws {
             #expect(Set(keys.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }).count == keys.count)
             #expect(keys.allSatisfy { $0.keyEquivalentModifierMask == .command && $0.keyEquivalent == $0.keyEquivalent.lowercased() })
             let layers = items.filter { $0.action == #selector(App.setShow) && $0.keyEquivalent != "n" }
-            #expect(layers.map(\.keyEquivalent) == (1...9).map(String.init) && layers.map(\.tag) == Array(Show.allCases.indices))
+            #expect(layers.map(\.keyEquivalent) == (1...9).map(String.init) + [""] && layers.map(\.tag) == Array(Show.allCases.indices))
         }
     }
 }
@@ -159,7 +159,7 @@ private func blank(at file: URL) throws {
         #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading. Rain and snow 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
-        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5], show: .rain))
+        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5] + [stores[7]], show: .rain))
         MenuContents.refresh(menu, with: whole.items())
         #expect(!menu.items.contains { $0.title.hasPrefix("Loading") })
     }
@@ -214,11 +214,11 @@ private func blank(at file: URL) throws {
     let text = About.text.string
     for species in Species.allCases {
         #expect(text.contains(species.collection) && text.contains(String(format: "%g", species.top)))
-        for variable in species.variable.split(separator: ",") { #expect(text.contains(variable.uppercased())) }
+        for variable in species.variable.split(separator: ",") where species.isModel { #expect(text.contains(variable.uppercased())) }
     }
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
-                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "2.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
+                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }

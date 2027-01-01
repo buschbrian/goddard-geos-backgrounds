@@ -29,7 +29,7 @@ final class StatsCache {
     nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
         guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
         var stats = SaltStats()
-        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), species.shareLevel, &stats)
+        salt_stats_within(data.bytes.assumingMemoryBound(to: UInt16.self), species.shareLevel, species.countedLatitude, &stats)
         return stats
     }
 

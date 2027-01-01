@@ -56,7 +56,8 @@ enum LayerState: Equatable {
 extension Species {
     /// NASA sends 4 bytes a cell for each variable, and each one's own list of rows and columns as 8 bytes each.
     var downloadBytes: Int {
-        FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
+        guard isModel else { return FieldWindow.count * PictureFeed.perField * PictureFeed.bytes }
+        return FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
     }
 }
 

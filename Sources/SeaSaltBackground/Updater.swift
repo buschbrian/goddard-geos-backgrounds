@@ -96,7 +96,9 @@ final class Updater {
 
     /// When NASA usually has the field after this one. Analyses come in sets of 6 hours that end at 03, 09, 15 and 21 UTC,
     /// two fields of a layer at a time.
-    nonisolated static func due(after newest: ModelStep) -> Date {
+    nonisolated static func due(after newest: ModelStep, of species: Species = .salt) -> Date {
+        // The last of a field's half-hours is listed about 6 hours after the field's end.
+        guard species.isModel else { return newest.advanced(by: 1).date.addingTimeInterval(Double(ModelStep.seconds / 2) + 6 * 3600) }
         let set = 21_600.0, field = newest.advanced(by: 1).date.timeIntervalSince1970
         let end = ((field - 10_800) / set).rounded(.up) * set + 10_800
         let hour = Int(end) % 86_400 / 3600
@@ -107,12 +109,12 @@ final class Updater {
 
     /// Seconds to the next check: when the next field is due, then every 15 minutes, and hourly once it is 3 hours late.
     /// Never more than 3 hours, in case NASA's times change or the Mac's clock is wrong.
-    nonisolated static func wait(after newest: ModelStep, now: Date) -> Double {
-        let left = due(after: newest).timeIntervalSince(now)
+    nonisolated static func wait(after newest: ModelStep, of species: Species = .salt, now: Date) -> Double {
+        let left = due(after: newest, of: species).timeIntervalSince(now)
         return left > 0 ? min(max(left, 60), 10_800) : left > -10_800 ? 900 : 3600
     }
     private var wait: Double {
-        engine.show.species.compactMap { engine[$0].store.available.max() }.map { Self.wait(after: $0, now: now()) }.min() ?? 3600
+        engine.show.species.compactMap { species in engine[species].store.available.max().map { Self.wait(after: $0, of: species, now: now()) } }.min() ?? 3600
     }
 
     /// Called when the Mac wakes or the network returns. Does nothing if data was checked in the last 10 minutes.
@@ -148,7 +150,7 @@ final class Updater {
             if let problem = track.problem { return problem }
             if track.isFilling { return "Partly downloaded" }
             if track.checked == nil { return "Not checked yet" }
-            return now().timeIntervalSince(Self.due(after: newest)) > 10_800 ? "NASA's next fields are late" : "Up to date"
+            return now().timeIntervalSince(Self.due(after: newest, of: species)) > 10_800 ? "NASA's next fields are late" : "Up to date"
         }
         return Freshness(newest: newest, here: track.here, checked: track.checked, next: inUse ? next : nil, state: state)
     }
@@ -210,7 +212,7 @@ final class Updater {
                 let species = job.species, catalog = job.catalog, address = job.run.map { NASAFeed.address(of: $0, for: species) }
                 group.addTask { await Download(step, of: species) { try await feed.field($0, of: species, in: catalog, at: address) } }
             }
-            for _ in 0..<NASAFeed.atOnce { addNext() }
+            for _ in 0..<NASAFeed.atOnce(first.job.species) { addNext() }
             each()
             for await download in group {
                 let job = jobs[download.species]!, track = job.track, id = FieldID(step: download.step, run: job.run)
