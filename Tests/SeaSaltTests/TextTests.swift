@@ -166,10 +166,10 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                     // Beside the globe there is one legend, and how it is made is above the sources, level with the chart's heading.
                     let isWide = layout.flanks != nil, other = isWide ? "GLOBAL MEAN" : "SOURCES"
                     #expect(abs(baseline(all, other)! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
-                    #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && !all.contains { $0.text == "30 days" }, "\(show) \(name)")
+                    #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && all.contains { $0.text == "30 days" } != isWide, "\(show) \(name)")
                     #expect(all.contains { $0.size == 28 && $0.text.wholeMatch(of: #/\d+ \w+ 2026/#) != nil } && all.contains { $0.text.hasSuffix(" UTC") }, "\(show) \(name)")
                     // The right side is the left side mirrored: its headings and sentences end at the edge of the screen.
-                    let mirrored = (isWide ? ["Global mean", "Area above", "Maximum"] : show.species[0].method + ["HOW IT IS MADE"]) + ["Average over", "Values at"]
+                    let mirrored = (isWide ? ["Global mean", "Share of globe", "Maximum"] : show.species[0].method + ["HOW IT IS MADE"]) + ["Average over", "Values at"]
                     for t in all where mirrored.contains(where: t.text.hasPrefix) { #expect(abs(t.ink.maxX - layout.scale.maxX) < 0.6, "\(show) \(name): \(t)") }
                 }
             }
@@ -206,7 +206,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(what), \(show) \(name):\n\(found.joined(separator: "\n"))")
                         for words in says { #expect(all.contains { $0.text.hasPrefix(words) }, "\(what), \(show) \(name): \(words)") }
                     }
-                    check("forecast", written(forecast, layout, size: size), says: ["Forecast, ", layout.flanks == nil ? "Forecast, run started " : "Run started ", "Experimental"])
+                    check("forecast", written(forecast, layout, size: size), says: ["Forecast, ", layout.flanks == nil ? "Forecast, run started " : "Run started ", Species.forecast])
                     let error = "NASA's server sent no usable data. Trying again soon", of = show == .together ? "salt and dust" : "sulfate and nitrate"
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1)
@@ -339,24 +339,24 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         let all = written(engine, layout, size: size), found = problems(all, layout, size: size)
                         #expect(found.isEmpty, "\(show) \(name) \(swapped):\n\(found.joined(separator: "\n"))")
                         let middle = layout.center.x / layout.zoom
-                        #expect((all.first { $0.text.hasPrefix("NASA GEOS-FP") }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
+                        #expect((all.first { $0.text == Species.honesty }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
                         #expect((all.first { $0.text == "SOURCES" }!.ink.midX > middle) == swapped.contains(.bottom), "\(name)")
                         // At the right edge the words end there, whatever their size.
-                        if swapped.contains(.top) { for start in ["NASA GEOS-FP", show.species.count > 1 ? Species.sharedPlain : show.species[0].plain, "0.3125°"] { #expect(abs(all.first { $0.text.hasPrefix(start) }!.ink.maxX - layout.data!.maxX) < 1, "\(name): \(start)") } }
+                        if swapped.contains(.top) { for start in [Species.honesty, Species.words(show.species, .night).plain, "0.3125°"] { #expect(abs(all.first { $0.text.hasPrefix(start) }!.ink.maxX - layout.data!.maxX) < 1, "\(name): \(start)") } }
                         if layout.flanks != nil {
                             #expect((all.first { $0.text == show.species[0].legend.measure }!.ink.midX > middle) == swapped.contains(.middle), "\(name)")
                         }
                     }
                 }
             }
-            let size = screens[3], marks: [(Panel, String)] = [(.dataset, "NASA GEOS-FP"), (.date, "Run started"), (.numbers, show == .together ? "Maximum: " : "Maximum at"), (.legend, "Optical depth at 550 nm"), (.chart, "GLOBAL MEAN"),
-                                                               (.timeline, "Experimental"), (.method, "HOW IT IS MADE"), (.sources, "SOURCES"), (.numbers, show == .together ? "Sea salt, global mean" : "Global mean")]
+            let size = screens[3], marks: [(Panel, String)] = [(.dataset, Species.words(show.species, .night).plain), (.date, "Run started"), (.numbers, show == .together ? "Maximum: " : "Maximum at"), (.legend, "Optical depth"), (.chart, "GLOBAL MEAN"),
+                                                               (.timeline, "30 Nov"), (.method, "HOW IT IS MADE"), (.sources, "SOURCES"), (.numbers, show == .together ? "Sea salt, global mean" : "Global mean")]
             for (panel, _) in marks {
                 let all = written(engine, layouts(size, Arrangement(hidden: [panel]))[0].layout, size: size, drawn: false).map(\.text)
                 for (other, words) in marks { #expect(all.contains { $0.hasPrefix(words) } == (other != panel), "\(show) without \(panel): \(words)") }
             }
             // Without room beside the globe the mean and the share stand with the maximum, and each still goes with its own panel.
-            let upright = CGSize(width: 1080, height: 1920), rows: [(Panel, String)] = [(.date, "Forecast, 2 Jan"), (.numbers, "Maximum"), (.numbers, "Global mean"), (.numbers, "Area above"), (.chart, "GLOBAL MEAN")]
+            let upright = CGSize(width: 1080, height: 1920), rows: [(Panel, String)] = [(.date, "Forecast, 2 Jan"), (.numbers, "Maximum"), (.numbers, "Global mean"), (.numbers, "Share of globe"), (.chart, "GLOBAL MEAN")]
             for hidden in [[.date], [.numbers], [.date, .numbers]] as [Set<Panel>] {
                 let layout = layouts(upright, Arrangement(hidden: hidden))[0].layout, all = written(engine, layout, size: upright), found = problems(all, layout, size: upright)
                 for (panel, words) in rows { #expect(all.contains { $0.text.hasPrefix(words) } != hidden.contains(panel), "\(show) upright without \(hidden): \(words)") }
@@ -408,16 +408,16 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
             engine.seek(0.5)
             for size in asked {
                 let layout = layouts(size)[0].layout, all = written(engine, layout, size: size, drawn: false), text = all.map(\.text).joined(separator: "\n")
-                #expect(text.firstMatch(of: #/(tavg|inst)3_|[A-Z]{5,}TAU|TQV|PRECTOT|EnVar|GOCART|data assimilation|1152/#.ignoresCase()) == nil, "\(show) \(size)")
-                for once in ["NASA GEOS-FP model, not a measurement", "30 DAYS", "estimate", "area-weighted", "SOURCES", "means more", show.species[0].legend.measure] {
+                #expect(text.firstMatch(of: #/(tavg|inst)3_|[A-Z]{5,}TAU|TQV|PRECTOT|EnVar|GOCART|data assimilation|1152|550 nm|aerosol optical|area-weighted|between fields|square.root|logarithmic/#.ignoresCase()) == nil, "\(show) \(size)")
+                for once in [Species.honesty, "30 DAYS", Species.motion, Species.computed, "GEOS-FP", "SOURCES", "means more", show.species[0].legend.measure] {
                     #expect(text.ranges(of: once).count == 1, "\(show) \(size): \(once)")
                 }
-                #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.ranges(of: "550 nm").count <= 1 && !text.contains("30 days"), "\(show) \(size)")
+                #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.contains("30 days") == (layout.flanks == nil) && !text.lowercased().contains("forecast"), "\(show) \(size)")
                 guard show == .salt, size.width == 1512 else { continue }
                 // Without the numbers beside the colors and the dates under the chart.
                 let counted = all.filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
                 let count = counted.map { $0.text.split(separator: " ").count }.reduce(0, +)
-                #expect(count <= 105 && counted.count <= 24, "\(count) words in \(counted.count)")
+                #expect(count <= 106 && counted.count <= 24, "\(count) words in \(counted.count)")
             }
         }
     }
@@ -432,8 +432,8 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
             for bits in 0..<(1 << 8) {
                 let panels = Panel.allCases.filter { $0 != .details }, hidden = Set(panels.indices.filter { bits & (1 << $0) != 0 }.map { panels[$0] })
                 let all = written(engine, layouts(size, Arrangement(hidden: hidden))[0].layout, size: size, drawn: false).map(\.text)
-                #expect(all.count { $0.contains("estimate") } == (hidden.count == 8 ? 0 : 1), "\(size) \(hidden)")
-                #expect(all.contains { $0.contains("model") || $0.contains("Model output") } == (hidden.count < 8), "\(size) \(hidden)")
+                #expect(all.count { $0 == Species.motion } == (hidden.count == 8 ? 0 : 1), "\(size) \(hidden)")
+                #expect(all.count { $0 == Species.honesty } == (hidden.count < 8 ? 1 : 0), "\(size) \(hidden)")
                 #expect(all.count { $0 == Species.computed } == (hidden.isSuperset(of: [.method, .numbers, .chart]) ? 0 : 1), "\(size) \(hidden)")
             }
         }
@@ -453,7 +453,47 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                         let layout = layouts(size, Arrangement(hidden: hidden, text: text, showsDetails: showsDetails))[0].layout
                         let all = written(engine, layout, size: size, look: Style(theme: theme)), found = problems(all, layout, size: size)
                         #expect(found.isEmpty, "\(show) \(size) \(text) \(hidden) \(showsDetails):\n\(found.joined(separator: "\n"))")
-                        #expect(all.contains { $0.text == show.species[0].collection } == showsDetails && all.contains { $0.text.hasPrefix("Hybrid 4D-EnVar") } == showsDetails)
+                        #expect(Species.details(show.species, hasForecast: hasForecast).allSatisfy { fact in all.contains { $0.text == fact.value.replacing("  ", with: " ") } == showsDetails })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whichever of the three are off, with a forecast or without, each statement and the credit stand on the screen once. Beside the globe both sides end on one line, and the dates never crowd.
+@MainActor @Test func everyStatementIsSaidOnceAndBothSidesEndTogether() throws {
+    try inFolder { folder in
+        for show in [Show.salt, .together] {
+            let stores = try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }
+            for (hasForecast, phase) in [(false, 0.5), (true, 0.5), (true, 0.95)] {
+                let engine = Engine(stores: stores, show: show, includesForecast: hasForecast)
+                engine.seek(phase)
+                #expect((engine.window?.run != nil) == hasForecast)
+                for size in asked + [CGSize(width: 1024, height: 640)] {
+                    for bits in 0..<8 {
+                        let hidden = Set([Panel.dataset, .method, .sources].enumerated().filter { bits & (1 << $0.offset) != 0 }.map(\.element))
+                        for text in size == asked[1] ? TextSize.allCases : [.standard] {
+                            let layout = layouts(size, Arrangement(hidden: hidden, text: text))[0].layout, root = CALayer(), line = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                            root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                            line.frame = root.bounds
+                            root.addSublayer(line)
+                            line.update(showsPanels: true)
+                            let all = written(engine, layout, size: size) + seen(in: root, drawn: true), what = "\(show) \(size) \(text) forecast \(hasForecast) \(phase) without \(hidden)"
+                            func count(_ words: String) -> Int { all.count { $0.text.contains(words) } }
+                            #expect(count(Species.honesty) == 1 && count("GEOS-FP: NASA Goddard") == 1, "\(what)")
+                            #expect(count(Species.forecast) == (hasForecast ? 1 : 0) && count("xperimental") == (hasForecast ? 1 : 0), "\(what)")
+                            if layout.data != nil { #expect(count(Species.motion) == 1 && count(Species.computed) == 1, "\(what)") }
+                            let found = problems(all, layout, size: size)
+                            #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+
+                            let window = engine.window!, dates = all.filter { [window.oldest.dayLabel, window.newest.dayLabel, window.last.dayLabel].contains($0.text) }.sorted { $0.ink.minX < $1.ink.minX }
+                            #expect(dates.count == (hasForecast ? 3 : 2) && zip(dates, dates.dropFirst()).allSatisfy { $1.ink.minX - $0.ink.maxX >= $0.size }, "\(what): \(dates)")
+                            guard layout.flanks != nil, let date = dates.last else { continue }
+                            let end = all.first { hidden.contains(.sources) ? $0.text.hasPrefix("GEOS-FP: NASA Goddard") : $0.text.hasPrefix("This app is not made") }
+                            #expect(end.map { abs($0.baseline - date.baseline) * layout.zoom < 1 } == true, "\(what): \(String(describing: end)) and \(date)")
+                            #expect(all.allSatisfy { $0.baseline > date.baseline - 1 }, "\(what)")
+                        }
                     }
                 }
             }

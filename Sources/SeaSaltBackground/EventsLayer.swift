@@ -99,7 +99,7 @@ final class EventsLayer: CALayer {
         // or, on a small screen, over the date and level with the word Forecast.
         let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
         let y = isFull && layout.flanks != nil ? layout.method!.snapped(to: pixelsPerPoint).minY + Layout.lowerLine(4)
-            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + 16
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + Layout.line
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
         heading.isHidden = !isFull || layout.flanks != nil

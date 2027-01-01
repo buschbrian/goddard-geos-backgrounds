@@ -50,10 +50,11 @@ struct Layout {
 
     let arrangement: Arrangement
     func shows(_ panel: Panel) -> Bool { arrangement.shows(panel) }
+    var showsAny: Bool { Panel.allCases.contains(where: shows) }
     /// Whether the panels, when on, give the full credit.
     var hasFullCredit: Bool { sources != nil && shows(.sources) }
-    /// The baseline of the short credit, a line below where the full one ends or below the timeline's note.
-    var creditLine: CGFloat { (sources ?? timeline).minY + Self.noteLine - 16 }
+    /// The baseline of the short credit: where the full one ends, or a line below the timeline's note.
+    var creditLine: CGFloat { sources.map { $0.minY + Self.noteLine } ?? timeline.minY + Self.noteLine - 16 }
     /// Words keep to the edge of the screen they are at.
     func isOnLeft(_ r: CGRect) -> Bool { r.midX * zoom < center.x }
 
@@ -170,7 +171,8 @@ struct Layout {
         flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
         // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
         let isSwapped = swapped.contains(.bottom), (foot, other) = isSwapped ? (c.scale, c.timeline) : (c.timeline, c.scale)
-        timeline = beside == nil ? foot : other
+        // Beside the globe nothing is under the dates, which end level with the sources.
+        timeline = beside == nil ? foot : other.offsetBy(dx: 0, dy: Self.noteLine - Self.dateLine)
         scale = beside == nil ? other : c.scale
         if best != nil {
             (data, statistics) = swapped.contains(.top) ? (c.statistics, c.data) : (c.data, c.statistics)

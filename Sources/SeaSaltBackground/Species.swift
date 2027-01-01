@@ -47,44 +47,48 @@ enum Species: String, CaseIterable, Sendable {
         switch self {
         case .salt: "Sea spray in the air"
         case .dust: "Dust carried in the air"
-        case .vapor: "All the moisture in the air"
-        case .carbon: "Smoke and other carbon"
-        case .sulfateNitrate: "Human and natural haze"
+        case .vapor: "The invisible water in the air"
+        case .carbon: "Smoke, soot and other carbon particles"
+        case .sulfateNitrate: "Haze from people and from nature"
         case .allAerosols: "All the particles in the air"
-        case .rain: "Water falling from clouds"
+        case .rain: "Rain and snow reaching the ground"
         }
     }
     /// What the legend measures, the same wherever it stands, and where its colors start.
     var legend: (measure: String, note: String) {
         switch self {
-        case .vapor: ("kg/m² of air column", "Clear below \(String(format: "%g", bottom))")
+        case .vapor: ("kg of water above each m²", "Clear below \(String(format: "%g", bottom))")
         case .rain: ("mm of water per hour", "Clear below \(String(format: "%g", bottom))")
-        default: ("Optical depth at 550 nm", "")
+        default: ("Optical depth: dimming of light", "")
         }
     }
-    /// Dataset Details: the codes and terms that About the Data explains. Each line break is kept.
+    /// Dataset Details: the codes and terms that About the Data explains. No more than seven rows of one line each.
     static func details(_ species: [Species], hasForecast: Bool) -> [(name: String, value: String)] {
-        let first = species[0], codes = first.variable.uppercased().split(separator: ",")
-        let variable = species.count > 1 ? species.map { "\($0.variable.uppercased()), \($0.name.lowercased())" }.joined(separator: "\n")
-            : codes.count > 1 ? codes.joined(separator: " + ")
-            : "\(codes[0]), " + (first == .rain ? "total precipitation" : first == .vapor ? "total water vapor" : first == .allAerosols ? "total optical depth" : "\(first.name.lowercased()) optical depth")
-        let isAerosol = first != .vapor && first != .rain
-        return [("Collection", first.collection), ("Variable", variable), ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
-                ("Fields", "\(FieldWindow.count) 3-hourly \(first == .vapor ? "instants" : "averages")" + (hasForecast ? ", then \(FieldWindow.forecastCount)" : "")),
-                ("Weather", "Hybrid 4D-EnVar assimilation" + (first == .vapor ? " of radiosondes, satellite radiances" : "")),
-                ("Model", isAerosol ? "GOCART-2G aerosols, ~12.5 km" : "~12.5 km grid")]
+        let first = species[0], codes = species.flatMap { $0.variable.uppercased().split(separator: ",") }
+        let isAerosol = first != .vapor && first != .rain, kind = first == .rain ? "total precipitation" : first == .vapor ? "total water vapor" : ""
+        let scale = species.count > 1 ? "Cube root, 0 to \(String(format: "%g", sharedTop))"
+            : (first == .vapor ? "Linear" : first == .rain ? "Logarithmic" : "Square root") + String(format: ", %g to %g", first.bottom, first.top)
+        return [("Collection", first.collection + ", \(FieldWindow.count)" + (hasForecast ? " + \(FieldWindow.forecastCount)" : "") + " fields"),
+                ("Variable", codes.joined(separator: species.count > 1 ? ", " : "+") + (kind.isEmpty ? "" : ", " + kind)),
+                isAerosol ? ("Wavelength", "550 nm") : ("Weather", "Hybrid 4D-EnVar assimilation"),
+                ("Scale", scale),
+                ("Grid", "0.3125° × 0.25°  (1152 × 721)"),
+                ("Model", isAerosol ? "GEOS-FP, 4D-EnVar, GOCART-2G" : "GEOS-FP, ~12.5 km"),
+                ("Numbers", "Area-weighted")]
     }
     /// What observations do to this layer, and what is this app's own.
     var method: [String] {
         let observed = switch self {
-        case .rain: "Rain and snow are the model's own, not observed"
-        case .vapor: "The model fits its weather to observations"
-        case .allAerosols: "The model fits total aerosol to observations"
-        default: "The model fits only total aerosol to observations"
+        case .rain: "Rain and snow are simulated, not observed"
+        case .vapor: "Observations correct the model's weather"
+        case .allAerosols: "Observations correct this total"
+        default: "Observations correct only the total of all particles"
         }
-        return [observed, "Motion between fields is this app's estimate", Self.computed]
+        return [observed, Self.motion, Self.computed]
     }
-    static let computed = "Numbers computed by this app, area-weighted"
+    /// Said once on every screen with any words beside the globe, whichever panels are off.
+    static let honesty = "A NASA model, not a measurement", motion = "This app estimates motion between 3-hour steps", computed = "Numbers calculated by this app",
+               forecast = "Dashed: experimental forecast, for research"
     /// Statistics count the share of the globe above this.
     var shareLevel: Float { self == .vapor ? 40 : self == .rain ? 1 : 0.1 }
     var shareUnit: String { self == .vapor ? " kg/m²" : self == .rain ? " mm/h" : "" }
@@ -120,6 +124,11 @@ enum Species: String, CaseIterable, Sendable {
     /// One scale for salt and dust side by side, so equal position means equal optical depth.
     /// A cube root keeps faint salt visible beside dust. In the 17 days to 31 Dec 2026, 0.02% of the globe's dust and almost no salt was stronger than this.
     static let sharedTop: Float = 1
+    /// The plain line and the legend's note. How the colors read is in the first, or in the second where a long line leaves no room.
+    static func words(_ species: [Species], _ theme: Theme) -> (plain: String, note: String) {
+        let plain = species.count > 1 ? sharedPlain : species[0].plain, note = species[0].legend.note, isShort = plain.count <= 30
+        return (isShort ? "\(plain). \(theme.more)" : plain, isShort ? note : theme.more + (note.isEmpty ? "" : ", " + note.lowercased()))
+    }
     static let sharedPlain = "Sea spray and dust aloft"
     static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]
 }

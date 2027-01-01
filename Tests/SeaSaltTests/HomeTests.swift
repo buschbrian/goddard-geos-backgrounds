@@ -334,7 +334,7 @@ private func pieces(_ path: CGPath) -> Int {
                     panels.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement))
                     panels.update(engine.advance(to: 0), stats: show.species.map { engine[$0].statistics }, homes: show.species.map { engine[$0].home })
                     let all = words(panels), heading = try #require(all.first { ($0.string as? String)?.hasPrefix("WOLVER") == true })
-                    let range = try #require(all.first { ($0.string as? String)?.firstMatch(of: #/\d to <?\d/#) != nil })
+                    let range = try #require(all.first { ($0.string as? String)?.wholeMatch(of: #/(Both )?<?[\d.]+ to .*/#) != nil })
                     #expect((heading.string as! String).contains("…, 30 DAYS"), "\(heading.string!)")
                     #expect(heading.frame.minX >= -1 && heading.frame.maxX + 8 <= range.frame.minX && range.frame.maxX <= Layout.labelWidth + 2, "\(show) \(size): \(heading.frame) \(range.frame)")
                     #expect(lines(panels).count == show.species.count)

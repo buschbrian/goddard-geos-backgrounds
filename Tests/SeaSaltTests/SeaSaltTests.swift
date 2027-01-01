@@ -491,9 +491,9 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let pair = Species.sulfateNitrate, all = Species.allAerosols
     #expect(pair.variable == "suexttau,niexttau" && all.variable == "totexttau")
     #expect(pair.top == 0.75 && all.top == 1.5 && pair.hasForecast && all.hasForecast)
-    #expect(pair.method.first == "The model fits only total aerosol to observations")
+    #expect(pair.method.first == "Observations correct only the total of all particles")
     // The total is what NASA assimilates, so it must not carry the parts' caveat.
-    #expect(all.method.first == "The model fits total aerosol to observations")
+    #expect(all.method.first == "Observations correct this total")
     for layer in Species.allCases {
         #expect(Show(rawValue: layer.rawValue)?.species == [layer])
         #expect(!(layer.method + [layer.name, layer.plain] + Species.details([layer], hasForecast: false).map(\.value)).joined().lowercased().contains("pollution"))
