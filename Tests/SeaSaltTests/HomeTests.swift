@@ -334,7 +334,7 @@ private func pieces(_ path: CGPath) -> Int {
                     panels.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement))
                     panels.update(engine.advance(to: 0), stats: show.species.map { engine[$0].statistics }, homes: show.species.map { engine[$0].home })
                     let all = words(panels), heading = try #require(all.first { ($0.string as? String)?.hasPrefix("WOLVER") == true })
-                    let range = try #require(all.first { ($0.string as? String)?.contains(" to ") == true })
+                    let range = try #require(all.first { ($0.string as? String)?.wholeMatch(of: #/(Both )?<?[\d.]+ to .*/#) != nil })
                     #expect((heading.string as! String).contains("…, 30 DAYS"), "\(heading.string!)")
                     #expect(heading.frame.minX >= -1 && heading.frame.maxX + 8 <= range.frame.minX && range.frame.maxX <= Layout.labelWidth + 2, "\(show) \(size): \(heading.frame) \(range.frame)")
                     #expect(lines(panels).count == show.species.count)
@@ -399,7 +399,7 @@ private func pieces(_ path: CGPath) -> Int {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!, city = Place("Salt Lake City", 40.76, -111.89, isHome: true)
-    for (wettest, expected) in [(0, "under 0.1 mm/h"), (0.004, "under 0.1 mm/h"), (0.04, "up to 0.04 mm/h"), (2.5, "up to 2.50 mm/h")] as [(Float16, String)] {
+    for (wettest, expected) in [(0, "under 0.1 mm/h"), (0.004, "under 0.1 mm/h"), (0.04, "peak 0.04+ mm/h"), (2.5, "up to 2.50 mm/h")] as [(Float16, String)] {
         let store = try FieldStore(species: .observedRain, folder: folder.appending(path: "\(wettest)"))
         for i in 0..<FieldWindow.count {
             let field = [Float16](repeating: i == 7 ? wettest : 0, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
@@ -411,6 +411,31 @@ private func pieces(_ path: CGPath) -> Int {
         panels.update(engine.advance(to: 0), stats: [engine.statistics], homes: [engine[.observedRain].home])
         let all = words(panels).compactMap { $0.string as? String }
         #expect(all.contains(expected) && all.contains("SALT LAKE CITY, 30 DAYS"), "\(all)")
+    }
+}
+
+/// Too far north or south for the satellite layer's numbers, the chart says why it is empty.
+@MainActor @Test func aHomeBeyondTheEstimateSaysWhy() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!, store = try FieldStore(species: .observedRain, folder: folder)
+    let field = [Float16](repeating: 1, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+    // Also while the first fields are still arriving.
+    for count in [30, 240] {
+        for i in 0..<count { try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i)) }
+        for (name, latitude, reason) in [("Anchorage", 61.22, "No estimate past 60° N"), ("Rothera Station", -67.57, "No estimate past 60° S")] {
+            let engine = Engine(stores: [try FieldStore(species: .observedRain, folder: folder)], show: .observedRain), window = try #require(engine.window), place = Place(name, latitude, -68.1, isHome: true)
+            engine.seek(0.95)
+            engine[.observedRain].home.computeNow(window, at: GridCell(place))
+            for size in [CGSize(width: 1512, height: 982), CGSize(width: 900, height: 1440)] {
+                let panels = PanelsLayer(pixelsPerPoint: 2, home: place)
+                panels.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104)))
+                panels.update(engine.advance(to: 0), stats: [engine.statistics], homes: [engine[.observedRain].home])
+                let all = words(panels).compactMap { $0.string as? String }
+                #expect(all.contains(name.uppercased()) && all.contains(reason) && !all.contains { $0.contains("FIELDS") }, "\(all)")
+                #expect(lines(panels).isEmpty)
+            }
+        }
     }
 }
 

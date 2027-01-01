@@ -378,11 +378,11 @@ private func isWhole(_ png: Data) -> Bool { png.withUnsafeBytes { salt_png_is_wh
 
 @Test func satelliteRainIsNotCalledModelOutputOrAMeasurement() {
     let s = Species.observedRain
-    let said = ([s.name, s.title, s.scaleNote, s.legend.measure, s.legend.note, s.legend.more, s.variableNote, s.measure.value, s.cadence, s.collection, s.maker.name, s.grid, s.credit.short, s.estimate,
-                 s.counted.mean, s.counted.computed, s.counted.chart, s.counted.area, s.counted.largeArea, s.counted.peak] + s.method + s.credit.lines).joined(separator: " ").lowercased()
+    let said = ([s.name, s.plain, s.honesty, s.small, s.legend.measure, Species.words([s], .night).note, s.collection, s.credit.short, s.counted.mean, s.counted.share, s.counted.chart]
+                + Species.details([s], hasForecast: false).flatMap { [$0.name, $0.value] } + s.method + s.credit.lines).joined(separator: " ").lowercased()
     for word in ["geos", "assimilat", "global mean", "global area", "optical", "forecast"] { #expect(!said.contains(word), "\(word)") }
-    #expect(said.replacing("not a measurement or model output", with: "").firstMatch(of: #/model|measure/#) == nil)
-    for word in ["imerg", "gibs", "estimate", "clear below 0.1 mm/h", "under 0.1 is a minimum", "complete 60° n–s", "numbers computed by this app"] { #expect(said.contains(word), "\(word)") }
+    #expect(said.replacing("not a measurement or model output", with: "").replacing("not a measurement", with: "").firstMatch(of: #/model|measure/#) == nil)
+    for word in ["imerg", "gibs", "estimate", "clear below 0.03", "faint colors may understate the rain", "60° n to 60° s", "numbers calculated by this app"] { #expect(said.contains(word), "\(word)") }
     #expect(!s.hasForecast && !s.isModel && s.events == [.storm] && Species.allCases.filter { !$0.isModel } == [s])
 }
 
