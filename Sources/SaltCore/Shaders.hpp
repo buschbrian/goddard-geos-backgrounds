@@ -179,11 +179,13 @@ fragment float4 globe(Varying in [[stage_in]],
     float r = length(p);
 
     // Rim light favors the upper left, like a sun just behind that edge.
-    float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
-    if (kHasSun) side = sunOnEdge(p / max(r, 1e-4), u);
+    float usual = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
+    float side = kHasSun ? sunOnEdge(p / max(r, 1e-4), u) : usual;
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
     float3 glow = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
+    // Where the sun is up the air is wider and brighter, which tells day from night when a layer covers the whole globe.
+    if (kHasSun) glow += float3(0.16, 0.42, 0.95) * side * side * 0.32 * exp(-above * 28.0) * (1.0 - smoothstep(1.01, 1.07, r));
     // The glow ends inside the drawn square, so the square's edge never shows.
     glow *= 1.0 - smoothstep(1.06, 1.24, r);
     float3 color = float3(u.page) + glow;
@@ -325,17 +327,6 @@ fragment float4 globe(Varying in [[stage_in]],
         return encodeColor(mix(color, surface, coverage), noise, u.colorStep);
     }
 
-    if (kHasSun) {
-        // Where the sun is rising or setting: a thin line over the data, as borders are, that fades toward the day.
-        float height = dot(g, float3(u.sun)), wide = 0.0018;
-#if CLOSE
-        wide /= u.zoom;
-#endif
-        float line = 1.0 - smoothstep(wide * 0.5, wide * 0.5 + max(wide, fwidth(height)), abs(height));
-        line = max(line, height > 0.0 ? 0.45 * exp(-height / (wide * 9.0)) : 0.0);
-        surface = mix(surface, float3(1.0, 0.90, 0.72), 0.20 * line * smoothstep(0.05, 0.4, facing));
-    }
-
     if (kIsDrawn) {
         // Shores drawn in light, over the data.
         float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
@@ -357,6 +348,8 @@ fragment float4 globe(Varying in [[stage_in]],
     }
 
     float rim = pow(1.0 - facing, 5.0);
+    // Over color it stays as it is without a sun, but for the outermost edge.
+    if (kHasSun) side = mix(side, usual, smoothstep(0.0, 0.4, haze) * (1.0 - smoothstep(0.985, 1.0, r)));
     surface += air * side * rim * 0.34;
     color = mix(color, surface, coverage);
 

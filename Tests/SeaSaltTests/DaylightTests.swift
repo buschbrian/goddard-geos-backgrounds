@@ -127,10 +127,8 @@ private let noon = Sun(latitude: -14, longitude: 20), midnight = Sun(latitude: 1
         let ends = [-18.0, 9].map { sight.see(NaturalEvent.point(latitude: -6, longitude: $0))!.point }, row = Int(size.height - ends[0].y)
         let blues = (Int(ends[0].x)...Int(ends[1].x)).map { x in (row - 5...row + 5).map { Double(pixels[($0 * 1200 + x) * 4]) }.reduce(0, +) / 11 }
         #expect(blues.count > 200 && blues.first! - blues.last! > 8, "\(blues.count) \(blues.first!) \(blues.last!)")
-        // Only the thin line of sunset stands out, and that within 2 degrees.
-        let sunset = Int(sight.see(NaturalEvent.point(latitude: -6, longitude: -5))!.point.x - ends[0].x), peak = blues.indices.max { blues[$0] < blues[$1] }!
-        #expect(abs(peak - sunset) < 4 && blues[peak] - blues[peak - 24] > 15, "\(peak) \(sunset) \(blues[peak])")
-        for i in blues.indices.dropLast() where abs(i - sunset) > 20 { #expect(abs(blues[i + 1] - blues[i]) < 1.5, "\(i)") }
+        // Nothing stands out where the sun sets. It only gets darker.
+        #expect(zip(blues, blues.dropFirst()).allSatisfy { abs($0 - $1) < 1.5 } && blues.max()! - blues.first! < 1.5)
     }
 }
 
@@ -225,29 +223,36 @@ private func difference(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { let 
     }
 }
 
-/// Under a layer that covers the whole globe the air glows where it is day, and a thin line marks where the sun rises and sets.
+/// Under a layer that covers the whole globe the air outside its edge tells day from night, and no data changes.
 @MainActor @Test func aCoveredGlobeTellsDayFromNight() throws {
     try withScene(.allAerosols) { scene in
-        scene.painter.style = Style(tilt: .equator)
+        scene.painter.style = Style(globe: .dark, tilt: .equator)
         let time = ModelStep(index: 30_000)
-        try scene.store.save([Float16](repeating: 0.3, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
-        func light(_ pixels: [UInt8], _ x: Double, _ y: Double = 0) -> Double {
-            let i = (Int(size.height - layout.center.y - y * layout.radius) * 1200 + Int(layout.center.x + x * layout.radius)) * 4
-            return lab((0..<3).map { Double(pixels[i + $0]) })[0]
+        try scene.store.save([Float16](repeating: Float16(Species.allAerosols.top), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        /// The light, how far from the middle in radii, and how far toward the east, of every pixel.
+        func lights(_ pixels: [UInt8]) -> [(light: Double, away: Double, east: Double)] {
+            (0..<1200 * 1200).map { i in
+                let x = (Double(i % 1200) + 0.5 - layout.center.x) / layout.radius, y = (size.height - Double(i / 1200) - 0.5 - layout.center.y) / layout.radius, r = hypot(x, y)
+                return (0.0722 * Double(pixels[i * 4]) + 0.7152 * Double(pixels[i * 4 + 1]) + 0.2126 * Double(pixels[i * 4 + 2]), r, x / r)
+            }
         }
-        // The sun is down in the east of the picture.
-        let pixels = try scene.picture(Sun(latitude: 0, longitude: -70), time), off = try scene.picture(nil, time)
-        #expect(light(pixels, -1.015) > 2.5 * light(pixels, 1.015))
-        let line = light(pixels, 0, 0.1), beside = light(pixels, 0.05, 0.1)
-        #expect(line - beside > 6 && line - beside < 25)
-        // Inland and at sea the color is the one of a globe without a sun, to within 2 of 255.
-        for (latitude, longitude) in [(23.0, 10.0), (-10.0, -5.0), (-22.0, 21.0), (-15.0, 55.0)] {
-            let a = scene.color(pixels, latitude, longitude), b = scene.color(off, latitude, longitude)
-            #expect(zip(a, b).allSatisfy { abs($0 - $1) <= 6 }, "\(latitude) \(longitude) \(a) \(b)")
+        // The sun is up in the west of the picture and sets in the middle.
+        let on = lights(try scene.picture(Sun(latitude: 0, longitude: -70), time)), off = lights(try scene.picture(nil, time))
+        let most = zip(on, off).filter { $0.0.away < 0.985 }.map { abs($0.light - $1.light) }.max()!
+        #expect(most <= 2, "\(most)")
+        /// The mean just outside the globe, within 60 degrees of east or west.
+        func ring(_ side: Double) -> Double {
+            let all = on.filter { $0.away > 1.005 && $0.away < 1.05 && $0.east * side > 0.5 }.map(\.light)
+            return all.reduce(0, +) / Double(all.count)
         }
+        #expect(ring(-1) > 4 * ring(1) && ring(-1) > 60, "\(ring(-1)) \(ring(1))")
+        // It ends before the words beside the globe.
+        let far = zip(on, off).filter { $0.0.away > 1.13 }.map { abs($0.light - $1.light) }.max()!
+        #expect(far < 8, "\(far)")
         // At noon in the middle the whole edge glows, and at midnight none of it.
-        let day = try scene.picture(Sun(latitude: 0, longitude: 20), time), night = try scene.picture(Sun(latitude: 0, longitude: -160), time)
-        for (x, y) in [(-1.015, 0.0), (1.015, 0.0), (0.0, 1.015)] { #expect(light(day, x, y) > 2 * light(night, x, y), "\(light(day, x, y)) \(light(night, x, y))") }
+        let day = lights(try scene.picture(Sun(latitude: 0, longitude: 20), time)), night = lights(try scene.picture(Sun(latitude: 0, longitude: -160), time))
+        let edge = day.indices.filter { day[$0].away > 1.01 && day[$0].away < 1.02 }
+        #expect(edge.map { day[$0].light }.min()! > 2 * edge.map { night[$0].light }.max()!)
     }
 }
 

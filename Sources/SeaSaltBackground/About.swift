@@ -52,7 +52,7 @@ enum About {
             ]),
             ("The globe", [
                 "City Lights is a fixed picture from 2016, and every place is shown at night unless day and night is on. In it the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
-                "Day and night lights the side of the Earth where the sun is up, at the time shown or now, and leaves the city lights to the other side. The app works out the sun's place from the date and time. A thin pale line marks where the sun is rising or setting, and the blue rim is bright where it is day. The colors of the data stay the same. The Day theme is sunlit all round.",
+                "Day and night lights the side of the Earth where the sun is up, at the time shown or now, and leaves the city lights to the other side. The app works out the sun's place from the date and time. The blue air around the globe is bright where it is day. The colors of the data stay the same. The Day theme is sunlit all round.",
                 "On the Night and Dusk themes coastlines are darkened under every layer, only where it has color, so that the land can be found beneath it. The Day theme and Outlines draw coastlines everywhere.",
             ]),
             ("City names", [
