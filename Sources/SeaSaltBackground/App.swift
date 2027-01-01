@@ -294,9 +294,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    @objc func addCity() {
-        CityDialog.run { [self] city in
-            Place.save(Place.own(in: settings).filter { $0.name != city.name } + [city], in: settings)
+    @objc func changeHome(_ item: NSMenuItem) {
+        showCities(Place.changingHome(item.tag, in: Place.own(in: settings)))
+    }
+
+    /// A home that the view from here hardly shows brings another view with it.
+    private func showCities(_ own: [Place]) {
+        Place.save(own, in: settings)
+        settings.set(true, forKey: "showPlaces")
+        if let home = own.first(where: \.isHome) { settings.set(style.tilt.showing(latitude: home.latitude).rawValue, forKey: "from") }
+        // A new look builds everything again.
+        if painter.style != style { applyStyle() } else { build() }
+    }
+
+    @objc func setHome() { add(isHome: true) }
+    @objc func addCity() { add(isHome: false) }
+    private func add(isHome: Bool) {
+        CityDialog.run(isHome: isHome, view: style.tilt) { [self] city in
+            let new = Place.adding(city, to: Place.own(in: settings))
+            if isHome { return showCities(new) }
+            Place.save(new, in: settings)
             settings.set(true, forKey: "showPlaces")
             build()
         }
@@ -306,6 +323,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var own = Place.own(in: settings)
         guard own.indices.contains(item.tag) else { return }
         own.remove(at: item.tag)
+        // Without any, Only Yours would leave the globe with no names and no way to see why.
+        if own.isEmpty, cities == .own { settings.set(CityDensity.standard.rawValue, forKey: "cities") }
         Place.save(own, in: settings)
         build()
     }

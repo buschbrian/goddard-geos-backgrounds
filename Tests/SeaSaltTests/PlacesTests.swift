@@ -15,7 +15,7 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
             for longitude in stride(from: 0.0, to: 360, by: 3) {
                 places.update(longitude: longitude)
                 let all = places.shown
-                #expect(all.filter { $0.opacity > 0.9 }.count >= (cities == .few ? 0 : 2), "\(tilt) \(cities) \(longitude): \(all.map(\.name))")
+                #expect(all.filter { $0.opacity > 0.9 }.count >= ([.own, .few].contains(cities) ? 0 : 2), "\(tilt) \(cities) \(longitude): \(all.map(\.name))")
                 if cities.isCrowded { #expect(all.allSatisfy { a in a.opacity == 1 || hypot(max(abs(a.box.minX - middle.x), abs(a.box.maxX - middle.x)), max(abs(a.box.minY - middle.y), abs(a.box.maxY - middle.y))) > radius - 20 || hypot(a.anchor.x - middle.x, a.anchor.y - middle.y) > radius * 0.9 }, "\(tilt) \(cities) \(longitude): a name half faded away from the edge") }
                 for (i, a) in all.enumerated() {
                     for (x, y) in [(a.box.minX, a.box.minY), (a.box.maxX, a.box.minY), (a.box.minX, a.box.maxY), (a.box.maxX, a.box.maxY)] {
@@ -56,15 +56,42 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
 
 @MainActor @Test func moreCitiesAddToTheOnesBefore() {
     let lists = CityDensity.allCases.map { $0.places.map(\.name) }
-    #expect(lists.map(\.count) == [16, 38, 199, 561])
+    #expect(lists.map(\.count) == [0, 16, 38, 199, 561])
     for (less, more) in zip(lists, lists.dropFirst()) { #expect(Array(more.prefix(less.count)) == less) }
-    #expect(Set(lists[3]).count == lists[3].count && CityDensity.most.places.allSatisfy { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 })
+    #expect(Set(lists[4]).count == lists[4].count && CityDensity.most.places.allSatisfy { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 })
     let seen = CityDensity.allCases.map { cities in
         let places = PlacesLayer(pixelsPerPoint: 1, cities: cities)
         places.place(layout(sizes[1]))
         return stride(from: 0.0, to: 360, by: 30).map { places.update(longitude: $0); return places.shown.count }.reduce(0, +)
     }
-    #expect(seen == seen.sorted() && Set(seen).count == 4, "\(seen)")
+    #expect(seen == seen.sorted() && Set(seen).count == 5 && seen[0] == 0, "\(seen)")
+}
+
+/// Every other name gives way to it, a person's own too, and its color reads on every page and over its own rim.
+@MainActor @Test func homeComesBeforeEveryOtherCity() {
+    for cities in CityDensity.allCases {
+        let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: .north), own: [Place("Murray", 40.67, -111.89), Place("Millcreek", 40.69, -111.88, isHome: true)], cities: cities)
+        places.place(layout(sizes[1]))
+        places.update(longitude: -111)
+        let names = places.shown.filter { $0.opacity > 0.9 }.map(\.name)
+        #expect(names.first == "Millcreek" && !names.contains("Murray") && !names.contains("Salt Lake City") && (names.count == 1) == (cities == .own), "\(cities): \(names)")
+    }
+    for theme in Theme.allCases { #expect(theme.contrast(theme.home.components!) >= 4.5, "\(theme)") }
+}
+
+/// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before.
+@MainActor @Test func theViewShowsHome() {
+    #expect(Tilt.south.showing(latitude: 40.69) == .north && Tilt.north.showing(latitude: 40.69) == .north && Tilt.south.showing(latitude: -33.9) == .south)
+    for size in sizes + [CGSize(width: 1080, height: 1920), CGSize(width: 1920, height: 1080)] {
+        for latitude in stride(from: -90.0, through: 90, by: 10) {
+            for view in Set(Tilt.allCases.map { $0.showing(latitude: latitude) }) {
+                let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: view), own: [Place("San Fernando del Valle", latitude, 20, isHome: true)], cities: .own)
+                places.place(layout(size))
+                places.update(longitude: 20)
+                #expect(places.shown.first?.opacity == 1, "\(size) \(latitude) \(view): \(places.shown.first?.opacity ?? 0)")
+            }
+        }
+    }
 }
 
 /// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.

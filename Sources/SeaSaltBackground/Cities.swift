@@ -6,15 +6,28 @@ extension Place {
     private static let key = "ownCities"
 
     static func own(in settings: UserDefaults) -> [Place] {
-        (settings.array(forKey: key) as? [[String: Any]] ?? []).compactMap { saved in
+        var hasHome = false
+        return (settings.array(forKey: key) as? [[String: Any]] ?? []).compactMap { saved in
             guard let name = saved["name"] as? String, let latitude = saved["latitude"] as? Double, let longitude = saved["longitude"] as? Double,
                   !name.isEmpty, abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
-            return Place(name, latitude, longitude)
+            let isHome = !hasHome && saved["home"] as? Bool ?? false
+            hasHome = hasHome || isHome
+            return Place(name, latitude, longitude, isHome: isHome)
         }
     }
 
     static func save(_ places: [Place], in settings: UserDefaults) {
-        settings.set(places.map { ["name": $0.name, "latitude": $0.latitude, "longitude": $0.longitude] as [String: Any] }, forKey: key)
+        settings.set(places.map { ["name": $0.name, "latitude": $0.latitude, "longitude": $0.longitude, "home": $0.isHome] as [String: Any] }, forKey: key)
+    }
+
+    /// One more city, in place of another of the same name. A new home takes over from the old one, which stays as a city.
+    static func adding(_ place: Place, to own: [Place]) -> [Place] {
+        let isHome = place.isHome || own.contains { $0.name == place.name && $0.isHome }
+        return own.filter { $0.name != place.name }.map { Place($0.name, $0.latitude, $0.longitude, isHome: $0.isHome && !isHome) } + [Place(place.name, place.latitude, place.longitude, isHome: isHome)]
+    }
+    /// The city there becomes the home, or stops being it.
+    static func changingHome(_ i: Int, in own: [Place]) -> [Place] {
+        own.enumerated().map { Place($1.name, $1.latitude, $1.longitude, isHome: $0 == i && !$1.isHome) }
     }
 
     /// A latitude and longitude as people write them: 40.69, -111.88 or 40.69° N, 111.88° W or 40°41′ N 111°53′ W. Nil for anything else.
@@ -60,9 +73,15 @@ extension Place {
 @MainActor
 enum CityDialog {
     /// The questions hold up whatever started them, so none is asked from a task: the rest of the app's tasks would wait for the answer.
-    static func run(_ add: @escaping @MainActor (Place) -> Void) {
-        guard let text = ask("Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
-        if let at = Place.coordinates(text) { return confirm(Place("", at.latitude, at.longitude), "", add) }
+    static func run(isHome: Bool, view: Tilt, _ done: @escaping @MainActor (Place) -> Void) {
+        let add: @MainActor (Place) -> Void = { done(Place($0.name, $0.latitude, $0.longitude, isHome: isHome)) }
+        /// Said before it is added, because a city near the top or bottom of the globe hardly shows.
+        func advice(_ place: Place) -> String {
+            let better = view.showing(latitude: place.latitude)
+            return better == view ? "" : isHome ? "\nThe view changes to \(better.name), so that it shows." : "\nIt hardly shows in the view \(view.name). \(better.name), under Appearance, shows it."
+        }
+        guard let text = ask(isHome ? "Set your home city" : "Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
+        if let at = Place.coordinates(text) { return confirm(Place("", at.latitude, at.longitude), "", advice, add) }
         guard Place.isName(text) else {
             return tell("“\(text)” could not be read", "Type a latitude and longitude like 40.69, -111.88 or 40.69° N, 111.88° W, or the name of a city. Nothing was sent.")
         }
@@ -72,15 +91,15 @@ enum CityDialog {
             let words = [city?.locality ?? city?.name, city?.administrativeArea, city?.country].compactMap { $0 }.joined(separator: ", ")
             RunLoop.main.perform {
                 MainActor.assumeIsolated {
-                    if let found { return confirm(found, words + "\n", add) }
+                    if let found { return confirm(found, words + "\n", advice, add) }
                     tell("No place was found for “\(text)”", "Check the spelling and the internet connection, or type its latitude and longitude.")
                 }
             }
         }
     }
 
-    private static func confirm(_ place: Place, _ words: String, _ add: @MainActor (Place) -> Void) {
-        guard let name = ask("Add this city?", words + place.position + "\n\nName on the globe:", button: "Add", text: place.name) else { return }
+    private static func confirm(_ place: Place, _ words: String, _ view: (Place) -> String, _ add: @MainActor (Place) -> Void) {
+        guard let name = ask("Add this city?", words + place.position + view(place) + "\n\nName on the globe:", button: "Add", text: place.name) else { return }
         add(Place(String(name.prefix(40)), place.latitude, place.longitude))
     }
 
