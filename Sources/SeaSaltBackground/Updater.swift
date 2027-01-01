@@ -289,10 +289,10 @@ final class Updater {
             do {
                 let catalog = try await feed.catalog(of: species)
                 if Task.isCancelled { return false }
-                // NASA's catalog can step back, as its servers do not all change at once. What is here stays, unless it is days ahead.
-                let end = catalog.newest.advanced(by: 8)
-                track.store.ignore(after: end)
-                let window = FieldWindow(newest: [catalog.newest, track.window?.newest, track.pending?.newest].compactMap { $0 }.filter { $0 <= end }.max()!)
+                // NASA's catalog can step back, as its servers do not all change at once. Whole days that are here stay.
+                // A lone field from later cannot be the end of anything, because what lies between is not on the server.
+                let window = ([track.window, track.pending].compactMap { $0 }.filter(track.isNearlyWhole) + [FieldWindow(newest: catalog.newest)]).max { $0.newest < $1.newest }.map { FieldWindow(newest: $0.newest) }!
+                track.store.ignore(after: max(window.newest, catalog.newest.advanced(by: 8)))
                 track.load(window, from: catalog, now: now())
                 // With nothing worth showing yet, switch now and fill in as fields arrive.
                 if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }

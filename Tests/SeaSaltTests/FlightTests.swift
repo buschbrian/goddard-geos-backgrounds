@@ -153,6 +153,21 @@ private func wrapped(_ degrees: Double) -> Double { degrees.remainder(dividingBy
 }
 
 /// The names keep off one another and fade on the whole flight, and the city visited has its name for the whole stay, whatever is beside it.
+/// Turned on during a visit, Reduce Motion holds for the rest of it.
+@MainActor @Test func reduceMotionReachesAFlightUnderWay() async throws {
+    for (seconds, isBack) in [(2.0, false), (10, false), (2, true)] {
+        try await watch { w in
+            w.engine.fly(to: home)
+            w.run(seconds)
+            if isBack { w.engine.flyBack(); w.run(1) }
+            w.engine.cutsFlights = true
+            #expect(isBack ? w.engine.flight == nil : w.engine.flight?.isCut == true && w.engine.destination?.isSame(home) == true)
+            w.run(23)
+            #expect(w.engine.flight == nil)
+        }
+    }
+}
+
 @MainActor @Test(arguments: [(CityDensity.standard, home), (.many, home), (.most, home), (.standard, ogden), (.most, ogden)]) func namesHoldOnAFlight(_ cities: CityDensity, _ place: Place) async throws {
     try await watch { w in
         let size = CGSize(width: 1800, height: 1169), layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104))

@@ -74,12 +74,14 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     }
 
     /// One row, as the server sends it.
-    static func strip(_ name: String, at step: ModelStep, value: Float = 0.1) -> Data {
+    static func strip(_ name: String, at step: ModelStep, value: Float = 0.1, latitude: Double = 0) -> Data {
         var d = Data("Dataset {\n Float32 \(name)[time = 1][lat = 1][lon = 1152];\n} x;\nData:\n".utf8)
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
         put(UInt32(1152)); put(UInt32(1152))
         for _ in 0..<1152 { put(value.bitPattern) }
         put(UInt32(1)); put(UInt32(1)); put(step.serverDays.bitPattern)
+        put(UInt32(1)); put(UInt32(1)); put(latitude.bitPattern)
+        put(UInt32(1152)); put(UInt32(1152)); NASAGrid.axes[1].forEach { put($0.bitPattern) }
         return d
     }
 
@@ -530,7 +532,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 
 /// The comparison with the analysis counts only if it is one row, at the same time.
 @MainActor @Test func aComparisonOfAnotherKindProvesNothing() async throws {
-    for wrong in 0...2 {
+    for wrong in 0...3 {
         try await inFolder { folder in
             let nasa = FakeNASA(), store = try stored(.carbon, in: folder, Array(-239 ... -1))
             nasa.lacks = ["brexttau"]
@@ -538,6 +540,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
                 guard address.contains("[360:360]") else { return nil }
                 return switch wrong {
                 case 0: FakeNASA.strip("ocexttau", at: base.advanced(by: k - 1))
+                case 2: FakeNASA.strip("ocexttau", at: base.advanced(by: k), latitude: 10)
                 case 1: FakeNASA.field(["ocexttau"], at: base.advanced(by: k))
                 default: FakeNASA.strip("ocexttau", at: base.advanced(by: k)).dropLast(4)
                 }
@@ -548,14 +551,24 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     }
 }
 
-/// A file named for a year that has not come must not hold up a first load.
-@MainActor @Test func aFileFromTheFutureDoesNotStopTheLoad() async throws {
+/// A file named for a day that has not come must not hold up a first load.
+@MainActor @Test(arguments: [6, 8, 9, 9000]) func aFileFromTheFutureDoesNotStopTheLoad(_ ahead: Int) async throws {
     try await inFolder { folder in
-        let nasa = FakeNASA(), store = try stored(.salt, in: folder, [-3, 9000]), engine = Engine(stores: [store])
-        #expect(engine.window?.newest == base.advanced(by: 9000))
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, [-3, ahead]), engine = Engine(stores: [store])
+        #expect(engine.window?.newest == base.advanced(by: ahead))
         #expect(await Updater(engine: engine, feed: nasa.feed).update())
-        #expect(engine.window?.newest == base && store.missing(in: FieldWindow(newest: base)).isEmpty && store.available.max() == base)
-        #expect(FileManager.default.fileExists(atPath: store.folder.appending(path: base.advanced(by: 9000).fileName).path), "left on disk")
+        #expect(engine.window?.newest == base && store.missing(in: FieldWindow(newest: base)).isEmpty && !engine[.salt].isFilling)
+        #expect(FileManager.default.fileExists(atPath: store.folder.appending(path: base.advanced(by: ahead).fileName).path), "left on disk")
+    }
+}
+
+/// NASA's list can fall behind by more than a day. What is here and whole stays on screen.
+@MainActor @Test func aCatalogFarBehindChangesNothing() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-239...0)), engine = Engine(stores: [store])
+        nasa.newest = -20
+        _ = await Updater(engine: engine, feed: nasa.feed).update()
+        #expect(engine.window?.newest == base && store.available.count == 240 && nasa.asked.isEmpty)
     }
 }
 

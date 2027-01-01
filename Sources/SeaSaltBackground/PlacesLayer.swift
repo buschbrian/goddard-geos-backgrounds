@@ -140,8 +140,8 @@ final class PlacesLayer: CALayer {
         let art = place.isHome ? homeArt : art, named = art.width(place.name)
         guard place.isHome, let note else { return (named, art.height, false) }
         let width = max(named, noteArt.width(note.widest), noteArt.width(note.text)), height = art.height + noteArt.height
-        // A visit brings its city to the middle, whatever the view was.
-        let isNear = view.map { $0.showsPlace && !$0.isLeaving && place.isSame($0.place) } ?? false
+        // A visit brings its city to the middle, whatever the view was. On the way back the value stays until the name has faded.
+        let isNear = view.map { ($0.showsPlace || $0.isLeaving && $0.share > 0.5) && place.isSame($0.place) } ?? false
         return fits(place, from: isNear ? place.latitude : Double(look.tilt.latitude), width: width, height: height, reach: art.dotRadius + 3) ? (width, height, true) : (named, art.height, false)
     }
 

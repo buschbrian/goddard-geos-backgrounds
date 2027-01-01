@@ -88,7 +88,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     labels.place(layout)
     labels.update(moment, status: nil)
     let home = own.first(where: \.isHome)
-    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style, home: home)
+    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style, home: showsPlaces ? home : nil)
     layout.cover(panels, size: size)
     panels.place(layout)
     let statistics = moment.layers.map { engine[$0].statistics }
@@ -102,6 +102,9 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(cities, size: size)
     cities.place(layout)
     overlay.addSublayer(cities)
+    // Before the events, which make room for it.
+    cities.isHidden = !showsPlaces
+    cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
     var reported: [EventsLayer.Shown] = []
     if let events {
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
@@ -113,8 +116,6 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         overlay.addSublayer(names)
         reported = names.shown
     }
-    cities.isHidden = !showsPlaces
-    cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
     cities.update(longitude: moment.longitude, view: moment.view, events: reported)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)

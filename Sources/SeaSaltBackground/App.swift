@@ -163,6 +163,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
         }
+        // A city that was removed or moved is no place to be.
+        if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
@@ -332,7 +334,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func removeCity(_ item: NSMenuItem) {
         var own = Place.own(in: settings)
         guard own.indices.contains(item.tag) else { return }
-        if own[item.tag].isSame(engine.destination) { flyBack() }
         own.remove(at: item.tag)
         // Without any, Only Yours would leave the globe with no names and no way to see why.
         if own.isEmpty, cities == .own { settings.set(CityDensity.standard.rawValue, forKey: "cities") }

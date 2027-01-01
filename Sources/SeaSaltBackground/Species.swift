@@ -98,6 +98,12 @@ enum Species: String, CaseIterable, Sendable {
     func mean(_ value: Float) -> String { String(format: self == .vapor ? "%.2f" : self == .rain ? "%.3f" : "%.4f", value) }
     /// Not finer than half precision, in which the fields are kept: steps of 0.001 from 1, and of an eighth from 128.
     func peak(_ value: Float) -> String { String(format: self == .vapor || self == .rain ? (value < 100 ? "%.1f" : "%.0f") : value < 1 ? "%.3f" : "%.2f", value) }
+    /// One place's value, often far below the strongest. What would round to nothing says so.
+    func here(_ value: Float) -> String {
+        let least: Float = self == .rain ? 0.01 : 0.001
+        if self != .vapor, value > 0, value < least { return "<\(least)" }
+        return self == .rain && value < 10 ? String(format: "%.2f", value) : peak(value)
+    }
     /// Where on its scale a layer takes the color of its name and numbers. Rain is seldom near its top, so those match the blue on the globe.
     var accent: Float { self == .rain ? 0.55 : 0.85 }
     /// The layer's own scale color, for lines and marks.

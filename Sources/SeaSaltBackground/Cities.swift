@@ -59,9 +59,11 @@ extension Place {
 
     /// Whether a text may go to the map service. Anything that could be someone's position, even one that cannot be read, stays here.
     static func isName(_ text: String) -> Bool {
+        // Letters and an even count of digits are a grid reference, with any words around it. A postal code after a state has five.
+        if text.contains(/(?i)(?:^|[^A-Z])[A-Z]{1,3}\s*(?:[0-9]{2}){1,5}(?:$|[^0-9])/) { return false }
         // A name has one number at most, as a postal code. Grid references and plus codes are positions too.
         if text.contains(/[°º′″]|\d[.,]\d|\w\+\w|[0-9]{6}/) || text.matches(of: /\d+/).count > 1 || text.unicodeScalars.contains(where: { !$0.isASCII && [.decimalNumber, .letterNumber, .otherNumber].contains($0.properties.generalCategory) }) { return false }
-        let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND"]
+        let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND", "GRID", "REF", "REFERENCE", "GPS", "UTM", "MGRS", "USNG", "COORDINATES"]
         let words = text.uppercased().split { !$0.isLetter }.map(String.init)
         return text.contains(/[0-9]/) ? words.contains { $0.count > 2 && !directions.contains($0) } : !words.isEmpty
     }

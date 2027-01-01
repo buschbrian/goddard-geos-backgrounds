@@ -18,10 +18,10 @@ final class StatsCache {
 
     init(store: FieldStore) { self.store = store }
 
-    nonisolated static func compute(_ file: URL, above level: Float) -> SaltStats? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data) else { return nil }
+    nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
         var stats = SaltStats()
-        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), level, &stats)
+        salt_stats_above(data.bytes.assumingMemoryBound(to: UInt16.self), species.shareLevel, &stats)
         return stats
     }
 
@@ -37,9 +37,9 @@ final class StatsCache {
             guard let file = store.file(id) else { continue }
             asked.insert(id)
             waiting += 1
-            let level = store.species.shareLevel
+            let species = store.species
             queue.async {
-                let stats = autoreleasepool { Self.compute(file, above: level) }
+                let stats = autoreleasepool { Self.compute(file, of: species) }
                 DispatchQueue.main.async { MainActor.assumeIsolated {
                     self.keep(stats, for: id)
                     self.waiting -= 1
@@ -53,7 +53,7 @@ final class StatsCache {
     func computeNow(_ window: FieldWindow) {
         for id in fields(in: window) where store.has(id) {
             asked.insert(id)
-            keep(store.file(id).flatMap { Self.compute($0, above: store.species.shareLevel) }, for: id)
+            keep(store.file(id).flatMap { Self.compute($0, of: store.species) }, for: id)
         }
     }
 

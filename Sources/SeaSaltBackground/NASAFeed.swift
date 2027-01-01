@@ -118,9 +118,17 @@ struct NASAFeed {
     /// The same row asked for alone. It must be one row, at its own time.
     private static func row(of variable: String, at step: ModelStep, in reply: Data) -> Data? {
         let size = SALT_COLUMNS.rawInt * 4
-        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound, reply.endIndex >= start + 8 + size + 16,
+        guard let start = reply.range(of: Data("\nData:\n".utf8))?.upperBound, reply.endIndex >= start + 8 + size + 16 + 16 + 8 + SALT_COLUMNS.rawInt * 8,
               String(decoding: reply[..<start], as: UTF8.self).contains(" \(variable)[time = 1][lat = 1][lon = \(SALT_COLUMNS.rawInt)]") else { return nil }
-        let days = Double(bitPattern: reply[(start + 8 + size + 8)..<(start + 8 + size + 16)].reduce(0) { $0 << 8 | UInt64($1) })
+        func whole(_ at: Int, _ bytes: Int) -> UInt64 { reply[at..<at + bytes].reduce(0) { $0 << 8 | UInt64($1) } }
+        /// Its length twice, then its values.
+        func list(_ at: Int, _ count: Int) -> [Double]? {
+            guard whole(at, 4) == count, whole(at + 4, 4) == count else { return nil }
+            return (0..<count).map { Double(bitPattern: whole(at + 8 + $0 * 8, 8)) }
+        }
+        let time = start + 8 + size, columns = SALT_COLUMNS.rawInt
+        guard whole(start, 4) == columns, whole(start + 4, 4) == columns, let days = list(time, 1)?[0], list(time + 16, 1) == [0],
+              let across = list(time + 32, columns), across.indices.allSatisfy({ abs(across[$0] - (-180 + 0.3125 * Double($0))) < 1e-6 }) else { return nil }
         return abs(days - step.serverDays) < 0.001 ? reply[(start + 8)..<(start + 8 + size)] : nil
     }
     /// One row of a whole field in a reply. NASA sends the parts of a sum in an order of its own.

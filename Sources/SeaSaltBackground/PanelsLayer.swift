@@ -347,7 +347,7 @@ final class PanelsLayer: CALayer {
         // Two lines share one axis, so their heights compare.
         let all: [[Float?]] = home == nil ? stats.map { stats in window.steps.map { stats.values[$0]?.mean } }
             : homes.map { cache in window.steps.map { cache.values[$0] } }
-        func number(_ value: Float) -> String { home == nil ? species[0].mean(value) : species[0].peak(value) }
+        func number(_ value: Float) -> String { home == nil ? species[0].mean(value) : species[0].here(value) }
         // The heading says whose line it is, and a long name is cut short before it reaches the range.
         func head(_ words: String) {
             range.say(words)

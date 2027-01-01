@@ -195,7 +195,7 @@ final class EventStore {
     func load() async {
         guard events.isEmpty else { return }
         let file = file
-        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value { events = kept }
+        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value, !Task.isCancelled { events = kept }
     }
 
     /// Four times a day. A failure keeps the last list and is tried again in an hour.

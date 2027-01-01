@@ -55,7 +55,15 @@ final class Engine {
     var paused = false
     var flight: Flight?
     /// For Reduce Motion: a fade in place of a flight.
-    var cutsFlights = false
+    var cutsFlights = false {
+        didSet {
+            // Turned on during a flight, what is left of it is a cut too.
+            guard cutsFlights, let old = flight, !old.isCut else { return }
+            guard !old.isReturning else { return flight = old.next.map { Flight(to: $0, isCut: true) } }
+            flight = Flight(to: old.place, isCut: true)
+            flight!.seek(1)
+        }
+    }
     /// Nothing changes until something is chosen.
     var isStill: Bool { paused && flight == nil }
     /// Off keeps the globe still while the data goes on.
@@ -202,11 +210,12 @@ final class Engine {
             let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
             return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
         }
-        // One may be a few fields ahead of what the other offers and still have every field the other offers.
-        func shows(_ layer: Species, _ window: FieldWindow) -> Bool {
-            tracks[layer]!.offered.contains(window) || tracks[layer]!.store.has(window.id(window.newest)) && tracks[layer]!.isNearlyWhole(window)
+        // One may be a few fields ahead of the other, so this is not always a day that either offers.
+        if let first = all.last?.newest, let last = all.first?.newest {
+            for window in (first...last).reversed().map({ FieldWindow(newest: $0) })
+            where layers.allSatisfy({ tracks[$0]!.store.has(window.id(window.newest)) && tracks[$0]!.isNearlyWhole(window) }) { return forecast(window) }
         }
-        if let shared = all.first(where: { window in layers.allSatisfy { shows($0, window) } }) { return forecast(shared) }
+        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
         func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
         return all.min { holes($0) < holes($1) }.map(forecast)
     }
@@ -392,7 +401,7 @@ final class Engine {
             // Before a field that is missing the picture is gone by the time of the last one, so it never stands under another date.
             // During a first load the loop waits there instead.
             let i = window.oldest.distance(to: pair.a) + 1
-            if !paused, pair.b > pair.a, i < window.intervals, !isHere(i, in: window), !isFilling || isPassable(i, in: window) { gapFade = min((1 - pair.mix) * 2, 1) }
+            if !paused, !isFirst, pair.b > pair.a, i < window.intervals, !isHere(i, in: window), !isFilling || isPassable(i, in: window) { gapFade = min((1 - pair.mix) * 2, 1) }
         } else {
             (shown, paths, opacity) = (nil, [], 0)
         }

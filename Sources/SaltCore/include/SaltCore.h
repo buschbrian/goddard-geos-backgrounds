@@ -31,8 +31,8 @@ typedef enum {
 // timeValue receives the server's own time coordinate for the field.
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
 
-// Whether a stored field holds only what salt_decode writes: no negative, infinite or missing value.
-bool salt_field_is_valid(const uint16_t *field);
+// Whether a stored field holds only what salt_decode can write: nothing negative, missing or beyond the layer's limit.
+bool salt_field_is_valid(SaltLayer layer, const uint16_t *field);
 
 // By night the globe is dark and more is lighter. By day it is pale and more is darker, like ink.
 typedef enum { SALT_LOOK_NIGHT = 0, SALT_LOOK_DAY, SALT_LOOK_COUNT } SaltLook;

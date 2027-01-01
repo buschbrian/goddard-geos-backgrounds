@@ -10,8 +10,8 @@ final class FieldStore {
     private(set) var available: Set<ModelStep> = []
     private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
-    /// Fields whose values have been looked at since the app started.
-    private var checked: Set<ModelStep> = []
+    /// Runs whose first field has been read and is good.
+    private var joined: Set<ForecastRun> = []
     /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
     private let isReadOnly: Bool
 
@@ -68,6 +68,7 @@ final class FieldStore {
             let window = FieldWindow(newest: newest, run: run)
             return run.first <= newest.advanced(by: 1) && has(window.id(newest)) && has(window.forecast[0])
                 && window.forecast.filter { !has($0) }.count <= Track.holesAllowed
+                && (joined.contains(run) || field(window.forecast[0]) != nil && joined.insert(run).inserted)
         }
     }
 
@@ -106,7 +107,6 @@ final class FieldStore {
         precondition(field.count == Self.fileSize)
         try field.write(to: folder.appending(path: step.fileName), options: .atomic)
         available.insert(step)
-        checked.insert(step)
         open.removeAll { $0.step == step }
     }
 
@@ -115,17 +115,16 @@ final class FieldStore {
         if let known = open.first(where: { $0.step == step }) { return known.data }
         guard available.contains(step) else { return nil }
         guard let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
-              data.length == Self.fileSize, checked.contains(step) || Self.isValid(data) else {
+              data.length == Self.fileSize, Self.isValid(data, of: species) else {
             available.remove(step)
             return nil
         }
-        checked.insert(step)
         open.append((step, data))
         if open.count > 6 { open.removeFirst() }
         return data
     }
 
-    nonisolated static func isValid(_ data: NSData) -> Bool { salt_field_is_valid(data.bytes.assumingMemoryBound(to: UInt16.self)) }
+    nonisolated static func isValid(_ data: NSData, of species: Species) -> Bool { salt_field_is_valid(species.core, data.bytes.assumingMemoryBound(to: UInt16.self)) }
 
     /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.
     func ignore(after newest: ModelStep) { available = available.filter { $0 <= newest } }

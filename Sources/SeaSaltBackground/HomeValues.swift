@@ -32,11 +32,13 @@ final class HomeCache {
     init(store: FieldStore) { self.store = store }
 
     nonisolated static func value(in file: URL, at cell: GridCell) -> Float? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data) else { return nil }
-        return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize else { return nil }
+        let value = Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
+        // The statistics look through the whole field, and give up one that is damaged.
+        return value.isFinite && value >= 0 ? value : nil
     }
 
-    func value(_ id: FieldID) -> Float? { id.run == nil ? values[id.step] : forecasts[id] }
+    func value(_ id: FieldID) -> Float? { !store.has(id) ? nil : id.run == nil ? values[id.step] : forecasts[id] }
 
     private func fields(in window: FieldWindow) -> [FieldID] { window.steps.map(window.id) + window.forecast }
 
@@ -89,7 +91,7 @@ extension Engine {
         let numbers = layers.map { layer in
             let cache = self[layer].home
             cache.prepare(window, at: cell)
-            return cache.value(id).map { layer.peak($0) + layer.shareUnit } ?? "—"
+            return cache.value(id).map { layer.here($0) + layer.shareUnit } ?? "—"
         }
         func line(_ numbers: [String]) -> String {
             zip(layers, numbers).map { layers.count > 1 ? "\($0.name) \($1)" : $1 }.joined(separator: " · ")

@@ -30,10 +30,14 @@ bool isAxis(const uint8_t *p, uint32_t count, double first, double step) {
 
 }  // namespace
 
-bool salt_field_is_valid(const uint16_t *field) {
-    // Below the bits of infinity, without a sign: every value the decoder can write.
+bool salt_field_is_valid(SaltLayer layer, const uint16_t *field) {
+    const Layer &info = layerInfo(layer);
+    const __fp16 most = static_cast<__fp16>(info.limit * float(1 + std::ranges::count(std::string_view(info.variables), ',')));
+    uint16_t top;
+    std::memcpy(&top, &most, 2);
+    // Without a sign, the bits of half floats are in the order of their values, with infinity and every missing value above them.
     bool valid = true;
-    for (size_t i = 0; i < SALT_CELLS; ++i) valid &= field[i] < 0x7C00;
+    for (size_t i = 0; i < SALT_CELLS; ++i) valid &= field[i] <= top;
     return valid;
 }
 

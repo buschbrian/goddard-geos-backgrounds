@@ -1228,6 +1228,42 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
 }
 
+/// Most fields do not fall on a whole number when their place in the loop is worked out, and a still shows each one in full.
+@MainActor @Test func aStillBesideAGapShowsItsField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), window = FieldWindow(newest: step)
+        for gap in stride(from: 40, to: 200, by: 2) {
+            let url = salt.folder.appending(path: window.oldest.advanced(by: gap).fileName)
+            try FileManager.default.removeItem(at: url)
+        }
+        // Every other field is missing, so each that is here stands between two gaps.
+        let engine = Engine(stores: [try FieldStore(folder: salt.folder)])
+        for k in stride(from: 41, to: 199, by: 2) {
+            engine.seek(Double(k) / 239)
+            let moment = engine.advance(to: Double(k) * 100)
+            #expect(moment.pair != nil && moment.saltOpacity == 1, "\(k)")
+        }
+        // And one before a single gap.
+        for gap in stride(from: 40, to: 200, by: 2) where gap != 124 { try salt.save(Data(count: FieldStore.fileSize), for: window.oldest.advanced(by: gap)) }
+        let one = Engine(stores: [try FieldStore(folder: salt.folder)])
+        for k in [123, 125] {
+            one.seek(Double(k) / 239)
+            #expect(one.advance(to: Double(k) * 100).saltOpacity == 1, "\(k)")
+        }
+    }
+}
+
+/// A forecast whose first field is damaged does not carry on from the analysis.
+@MainActor @Test func aDamagedJoinLeavesTheForecastOut() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        let first = try #require(salt.file(FieldID(step: step.advanced(by: 1), run: run)))
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: first)
+        #expect(Engine(stores: [try FieldStore(folder: salt.folder)], includesForecast: true).window?.run == nil)
+    }
+}
+
 /// What the forecast says must not change a picture of the past.
 @MainActor @Test func aForecastLeavesTheAnalysisAlone() throws {
     try withFolder { folder in
@@ -1247,18 +1283,24 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
 @MainActor @Test func aDamagedFieldIsGivenUp() throws {
     try withFolder { folder in
         let store = try filled(.salt, in: folder)
-        for (k, bits) in [UInt16(0x7E00), 0x7C00, 0x8400, 0xFC00].enumerated() {
+        for (k, bits) in [UInt16(0x7E00), 0x7C00, 0x8400, 0xFC00, 0x7BFF, Float16(100).bitPattern].enumerated() {
             let bad = step.advanced(by: -k), url = store.folder.appending(path: bad.fileName)
             var data = try Data(contentsOf: url)
             data.withUnsafeMutableBytes { $0.storeBytes(of: bits, toByteOffset: 4000, as: UInt16.self) }
             try data.write(to: url)
-            #expect(store.available.contains(bad) && StatsCache.compute(url, above: 0.1) == nil)
+            #expect(store.available.contains(bad) && StatsCache.compute(url, of: .salt) == nil)
             #expect(store.field(bad) == nil && !store.available.contains(bad))
         }
         let gone = step.advanced(by: -9)
         try FileManager.default.removeItem(at: store.folder.appending(path: gone.fileName))
         #expect(store.field(gone) == nil && !store.available.contains(gone))
         #expect(store.field(step.advanced(by: -10)) != nil)
+        // Damaged after it was read, and out of the few kept open since.
+        let late = step.advanced(by: -20), url = store.folder.appending(path: late.fileName)
+        #expect(store.field(late) != nil)
+        for k in 21...30 { _ = store.field(step.advanced(by: -k)) }
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: url)
+        #expect(store.field(late) == nil && !store.available.contains(late))
         // Downloaded again, it is used again.
         try store.save(Data(count: FieldStore.fileSize), for: step)
         #expect(store.field(step) != nil)
@@ -1295,10 +1337,11 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     try withFolder { folder in
         let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder), blank = Data(count: FieldStore.fileSize)
         let engine = Engine(stores: [salt, dust], show: .together)
-        for k in 1...2 { try salt.save(blank, for: step.advanced(by: k)) }
-        try dust.save(blank, for: step.advanced(by: 1))
-        engine.offer(FieldWindow(newest: step.advanced(by: 2)), for: .salt)
-        engine.offer(FieldWindow(newest: step.advanced(by: 1)), for: .dust)
+        // Neither offers the day that both have.
+        for k in [1, 3] { try salt.save(blank, for: step.advanced(by: k)) }
+        for k in [1, 2] { try dust.save(blank, for: step.advanced(by: k)) }
+        engine.offer(FieldWindow(newest: step.advanced(by: 3)), for: .salt)
+        engine.offer(FieldWindow(newest: step.advanced(by: 2)), for: .dust)
         engine.seek(0.9999)
         _ = engine.advance(to: 0)
         for i in 1...60 { _ = engine.advance(to: Double(i) / 30) }

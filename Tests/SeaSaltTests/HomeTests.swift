@@ -121,7 +121,7 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         for layer in [Species.salt, .dust] { both[layer].home.computeNow(shared, at: cell) }
         #expect(both.homeNote(both.advance(to: 0), at: home)?.text == "Sea salt 0.050 · Dust —")
 
-        for (species, show, value) in [(Species.vapor, Show.vapor, "0.1 kg/m²"), (.rain, .rain, "0.1 mm/h")] {
+        for (species, show, value) in [(Species.vapor, Show.vapor, "0.1 kg/m²"), (.rain, .rain, "0.10 mm/h")] {
             let engine = Engine(stores: [try store(species, in: folder)], show: show), window = try #require(engine.window)
             engine.seek(100.2 / Double(window.intervals))
             engine[species].home.computeNow(window, at: cell)
@@ -175,6 +175,10 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         places.update(longitude: home.longitude, view: Flight.View(place: home))
         #expect(city(places).contains { $0.contents != nil && abs($0.position.y - places.shown[0].box.minY) < 14 && $0.opacity == 1 } && places.shown[0].name == home.name, "\(tilt)")
         #expect(places.shown[0].box.height > 30, "the name and the value")
+        // On the way back the name fades where it stands, with its value.
+        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: 0)
+        places.update(longitude: home.longitude, view: Flight.View(place: home, share: 0.95, isLeaving: true, isMoving: true), at: 0.02)
+        #expect(places.shown.first { $0.name == home.name }.map { $0.box.height > 30 } ?? true)
     }
 }
 
@@ -284,4 +288,9 @@ private func pieces(_ path: CGPath) -> Int {
 
 @MainActor @Test func theAboutWindowSaysWhatTheValueAtHomeIs() {
     for fact in ["a cell about 17 miles across", "not a measurement", "not air quality advice", "whole column of air, not what is at the ground"] { #expect(About.text.string.contains(fact), "\(fact)") }
+}
+
+@Test func aSmallValueNeverReadsAsNothing() {
+    #expect(Species.rain.here(0.04) == "0.04" && Species.rain.here(0.004) == "<0.01" && Species.rain.here(0) == "0.00" && Species.rain.here(12.34) == "12.3")
+    #expect(Species.salt.here(0.0004) == "<0.001" && Species.salt.here(0.0123) == "0.012" && Species.vapor.here(8.25) == "8.2")
 }
