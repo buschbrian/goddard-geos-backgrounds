@@ -21,6 +21,9 @@ parts below, which keep their own terms.
   Center through the online data portal in the NASA Center for Climate
   Simulation. GMAO asks users to name the source in any publication.
 - Storm and wildfire reports, downloaded when chosen: NASA Earth Observatory
-  Natural Event Tracker (EONET).
+  Natural Event Tracker (EONET), which lists reports from the Global Disaster
+  Alert and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
+  Integrated Reporting of Wildfire Information (IRWIN) and others.
+- Places typed by name, looked up when asked for: Apple's map service.
 
 This project is not made or endorsed by NASA.
