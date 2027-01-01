@@ -2,7 +2,7 @@
 
 A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow moving through the atmosphere over the last 30 days. These are NASA's GEOS-FP model output. One more layer, also rain and snow, is NASA's IMERG estimate from satellite observations. All are drawn over the city lights of NASA's Black Marble.
 
-![A dark globe centered on the Atlantic, with teal bands and swirls of sea salt over the ocean and city lights on land. Small panels list the dataset, live statistics, sources, date and color scale.](docs/still.jpg)
+![A dark globe centered on South America, with teal bands and swirls of sea salt over the oceans and city lights on land. Panels beside it give the dataset, the date, the color scale, the numbers, a chart of 30 days, how it is made and the sources.](docs/still.jpg)
 
 The idea and the look start from [a sea salt globe that Matt Mullin posted](https://x.com/matthewwmullin/status/2138265304979345640) on December 30, 2026. This version keeps running and updates itself.
 
