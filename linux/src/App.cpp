@@ -193,7 +193,8 @@ Reply App::run(const QStringList &words) {
         }
         if (value == "add") {
             const auto at = places::coordinates(words.mid(3).join(' '));
-            if (name.isEmpty() || !at) return refused("add NAME LATITUDE LONGITUDE. Names are not looked up");
+            if (name.isEmpty() || !at)
+                return refused("add NAME LATITUDE LONGITUDE, with coordinates like 40.69 -111.88 or '40.69° N, 111.88° W'. Names are not looked up");
             std::erase_if(own, [&](const Place &p) { return p.name == name; });
             own.push_back({name, at->first, at->second});
             return done([&] { settings.showPlaces = true; apply(); });

@@ -347,6 +347,17 @@ private slots:
         QCOMPARE(all[0].text, "Forecast, experimental");
     }
 
+    /// Also once the first fields are on screen and more are on their way.
+    void aFirstLoadSaysHowFarItIsWithoutTheTimeline() {
+        QTemporaryDir folder;
+        Engine engine(stores(Show::Salt, folder.path(), 100, 230), Show::Salt);
+        engine.seek(0.6);
+        const Screen screen = layouts(screens[3], {{Panel::Timeline}, {}})[0];
+        QVERIFY(engine.advance(0).loaded);
+        const auto all = written(engine, screen, {}, QString("Loading sea salt, 130 of 240 fields"));
+        QVERIFY(std::any_of(all.begin(), all.end(), [](const Seen &t) { return t.text.contains("130 of 240"); }));
+    }
+
     /// Each row can have its sides the other way around, and every panel can go, without anything touching or leaving its edge.
     void panelsCanChangePlacesAndGo() {
         QTemporaryDir folder;
@@ -369,9 +380,14 @@ private slots:
                             if (t == all.end() || (t->ink.center().x() > middle) != swapped.contains(row)) failures << what + ": wrong side: " + start;
                         };
                         side("GEOS Forward", Row::Top);
-                        if (!screen.layout.flanks) continue;
                         side("SOURCES", Row::Bottom);
-                        side(species::legend(species).first, Row::Middle);
+                        // At the right edge the words end there, whatever their size.
+                        if (swapped.contains(Row::Top))
+                            for (const char *start : {"GEOS Forward", "NASA Goddard Space", "0.3125°"}) {
+                                const auto t = std::find_if(all.begin(), all.end(), [&](const Seen &t) { return t.text.startsWith(QString::fromUtf8(start)); });
+                                if (t == all.end() || std::abs(t->ink.right() - screen.layout.data->right()) >= 1) failures << what + ": not at the edge: " + start;
+                            }
+                        if (screen.layout.flanks) side(species::legend(species).first, Row::Middle);
                     }
                 }
             }
@@ -395,6 +411,16 @@ private slots:
                     if (says(all, words) != (other != gone)) failures << show::raw(show) + " without " + panel::raw(gone) + ": " + words;
                 // The word is there whenever the date panel does not say it.
                 if (exactly(all, "Forecast, experimental") != (gone == Panel::Date)) failures << show::raw(show) + " without " + panel::raw(gone) + ": the word";
+            }
+            // Without room beside the globe the mean and the share stand with the maximum, and each still goes with its own panel.
+            const std::vector<std::pair<Panel, QString>> rows_{{Panel::Date, "Maximum"}, {Panel::Date, "Where"}, {Panel::Numbers, "Global mean"},
+                                                              {Panel::Numbers, "Area above"}, {Panel::Chart, "GLOBAL MEAN"}};
+            for (const std::set<Panel> &hidden : {std::set<Panel>{Panel::Date}, {Panel::Numbers}, {Panel::Date, Panel::Numbers}}) {
+                const Screen upright = layouts({1080, 1920}, {hidden, {}})[0];
+                const auto all = written(engine, upright);
+                for (const QString &p : problems(all, upright)) failures << show::raw(show) + " upright: " + p;
+                for (const auto &[panel, words] : rows_)
+                    if (says(all, words) == hidden.contains(panel)) failures << show::raw(show) + " upright without " + QString::number(hidden.size()) + ": " + words;
             }
         }
         QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));

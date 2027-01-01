@@ -68,16 +68,17 @@ Layout::Layout(QSizeF, QRectF free, const Arrangement &chosen) : arrangement(cho
     const auto swapped = [&](Row row) { return arrangement.swapped.contains(row); };
     flanks = beside;
     if (flanks && swapped(Row::Middle)) std::swap(flanks->first, flanks->second);
-    scale = c.scale;
-    // The left and right of the lowest row.
-    const QRectF foot = swapped(Row::Bottom) ? c.scale : c.timeline, other = swapped(Row::Bottom) ? c.timeline : c.scale;
-    timeline = beside ? other : c.timeline;
+    // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
+    const bool isSwapped = swapped(Row::Bottom);
+    const QRectF foot = isSwapped ? c.scale : c.timeline, other = isSwapped ? c.timeline : c.scale;
+    timeline = beside ? other : foot;
+    scale = beside ? c.scale : other;
     if (best) {
         data = swapped(Row::Top) ? c.statistics : c.data;
         statistics = swapped(Row::Top) ? c.data : c.statistics;
         // In place of the timeline, standing on the same line.
-        sources = beside ? QRectF(QPointF(foot.left(), foot.bottom() - c.sources.height()), c.sources.size()) : c.sources;
-        method = beside ? sources->translated(0, -106) : c.method;
+        sources = beside ? QRectF(QPointF(foot.left(), foot.bottom() - c.sources.height()), c.sources.size()) : isSwapped ? c.method : c.sources;
+        method = beside ? sources->translated(0, -106) : isSwapped ? c.sources : c.method;
         // Its heading is level with the heading across the globe. The lines reach down to the timeline.
         if (beside) chart = QRectF(QPointF(other.left(), method->top()), method->size());
     } else if (!clears({c.timeline, taller(c.scale, 2)}, 1)) {

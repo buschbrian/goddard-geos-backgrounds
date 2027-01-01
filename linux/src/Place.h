@@ -15,15 +15,49 @@ struct Place {
 };
 
 namespace places {
-/// Two numbers, such as 40.69, -111.88, as latitude and longitude. Nothing for anything else.
+/// A latitude and longitude as people write them: 40.69, -111.88 or 40.69° N, 111.88° W or 40°41′ N 111°53′ W. Nothing for anything else.
 inline std::optional<std::pair<double, double>> coordinates(const QString &text)
 {
-    static const auto form = QRegularExpression(QRegularExpression::anchoredPattern(
-        QStringLiteral("\\s*([-\u2212]?\\d+(?:\\.\\d+)?)\u00b0?\\s*[,\\s]\\s*([-\u2212]?\\d+(?:\\.\\d+)?)\u00b0?\\s*")));
-    const auto match = form.match(text);
-    if (!match.hasMatch()) return std::nullopt;
-    auto number = [&](int i) { return match.captured(i).replace(QChar(0x2212), QLatin1Char('-')).toDouble(); };
-    const double latitude = number(1), longitude = number(2);
+    QString words = text.toUpper();
+    static constexpr const char *swaps[][2] = {{"NORTH", "N"}, {"SOUTH", "S"}, {"EAST", "E"}, {"WEST", "W"}, {"−", "-"}, {"–", "-"}, {"—", "-"}, {"º", "°"},
+                                               {"’", "′"}, {"'", "′"}, {"”", "″"}, {"\"", "″"}, {"(", " "}, {")", " "}, {"[", " "}, {"]", " "}};
+    for (const auto &[from, to] : swaps) words.replace(QString::fromUtf8(from), QString::fromUtf8(to));
+    static const QRegularExpression form(QString::fromUtf8(R"(\s*([NSEW])?\s*([+-])?(\d+(?:\.\d+)?)(?:\s*°)?(?:\s*(\d+(?:\.\d+)?)\s*′(?:\s*(\d+(?:\.\d+)?)\s*″)?)?)"),
+                                         QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression letter(QStringLiteral("\\s*([NSEW])"), QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression gap(QStringLiteral("\\s*[,;/]\\s*|\\s+"), QRegularExpression::UseUnicodePropertiesOption);
+    qsizetype at = 0;
+    const auto next = [&](const QRegularExpression &what) {
+        const auto match = what.match(words, at, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
+        if (match.hasMatch()) at = match.capturedEnd();
+        return match;
+    };
+    /// An angle, with its letter before or after it.
+    struct Angle { double value; QChar way; };
+    const auto angle = [&]() -> std::optional<Angle> {
+        const auto m = next(form);
+        if (!m.hasMatch()) return std::nullopt;
+        QChar way = m.captured(1).isEmpty() ? QChar() : m.captured(1).front();
+        if (way.isNull())
+            if (const auto after = next(letter); after.hasMatch()) way = after.captured(1).front();
+        bool isRead = true, ok = true;
+        const auto number = [&](int i) {
+            const double v = m.captured(i).isEmpty() ? 0 : m.captured(i).toDouble(&ok);
+            isRead = isRead && ok;
+            return v;
+        };
+        const double degrees = number(3), minutes = number(4), seconds = number(5);
+        if (!isRead || minutes >= 60 || seconds >= 60 || (!way.isNull() && !m.captured(2).isEmpty())) return std::nullopt;
+        const double size = degrees + minutes / 60 + seconds / 3600;
+        return Angle{m.captured(2) == QLatin1String("-") || way == u'S' || way == u'W' ? -size : size, way};
+    };
+    const auto first = angle();
+    if (!first || !next(gap).hasMatch()) return std::nullopt;
+    const auto second = angle();
+    if (!second || !words.mid(at).trimmed().isEmpty() || first->way.isNull() != second->way.isNull()) return std::nullopt;
+    const bool isTurned = first->way == u'E' || first->way == u'W';
+    if (!second->way.isNull() && (second->way == u'N' || second->way == u'S') != isTurned) return std::nullopt;
+    const double latitude = isTurned ? second->value : first->value, longitude = isTurned ? first->value : second->value;
     if (std::abs(latitude) > 90 || std::abs(longitude) > 180) return std::nullopt;
     return std::pair{latitude, longitude};
 }

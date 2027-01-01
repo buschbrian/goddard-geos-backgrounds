@@ -122,13 +122,17 @@ private slots:
     {
         const std::vector<Place> own{{"Millcreek", 40.69, -111.88}};
         QCOMPARE(places::read(places::saved(own)), own);
-        const std::vector<std::tuple<QString, double, double>> good{
-            {"40.69, -111.88", 40.69, -111.88}, {" -33.9 18.4 ", -33.9, 18.4}, {QString::fromUtf8("40.69°, −111.88°"), 40.69, -111.88}};
+        const std::vector<std::tuple<const char *, double, double>> good{
+            {"40.69, -111.88", 40.69, -111.88}, {" -33.9 18.4 ", -33.9, 18.4}, {"40.69°, −111.88°", 40.69, -111.88}, {"40.69° N, 111.88° W", 40.69, -111.88},
+            {"40.69 N, 111.88 W", 40.69, -111.88}, {"+40.69, -111.88", 40.69, -111.88}, {"(40.69, -111.88)", 40.69, -111.88}, {"40.69; -111.88", 40.69, -111.88},
+            {"40.69, –111.88", 40.69, -111.88}, {"40°41′24″ N 111°52′48″ W", 40.69, -111.88}, {"N 40.69 W 111.88", 40.69, -111.88}, {"111.88 W, 40.69 N", 40.69, -111.88},
+            {"33.9 south 18.4 east", -33.9, 18.4}, {"40°41.4'N, 111°52.8'W", 40.69, -111.88}};
         for (const auto &[text, latitude, longitude] : good) {
-            const auto at = places::coordinates(text);
-            QVERIFY2(at && at->first == latitude && at->second == longitude, qPrintable(text));
+            const auto at = places::coordinates(QString::fromUtf8(text));
+            QVERIFY2(at && std::abs(at->first - latitude) < 1e-9 && std::abs(at->second - longitude) < 1e-9, text);
         }
-        for (const char *text : {"Millcreek, Utah", "91, 0", "0, 181", "40.69", ""}) QVERIFY2(!places::coordinates(text), text);
+        for (const char *text : {"Millcreek, Utah", "91, 0", "0, 181", "40.69", "", "40.69 N, 111.88", "40.69 N, 111.88 S", "-40.69 S, 111.88 W", "40°75′ N, 111° W"})
+            QVERIFY2(!places::coordinates(QString::fromUtf8(text)), text);
         const QVariantList damaged{QVariantMap{{"name", ""}, {"latitude", 1.0}, {"longitude", 1.0}}, QVariantMap{{"name", "Nowhere"}, {"latitude", 95.0}, {"longitude", 1.0}},
                                    QVariantMap{{"name", "Nowhere"}, {"latitude", 5.0}}};
         QVERIFY(places::read(damaged).empty());

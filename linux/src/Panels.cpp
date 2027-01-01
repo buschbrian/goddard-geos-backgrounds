@@ -387,7 +387,7 @@ bool Panels::update(const ScreenState &state, const Statistics &statistics) {
     // With no data yet, the numbers still there belong to another layer.
     const bool counts = moment.window && !moment.isWaiting;
     // A first load says how far it is, whatever is turned off.
-    const bool dates = labels && (layout->shows(Panel::Timeline) || moment.isWaiting);
+    const bool dates = labels && (layout->shows(Panel::Timeline) || moment.isWaiting || moment.loaded);
     // The word Forecast is on screen whenever a forecast is, with or without the date panel that says it.
     const bool isSaid = labels && (!layout->statistics || layout->shows(Panel::Date));
     const std::array<double, Piece::GroupCount> next{labels ? moment.captions : 0, dates ? moment.captions : 0,
@@ -410,6 +410,8 @@ void Panels::arrange(int count) {
     const bool isLarge = layout->flanks.has_value(), isShared = count > 1;
     const bool hasData = layout->data && layout->shows(Panel::Dataset), hasStatistics = layout->statistics.has_value();
     const bool hasDate = hasStatistics && layout->shows(Panel::Date), hasChart = hasStatistics && layout->shows(Panel::Chart);
+    // Without room beside the globe the mean and the share are here, and still belong to the numbers.
+    const bool hasNumbers = hasStatistics && !isLarge && layout->shows(Panel::Numbers);
     const bool hasMethod = layout->method && layout->shows(Panel::Method);
     const bool hasLegend = isLarge && layout->shows(Panel::Legend), hasLarge = isLarge && layout->shows(Panel::Numbers);
     const double width = Layout::labelWidth;
@@ -420,27 +422,31 @@ void Panels::arrange(int count) {
         box(rule, {panel.x(), panel.y() + upper(after) + 10 - 1 / k, width, 1 / k}, look.rule(0.25));
     };
 
-    put(subject, data, 0, upper(0));
-    put(source, data, 0, upper(1));
-    put(center, data, 0, upper(2));
-    const bool isLong = !more->text.isEmpty();
-    for (int i = 0; i < 6; ++i) {
-        const double y = upper(3 + i + (isLong && i > 1 ? 1 : 0));
-        put(facts[i].first, data, 0, y);
-        put(facts[i].second, data, factColumn, y);
-        hide(facts[i].first, !hasData);
-        hide(facts[i].second, !hasData);
-    }
-    put(more, data, factColumn, upper(5));
-    for (Piece *p : {subject, source, center, more, leftRule}) hide(p, !hasData);
-    ruled(leftRule, data, 2);
-    ruled(headRule, stats, 2);
-
     // Words keep to the edge of the screen their side is at.
     const auto isOnLeft = [&](const std::optional<QRectF> &r) { return r && layout->isOnLeft(*r); };
     const auto atEdge = [&](Piece *p, QPointF panel, double wide, double baseline, bool isLeft) {
         put(p, panel, isLeft ? 0 : wide, baseline, isLeft ? E::Left : E::Right);
     };
+    // At the right edge of the screen the values end there, like the numbers.
+    const bool dataOnLeft = isOnLeft(layout->data);
+    const double column = dataOnLeft ? factColumn : width;
+    const E valueEdge = dataOnLeft ? E::Left : E::Right;
+    atEdge(subject, data, width, upper(0), dataOnLeft);
+    atEdge(source, data, width, upper(1), dataOnLeft);
+    atEdge(center, data, width, upper(2), dataOnLeft);
+    const bool isLong = !more->text.isEmpty();
+    for (int i = 0; i < 6; ++i) {
+        const double y = upper(3 + i + (isLong && i > 1 ? 1 : 0));
+        put(facts[i].first, data, 0, y);
+        put(facts[i].second, data, column, y, valueEdge);
+        hide(facts[i].first, !hasData);
+        hide(facts[i].second, !hasData);
+    }
+    put(more, data, column, upper(5), valueEdge);
+    for (Piece *p : {subject, source, center, more, leftRule}) hide(p, !hasData);
+    ruled(leftRule, data, 2);
+    ruled(headRule, stats, 2);
+
     const bool statsOnLeft = isOnLeft(layout->statistics);
     atEdge(day, stats, width, upper(0), statsOnLeft);
     atEdge(time, stats, width, upper(1), statsOnLeft);
@@ -451,7 +457,7 @@ void Panels::arrange(int count) {
     const int names = isLarge ? 3 : 2;
     for (int i = 0; i < 2; ++i) {
         put(columns[i].name, stats, isShared && i == 0 ? middle : width, upper(names), E::Right);
-        hide(columns[i].name, !hasDate || !isShared);
+        hide(columns[i].name, !(hasDate || hasNumbers) || !isShared);
         hide(columns[i].line, !hasChart || i >= count);
         hide(columns[i].marker, !hasChart || i >= count || !hasMarker[i]);
     }
@@ -459,8 +465,11 @@ void Panels::arrange(int count) {
     for (Piece *p : {spans, range}) hide(p, !hasChart);
     hide(average, !hasDate || (isShared && !isLarge));
     int line = isShared ? names : 2;
+    // The lines this panel has with nothing turned off, so that the chart stays where it is.
+    const int end = line + (isLarge ? isShared ? 3 : 2 : 4);
     for (int i = 0; i < 4; ++i) {
-        const bool hidden = !hasDate || (isLarge && (i == 0 || (i == 3 && !isShared)));
+        const bool isMean = i == 0 || i == 3;
+        const bool hidden = isLarge ? !hasDate || i == 0 || (i == 3 && !isShared) : !(isMean ? hasNumbers : hasDate);
         hide(rows[i].label, hidden);
         for (int j = 0; j < 2; ++j) hide(rows[i].values[j], hidden || j >= count);
         if (hidden) continue;
@@ -468,10 +477,10 @@ void Panels::arrange(int count) {
         put(rows[i].label, stats, 0, upper(line));
         for (int j = 0; j < 2; ++j) put(rows[i].values[j], stats, isShared && j == 0 ? middle : width, upper(line), E::Right);
     }
-    hide(rightRule, !hasDate || isLarge);
-    ruled(rightRule, stats, line);
+    hide(rightRule, isLarge || !(hasDate || hasNumbers));
+    ruled(rightRule, stats, end);
     hide(computed, !hasDate || !isLarge);
-    atEdge(computed, stats, width, upper(line + 1) + 8, statsOnLeft);
+    atEdge(computed, stats, width, upper(end + 1) + 8, statsOnLeft);
     for (int i = 0; i < 4; ++i) {
         atEdge(method[i], how, width, Layout::lowerLine(i), isOnLeft(layout->method));
         hide(method[i], !hasMethod);
@@ -483,7 +492,7 @@ void Panels::arrange(int count) {
     // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
     const QRectF trend = layout->chart.value_or(layout->statistics.value_or(QRectF()));
     const QPointF corner = snapped(trend.topLeft());
-    const double up = isLarge ? Layout::lowerLine(0) : upper(line + 1) + 8;
+    const double up = isLarge ? Layout::lowerLine(0) : upper(end + 1) + 8;
     const double bottom = trend.height() + (isLarge ? 48 : Layout::chartRoom);
     put(spans, corner, 0, up);
     put(range, corner, width, up, E::Right);
@@ -752,12 +761,16 @@ void Panels::placeLabels() {
     timeline = l;
     const QPointF o;
     const auto below = [](const QRectF &rect, double up) { return rect.bottom() - up; };
-    put(date, o, l.left(), below(l, Layout::titleLine));
-    put(span, o, l.left(), below(l, Layout::titleLine));
+    // Under the chart the line of words above the timeline is empty. Elsewhere it starts at the edge of the screen.
+    const bool isLeft = hasLegend || layout->isOnLeft(l);
+    const double near = isLeft ? l.left() : l.right(), far = isLeft ? l.right() : l.left();
+    const E nearEdge = isLeft ? E::Left : E::Right, farEdge = isLeft ? E::Right : E::Left;
+    put(date, o, near, below(l, Layout::titleLine), nearEdge);
+    put(span, o, near, below(l, Layout::titleLine), nearEdge);
     // Under the chart there is no room above the line, and the panel names the run.
-    put(percent, o, hasLegend ? l.center().x() : l.right(), below(l, hasLegend ? Layout::dateLine : Layout::titleLine), hasLegend ? E::Center : E::Right);
+    put(percent, o, hasLegend ? l.center().x() : far, below(l, hasLegend ? Layout::dateLine : Layout::titleLine), hasLegend ? E::Center : farEdge);
     hide(run, hasLegend);
-    put(run, o, l.left(), below(l, Layout::titleLine + (layout->statistics ? 0 : Layout::line)));
+    put(run, o, near, below(l, Layout::titleLine + (layout->statistics ? 0 : Layout::line)), nearEdge);
     // The color scale, where there is no legend beside the globe.
     const bool hasScale = !hasLegend && layout->shows(Panel::Legend);
     for (Piece *p : {title, unit, scaleNote}) hide(p, !hasScale);
@@ -770,7 +783,7 @@ void Panels::placeLabels() {
     put(last, o, l.right(), below(l, Layout::dateLine), E::Right);
     const bool datesOnLeft = layout->isOnLeft(l);
     put(note, o, datesOnLeft ? l.left() : l.right(), below(l, Layout::noteLine), datesOnLeft ? E::Left : E::Right);
-    put(credit, o, l.left(), below(l, Layout::noteLine - 16));
+    put(credit, o, datesOnLeft ? l.left() : l.right(), below(l, Layout::noteLine - 16), datesOnLeft ? E::Left : E::Right);
     hide(credit, layout->sources.has_value());
     const QPointF credits = layout->sources ? snapped(layout->sources->topLeft()) : QPointF();
     const bool creditsOnLeft = !layout->sources || layout->isOnLeft(*layout->sources);
@@ -786,15 +799,21 @@ void Panels::placeLabels() {
     put(loadingName, side, sideAt, Layout::sideLabel[0], sideEdge);
     put(loadingPercent, side, sideAt, number0, sideEdge);
     for (int i = 0; i < 3; ++i) put(loadingCount[i], side, sideAt, number0 + 26 + i * Layout::line, sideEdge);
-    put(banner, o, r.right(), r.top() - 22, E::Right);
+    const bool scaleOnLeft = layout->isOnLeft(r);
+    const double outer = scaleOnLeft ? r.left() : r.right(), inner = scaleOnLeft ? r.right() : r.left();
+    const E outerEdge = scaleOnLeft ? E::Left : E::Right, innerEdge = scaleOnLeft ? E::Right : E::Left;
+    put(banner, o, outer, r.top() - 22, outerEdge);
     const double titleLine = below(r, Layout::titleLine + (std::max(count, 1) - 1) * Layout::barHeight);
-    put(title, o, r.right(), titleLine, E::Right);
-    put(unit, o, r.left(), titleLine);
-    put(scaleNote, o, r.right(), below(r, Layout::noteLine), E::Right);
+    put(title, o, outer, titleLine, outerEdge);
+    put(unit, o, inner, titleLine, innerEdge);
+    put(scaleNote, o, outer, below(r, Layout::noteLine), outerEdge);
     // Where the date would be.
     if (const auto &r = layout->statistics)
         put(word, o, layout->isOnLeft(*r) ? r->left() : r->right(), r->top() + Layout::upperLine(0), layout->isOnLeft(*r) ? E::Left : E::Right);
-    else put(word, o, layout->scale.right(), below(layout->scale, Layout::noteLine), E::Right);
+    else {
+        const bool onLeft = layout->isOnLeft(layout->scale);
+        put(word, o, onLeft ? layout->scale.left() : layout->scale.right(), below(layout->scale, Layout::noteLine), onLeft ? E::Left : E::Right);
+    }
 
     // The first bar is on top. Two bars leave room for their names.
     const double left = isShared ? r.left() + 62 : r.left(), width = r.right() - left;

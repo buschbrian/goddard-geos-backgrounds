@@ -67,7 +67,7 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 
 In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
 
-Cities are added by their coordinates only. Names are not sent to any service.
+Cities are added by their coordinates only, written as `40.76 -111.89`, `40.76° N, 111.89° W` or `40°45′ N 111°53′ W`. Names are not sent to any service.
 
 Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
 
