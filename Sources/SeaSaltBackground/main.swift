@@ -123,7 +123,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(word, size: size)
     word.update(moment, showsPanels: true)
     overlay.addSublayer(word)
-    let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm)
+    let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style)
     painter.style = style
     painter.showsBorders = showsBorders
     guard let image = painter.snapshot(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, size: size, scale: scale, labels: overlay),

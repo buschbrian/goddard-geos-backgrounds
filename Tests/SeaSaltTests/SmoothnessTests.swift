@@ -1,4 +1,5 @@
 import Foundation
+import SaltCore
 import Testing
 @testable import SeaSaltBackground
 
@@ -115,4 +116,43 @@ private let window = FieldWindow(newest: newest)
     #expect([60, 120, 144].map { rate($0) } == [60, 120, 144])
     #expect([60, 120, 144].map { rate($0, saving: true) } == [60, 60, 60])
     #expect(rate(144, slow: true) == 30 && rate(144, lowPower: true) == 30 && rate(144, slow: true, lowPower: true) == 15)
+}
+
+/// The estimate is made a few rows at a time. These values are from the version that swept whole grids, near both poles and across the date line.
+@Test func motionIsAsItWasBeforeItWasStreamed() {
+    func field(_ t: Double) -> [Float16] {
+        var cells = [Float16](repeating: 0, count: Int(SALT_CELLS))
+        for y in 0..<Int(SALT_ROWS) {
+            for x in 0..<Int(SALT_COLUMNS) {
+                let a = Double(x) * 2 * .pi / 1152, b = Double(y)
+                let broad = 0.06 * (1 + sin(9 * a + 0.021 * b - t)) * (1 + cos(14 * a - 0.043 * b + t))
+                cells[y * Int(SALT_COLUMNS) + x] = Float16(broad + 0.03 * (1 + sin(31 * a + 0.11 * b - 2 * t)))
+            }
+        }
+        return cells
+    }
+    func motion(_ a: [Float16], _ b: [Float16]) -> [Float16] {
+        var out = [Float16](repeating: 0, count: Int(SALT_MOTION_VALUES))
+        a.withUnsafeBytes { a in b.withUnsafeBytes { b in out.withUnsafeMutableBytes { out in
+            salt_motion(Species.salt.core, a.bindMemory(to: UInt16.self).baseAddress, b.bindMemory(to: UInt16.self).baseAddress, out.bindMemory(to: UInt16.self).baseAddress)
+        } } }
+        return out
+    }
+    let a = field(0), b = field(0.3), moved = motion(a, b)
+    for (x, y, east, north) in [
+        (0, 9, 0.0797, 0.1989), (575, 9, 0.0795, 0.1993), (288, 10, 0.1624, 0.4353), (0, 40, -0.5283, 5.9492), (575, 40, -0.5210, 5.9336), (288, 120, -0.3330, 5.9844),
+        (1, 180, -0.5112, 5.9023), (574, 250, -0.4465, 5.9570), (288, 330, 0.3110, 5.1836), (0, 350, 0.0141, 0.6396), (288, 351, 0.1510, 0.1490), (575, 351, 0.0187, 0.3044),
+    ] as [(Int, Int, Double, Double)] {
+        let at = 2 * (y * Int(SALT_MOTION_COLUMNS) + x)
+        #expect(abs(Double(moved[at]) - east) < 0.01 && abs(Double(moved[at + 1]) - north) < 0.01, "\(x), \(y): \(moved[at]), \(moved[at + 1])")
+    }
+    // Upside down, the same movement goes the other way, to every row.
+    func flipped(_ cells: [Float16]) -> [Float16] { (0..<Int(SALT_ROWS)).reversed().flatMap { cells[$0 * Int(SALT_COLUMNS)..<($0 + 1) * Int(SALT_COLUMNS)] } }
+    let other = motion(flipped(a), flipped(b)), columns = Int(SALT_MOTION_COLUMNS), rows = Int(SALT_MOTION_ROWS)
+    var worst = 0.0
+    for y in 0..<rows { for x in 0..<columns {
+        let here = 2 * (y * columns + x), there = 2 * ((rows - 1 - y) * columns + x)
+        worst = max(worst, abs(Double(moved[here]) - Double(other[there])), abs(Double(moved[here + 1]) + Double(other[there + 1])))
+    } }
+    #expect(worst < 0.03, "\(worst)")
 }
