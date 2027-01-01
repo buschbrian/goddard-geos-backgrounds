@@ -25,7 +25,7 @@ private func row(_ id: CGWindowID, _ owner: Int, _ box: CGRect, layer: Int = 0) 
 private struct Sheet {
     let bytes: [UInt8], width: Int
     @MainActor init(_ pane: Painter.Pane, _ painter: Painter, _ store: FieldStore, _ moment: Engine.Moment, _ layout: Layout) {
-        (bytes, width) = (painter.pixels(pane, moment, store: store, layout: layout, scale: 1), Int(pane.box.width))
+        (bytes, width) = (painter.pixels(pane, moment, store: store, layout: layout), Int(pane.box.width))
     }
     func over(_ color: [Double], _ x: Int, _ y: Int) -> [Double] {
         let i = (y * width + x) * 4, clear = 1 - Double(bytes[i + 3]) / 255
@@ -48,7 +48,7 @@ private struct Sheet {
     try body(painter, store, Engine.Moment(phase: 0, longitude: 0, saltOpacity: 1, pair: (step, step, 0)), Layout(size: screen, free: CGRect(origin: .zero, size: screen)))
 }
 
-private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 560), screen: CGSize(width: 800, height: 600), strength: GlassStrength.strong.amount(isLight: false))
+private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 560), screen: CGSize(width: 800, height: 600), scale: 1, strength: GlassStrength.strong.amount(isLight: false))
 
 private let white = [1.0, 1, 1], black = [0.0, 0, 0]
 private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
@@ -96,7 +96,7 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
         painter.style = Style(theme: .day)
         let before = desktop()
         #expect(painter.styleBehindGlass(isLight: false) == Style(theme: .night, globe: .dark) && painter.styleBehindGlass(isLight: true).theme == .day)
-        _ = painter.pixels(pane, moment, store: store, layout: layout, scale: 1)
+        _ = painter.pixels(pane, moment, store: store, layout: layout)
         #expect(desktop() == before)
     }
 }
@@ -112,16 +112,20 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
         CGImageDestinationAddImage(out, try #require(image), nil)
         #expect(CGImageDestinationFinalize(out))
     }
-    for (name, show, palette, phase) in [("together", Show.together, Palette.aurora, 0.35), ("salt", .salt, .aurora, 0.6)] {
-        painter.style = Style(theme: .day, palette: palette, tilt: .equator)
+    for (name, show, style, phase) in [("together", Show.together, Style(theme: .day, tilt: .equator), 0.35), ("salt", .salt, Style(theme: .day, palette: .aurora, tilt: .equator), 0.6),
+                                       ("neon", .salt, Style(palette: .neon, tilt: .north), 0.35), ("vapor", .vapor, Style(palette: .neon, tilt: .north), 0.6)] {
+        painter.style = style
         let engine = Engine(stores: try show.species.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0), isReadOnly: true) }, show: show)
         engine.seek(phase)
         let moment = engine.advance(to: 0), second = moment.second.map { engine[$0].store }
         try save(painter.snapshot(moment, store: engine.store, second: second, layout: layout, size: screen, scale: 2, labels: nil), "\(name)-desktop")
+        let pane = Painter.Pane(box: CGRect(x: 0, y: 39, width: 1512, height: 870), screen: screen, strength: 1), start = CACurrentMediaTime()
+        for _ in 0..<20 { _ = painter.pixels(pane, moment, store: engine.store, second: second, layout: layout) }
+        print("\(name): \((CACurrentMediaTime() - start) / 20 * 1000) ms a frame, with reading it back")
         for strength in GlassStrength.allCases.dropFirst() {
             for isLight in [false, true] {
                 let pane = Painter.Pane(box: box, screen: screen, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: CGPoint(x: 1100, y: 0))
-                try Data(painter.pixels(pane, moment, store: engine.store, second: second, layout: layout, scale: 2)).write(to: folder.appending(path: "\(name)-\(strength.rawValue)-\(isLight ? "light" : "dark").bgra"))
+                try Data(painter.pixels(pane, moment, store: engine.store, second: second, layout: layout)).write(to: folder.appending(path: "\(name)-\(strength.rawValue)-\(isLight ? "light" : "dark").bgra"))
             }
         }
     }

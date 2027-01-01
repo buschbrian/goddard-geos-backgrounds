@@ -103,7 +103,7 @@ final class Painter {
         f.style = style.core(layers: second == nil ? 1 : 2)
         f.globe = style.globe.core
         f.page = style.theme.page
-        f.borderWidth = showsBorders && other == nil ? Float(0.6 * scale) : 0
+        f.borderWidth = showsBorders ? Float(0.6 * scale) : 0
         f.saltOpacity = Float(moment.saltOpacity)
         let fields = fill(&f, moment, store, moment.path)
         guard let second else { return withExtendedLifetime((fields, moment)) { draw(&f) } }
@@ -142,7 +142,7 @@ final class Painter {
 
     /// A pane in points from the top left of a screen of this size.
     struct Pane: Equatable {
-        var box: CGRect, screen: CGSize, corner: CGFloat = 16, strength: Float, isLight = false, lamp = Pane.unlit
+        var box: CGRect, screen: CGSize, scale: CGFloat = 2, corner: CGFloat = 16, strength: Float, isLight = false, lamp = Pane.unlit
         /// Too far from the rim to brighten it.
         static let unlit = CGPoint(x: -9999, y: -9999)
     }
@@ -160,11 +160,10 @@ final class Painter {
 
     private func glass(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, _ pane: Pane,
                        _ draw: (UnsafePointer<SaltFrame>, UnsafePointer<SaltGlass>) -> Void) {
-        let detail: CGFloat = 1
         var g = SaltGlass(x: Float(pane.box.minX), y: Float(pane.box.minY), width: Float(pane.box.width), height: Float(pane.box.height),
-                          screenWidth: Float(pane.screen.width), screenHeight: Float(pane.screen.height), corner: Float(pane.corner), detail: Float(detail),
+                          screenWidth: Float(pane.screen.width), screenHeight: Float(pane.screen.height), corner: Float(pane.corner), detail: Float(pane.scale),
                           strength: pane.strength * Float(moment.view?.opacity ?? 1), lampX: Float(pane.lamp.x), lampY: Float(pane.lamp.y))
-        frame(moment, store, second, layout, height: pane.screen.height, scale: detail, style: styleBehindGlass(isLight: pane.isLight)) { draw($0, &g) }
+        frame(moment, store, second, layout, height: pane.screen.height, scale: pane.scale, style: styleBehindGlass(isLight: pane.isLight)) { draw($0, &g) }
     }
 
     func present(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, drawable: CAMetalDrawable) {
@@ -174,8 +173,8 @@ final class Painter {
     }
 
     /// The glass alone, as blue, green, red and alpha. Not an image, because an image has no light without alpha.
-    func pixels(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, scale: CGFloat) -> [UInt8] {
-        let w = Int(pane.box.width * scale), h = Int(pane.box.height * scale)
+    func pixels(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout) -> [UInt8] {
+        let w = Int(pane.box.width * pane.scale), h = Int(pane.box.height * pane.scale)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
         d.usage = .renderTarget
         d.storageMode = .shared

@@ -32,6 +32,8 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     /// Each screen's frame, and where its globe is.
     var screens: [(frame: CGRect, layout: Layout)] = [] { didSet { redraw() } }
     var strength = GlassStrength.off { didSet { redraw() } }
+    /// On battery, unless the smoothest motion is chosen.
+    var saving = false { didSet { pace() } }
     /// The processes whose front window gets the glass.
     var owners: () -> Set<Int> = { Set(NSRunningApplication.runningApplications(withBundleIdentifier: program).map { Int($0.processIdentifier) }) }
 
@@ -145,8 +147,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
             link = nil
             return
         }
-        // Frost hides what more frames would show.
-        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15 : 30
+        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15 : saving || engine.secondsPerDay > 20 && engine.flight == nil ? 30 : 60
         if link == nil {
             let link = CAMetalDisplayLink(metalLayer: metal)
             link.delegate = self
@@ -182,7 +183,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     private func pane() -> Painter.Pane? {
         guard let screen else { return nil }
         return Painter.Pane(box: CGRect(x: window.frame.minX - screen.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: window.frame.width, height: window.frame.height),
-                            screen: screen.frame.size, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: lamp ?? Painter.Pane.unlit)
+                            screen: screen.frame.size, scale: window.backingScaleFactor, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: lamp ?? Painter.Pane.unlit)
     }
 
     private func draw(_ pane: Painter.Pane, on drawable: CAMetalDrawable, at time: CFTimeInterval) {

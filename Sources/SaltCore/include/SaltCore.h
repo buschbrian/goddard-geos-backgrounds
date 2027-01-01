@@ -104,16 +104,16 @@ void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe glob
 void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
 void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);
 
-// A pane of frosted glass with the globe behind it. All in points, from the top left.
+// A pane of glass with the globe behind it. All in points, from the top left.
 typedef struct {
     float x, y, width, height;         // the pane on its screen
     float screenWidth, screenHeight;
     float corner;                      // radius of the pane's corners
-    float detail;                      // pixels to a point in the small picture the glass shows, which the frame is measured in
+    float detail;                      // pixels to a point in the picture the glass shows, which the frame is measured in
     float strength;                    // 0 to 1
     float lampX, lampY;                // in the pane, a light that brightens the rim near it
 } SaltGlass;
-// Draws the globe small and the glass over it. What is not globe or rim is clear. Blend it as premultiplied:
+// Draws the globe and the glass over it. What is not globe or rim is clear. Blend it as premultiplied:
 // over a dark window that adds light to what is there, and with the day look, over a light one, it is ink.
 void salt_renderer_present_glass(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame, const SaltGlass *glass);
 void salt_renderer_draw_glass(SaltRenderer *renderer, void *texture, const SaltFrame *frame, const SaltGlass *glass);

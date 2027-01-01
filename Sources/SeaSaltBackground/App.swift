@@ -192,6 +192,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
         let saving = source == kIOPMBatteryPowerKey && !settings.bool(forKey: "fullRateOnBattery")
         wallpapers.forEach { $0.setFrameRate(saving: saving) }
+        glass.saving = saving
     }
 
     /// Reduce Motion keeps the globe still unless the menu says otherwise. The data still moves, because that is what the app shows.

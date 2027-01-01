@@ -399,15 +399,12 @@ fragment float4 pane(Varying in [[stage_in]], constant Glass &u [[buffer(0)]], t
 
     // The rim is a lens: it gathers light from a little farther in, and parts the colors. A bend of more than half its width would fold the picture over.
     float k = saturate(1.0 - inside / 16.0), bend = k * k * 7.0;
-    float turn = 6.2831853 * noise(in.position.xy);
-    float3 c = 0.0;
-    for (int i = 0; i < 8; i++) {
-        float angle = turn + float(i) * 2.3999632, r = 1.6 * sqrt((float(i) + 0.5) / 8.0);
-        float2 at = u.origin + p + float2(cos(angle), sin(angle)) * r;
-        for (int j = 0; j < 3; j++) c[j] += scene.sample(soft, (at - out * bend * (1.0 + 0.3 * float(j - 1))) / u.screen, level(0.5))[j] / 8.0;
-    }
-    // Frost flattens the storms, so they stand out from what is around them a little more than they do on the desktop.
-    c = max(c + 0.6 * (c - scene.sample(soft, (u.origin + p) / u.screen, level(5.0)).rgb), 0.0);
+    float2 at = u.origin + p;
+    float3 c;
+    for (int j = 0; j < 3; j++) c[j] = scene.sample(soft, (at - out * bend * (1.0 + 0.3 * float(j - 1))) / u.screen, level(0.0))[j];
+    // Words over the storms hide their shapes, so they stand out from what is around them, near and far, more than they do on the desktop.
+    float3 near = scene.sample(soft, at / u.screen, level(3.0)).rgb, far = scene.sample(soft, at / u.screen, level(6.0)).rgb;
+    c = max(c + (1.0 - k) * (0.25 * (c - near) + 0.6 * (c - far)), 0.0);
 
     float lamp = exp(-length(p - u.lamp) / 170.0), facing = 0.5 + 0.5 * dot(out, normalize(float2(-0.55, -0.83)));
     float line = smoothstep(-0.5, 0.4, inside) * smoothstep(1.9, 0.7, inside);

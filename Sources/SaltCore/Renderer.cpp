@@ -124,7 +124,7 @@ struct SaltRenderer {
     std::array<Pool, 2> pools;
     uint64_t tick = 0;
     NS::SharedPtr<MTL::RenderPipelineState> glassPipeline;   // made when glass is first drawn
-    NS::SharedPtr<MTL::Texture> behind;   // the small picture the glass shows
+    NS::SharedPtr<MTL::Texture> behind;   // the picture the glass shows
 
     NS::SharedPtr<MTL::Texture> makeTexture(MTL::PixelFormat format, uint32_t w, uint32_t h, bool mips,
                                             MTL::TextureUsage usage = MTL::TextureUsageShaderRead) {
