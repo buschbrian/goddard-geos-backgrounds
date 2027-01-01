@@ -65,6 +65,7 @@ typedef struct SaltFrame {
     float radius;             // globe radius in pixels
     float centerLongitude;    // degrees east
     float centerLatitude;     // degrees north
+    float zoom;               // how much closer than the whole globe, within the same disc. 0 means 1
     float saltOpacity;        // 0 to 1
     float mix;                // 0 shows field A, 1 shows field B
     int64_t idA, idB;         // stable identity of each field within its layer, so uploads happen once
