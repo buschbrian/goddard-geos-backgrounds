@@ -195,7 +195,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), own: Place.own(in: settings), showsEvents: settings.bool(forKey: "showEvents"),
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), own: Place.own(in: settings), showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 
@@ -286,8 +286,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func addCity() {
-        Task {
-            guard let city = await CityDialog.run() else { return }
+        CityDialog.run { [self] city in
             Place.save(Place.own(in: settings).filter { $0.name != city.name } + [city], in: settings)
             settings.set(true, forKey: "showPlaces")
             build()

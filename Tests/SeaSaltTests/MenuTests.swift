@@ -50,7 +50,7 @@ private func blank(at file: URL) throws {
         #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
         #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
-        #expect(contents.items().contains { $0.title == "Loading rain and snow" && $0.accessibilityLabel() == "Loading rain and snow. 45 of 240 fields" })
+        #expect(contents.items().contains { $0.title == "Loading" && $0.accessibilityLabel() == "Loading. Rain and snow 45 of 240 fields" })
         // At the end of each line, in a few characters.
         #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
         // Chosen but stopped, it gives the reason. Another layer being loaded says so.
@@ -156,7 +156,7 @@ private func blank(at file: URL) throws {
         let inner = every(before)
         MenuContents.refresh(menu, with: contents.items())
         #expect(every(menu.items) == inner, "submenus keep their items too")
-        #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading rain and snow. 50 of 240 fields" })
+        #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading. Rain and snow 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
         let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5], show: .rain))
@@ -277,22 +277,27 @@ private func blank(at file: URL) throws {
 
 /// The longest line sets the width, so a forecast, a stopped download or late data must not stretch it.
 @MainActor @Test func theMenuStaysNarrow() throws {
-    try withLayers([.salt: 240, .dust: 240, .sulfateNitrate: 60]) { stores in
+    for here in [240, 60] { try withLayers([.salt: here, .dust: here, .carbon: here, .sulfateNitrate: 60]) { stores in
         for store in stores where store.species != .vapor {
             let run = try #require(ForecastRun(name: "20261231_00"))
             for i in 0..<48 { try blank(at: try #require(store.forecast(run)).folder.appending(path: run.first.advanced(by: i).fileName)) }
         }
         let again = try stores.map { try FieldStore(species: $0.species, folder: $0.folder) }
-        for show in Show.allCases {
+        // Every reason the app gives for a download that waits, and a plain download, for layers with data and without.
+        let errors: [Error] = [FeedError.badReply(""), CocoaError(.fileWriteOutOfSpace), CocoaError(.fileWriteUnknown), URLError(.notConnectedToInternet), URLError(.secureConnectionFailed), URLError(.timedOut)]
+        let problems = errors.map { Updater.reason(for: $0) as String? } + ["Waiting for Wi-Fi to load NASA data", nil]
+        let long = Place("San Fernando del Valle de Catamarca, Arg", -28.47, -65.78)
+        for (show, problem) in Show.allCases.flatMap({ show in problems.map { (show, $0) } }) {
             let engine = Engine(stores: again, show: show, includesForecast: true)
-            for species in show.species { engine[species].problem = "NASA's server sent no usable data. Trying again soon" }
+            for species in show.species { engine[species].problem = problem }
+            if here == 60 { #expect(!engine.statuses.isEmpty) }
             let menu = NSMenu()
-            menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")]).items()
-            #expect(menu.size.width <= 290, "\(show): \(menu.size.width)")
+            menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")], own: [long]).items()
+            #expect(menu.size.width <= 290, "\(show), \(problem ?? "loading"): \(menu.size.width)")
             for inner in menu.items.compactMap(\.submenu) { #expect(inner.size.width <= 320, "\(inner.title): \(inner.size.width)") }
-            if show == .salt, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
+            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
         }
-    }
+    } }
 }
 
 @MainActor @Test func panelsAreChosenOneByOne() throws {
@@ -307,6 +312,8 @@ private func blank(at file: URL) throws {
         let panels = every(contents.items()).filter { $0.action == #selector(App.togglePanel) }
         #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.chart, .method] && panels.count == Panel.allCases.count)
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) && $0.state == .on }.map { Row.allCases[$0.tag] } == [.middle])
+        contents.hasSides = false
+        #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) }.map { Row.allCases[$0.tag] } == [.top, .bottom], "nothing stands beside the globe to swap")
         contents.showsPanels = false
         #expect(!every(contents.items()).contains { $0.action == #selector(App.togglePanel) || $0.action == #selector(App.swapRow) })
     }
@@ -319,11 +326,19 @@ private func blank(at file: URL) throws {
     Place.save([Place("Millcreek", 40.69, -111.88)], in: settings)
     let own = Place.own(in: settings)
     #expect(own.map(\.name) == ["Millcreek"] && own[0].position == "40.69° N, 111.88° W")
-    for (text, latitude, longitude) in [("40.69, -111.88", 40.69, -111.88), (" -33.9 18.4 ", -33.9, 18.4), ("40.69°, −111.88°", 40.69, -111.88)] {
-        let at = try #require(Place.coordinates(text))
-        #expect(at.latitude == latitude && at.longitude == longitude)
+    for (text, latitude, longitude) in [
+        ("40.69, -111.88", 40.69, -111.88), (" -33.9 18.4 ", -33.9, 18.4), ("40.69°, −111.88°", 40.69, -111.88), (own[0].position, 40.69, -111.88), ("40.69 N, 111.88 W", 40.69, -111.88),
+        ("+40.69, -111.88", 40.69, -111.88), ("(40.69, -111.88)", 40.69, -111.88), ("40.69; -111.88", 40.69, -111.88), ("40.69, –111.88", 40.69, -111.88), ("40°41′24″ N 111°52′48″ W", 40.69, -111.88),
+        ("N 40.69 W 111.88", 40.69, -111.88), ("111.88 W, 40.69 N", 40.69, -111.88), ("33.9 south 18.4 east", -33.9, 18.4), ("40°41.4'N, 111°52.8'W", 40.69, -111.88),
+    ] {
+        let at = try #require(Place.coordinates(text), "\(text)")
+        #expect(abs(at.latitude - latitude) < 1e-9 && abs(at.longitude - longitude) < 1e-9, "\(text): \(at)")
     }
-    for text in ["Millcreek, Utah", "91, 0", "0, 181", "40.69", ""] { #expect(Place.coordinates(text) == nil, "\(text)") }
+    for text in ["Millcreek, Utah", "91, 0", "0, 181", "40.69", "", "40.69 N, 111.88", "40.69 N, 111.88 S", "-40.69 S, 111.88 W", "40°75′ N, 111° W"] { #expect(Place.coordinates(text) == nil, "\(text)") }
+    // What could be a position never goes to the map service, even where it cannot be read.
+    for text in ["91, 0", "40.69", "40.69 N, 111.88", "40 N 111 W", "lat 40 lon -111", "home 40.69 / -111.88", "40°75′ N, 111° W", "40,69 -111,88", "84109", ""] { #expect(!Place.isName(text), "\(text)") }
+    for text in ["Millcreek, Utah", "Coeur d'Alene", "Å", "東京", "Paris 75001", "100 Mile House"] { #expect(Place.isName(text), "\(text)") }
+    #expect(every(About.makeKeys().items).contains { $0.action == #selector(NSText.paste(_:)) && $0.keyEquivalent == "v" })
     settings.set([["name": "", "latitude": 1.0, "longitude": 1.0], ["name": "Nowhere", "latitude": 95.0, "longitude": 1.0]], forKey: "ownCities")
     #expect(Place.own(in: settings).isEmpty, "a damaged setting adds nothing")
     try withLayers([.salt: 240]) { stores in

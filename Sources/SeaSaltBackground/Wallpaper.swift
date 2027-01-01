@@ -15,6 +15,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// A forecast is never shown without the word, whatever else is hidden.
     private let forecast = CALayer()
     private let layout: Layout
+    /// Whether the legend and the numbers stand beside the globe, where they can change places.
+    var hasSides: Bool { layout.flanks != nil }
     private let engine: Engine
     private let painter: Painter
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
@@ -74,7 +76,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         // Where the date would be.
         if let r = layout.statistics {
             word.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.minY + Layout.upperLine(0, ruleAfter: 2), edge: layout.isOnLeft(r) ? .left : .right)
-        } else { word.put(x: layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: .right) }
+        } else { word.put(x: layout.isOnLeft(layout.scale) ? layout.scale.minX : layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: layout.isOnLeft(layout.scale) ? .left : .right) }
         forecast.addSublayer(word)
         forecast.isHidden = true
         view.layer?.addSublayer(forecast)

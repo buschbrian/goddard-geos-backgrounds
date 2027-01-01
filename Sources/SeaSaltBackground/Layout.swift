@@ -127,14 +127,14 @@ struct Layout {
         let c = corners(zoom)
         let beside = best == nil ? nil : sides(zoom), swapped = arrangement.swapped
         flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
-        scale = c.scale
-        // The left and right of the lowest row.
-        let (foot, other) = swapped.contains(.bottom) ? (c.scale, c.timeline) : (c.timeline, c.scale)
-        timeline = beside == nil ? c.timeline : other
+        // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
+        let isSwapped = swapped.contains(.bottom), (foot, other) = isSwapped ? (c.scale, c.timeline) : (c.timeline, c.scale)
+        timeline = beside == nil ? foot : other
+        scale = beside == nil ? other : c.scale
         if best != nil {
             (data, statistics) = swapped.contains(.top) ? (c.statistics, c.data) : (c.data, c.statistics)
-            sources = beside == nil ? c.sources : CGRect(origin: foot.origin, size: c.sources.size)
-            method = beside == nil ? c.method : sources!.offsetBy(dx: 0, dy: 106)
+            sources = beside == nil ? (isSwapped ? c.method : c.sources) : CGRect(origin: foot.origin, size: c.sources.size)
+            method = beside == nil ? (isSwapped ? c.sources : c.method) : sources!.offsetBy(dx: 0, dy: 106)
             // Its heading is level with the heading across the globe. The lines reach down to the timeline.
             chart = beside == nil ? nil : CGRect(origin: CGPoint(x: other.minX, y: method!.minY), size: method!.size)
         } else {

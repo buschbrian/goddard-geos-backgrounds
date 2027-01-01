@@ -261,7 +261,7 @@ final class LabelsLayer: CALayer {
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
         note.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine, edge: layout.isOnLeft(l) ? .left : .right)
-        credit.put(x: l.minX, baseline: l.minY + Layout.noteLine - 16)
+        credit.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine - 16, edge: layout.isOnLeft(l) ? .left : .right)
         credit.isHidden = layout.sources != nil
         sources.isHidden = layout.sources == nil || !layout.shows(.sources)
         if let s = layout.sources {
@@ -278,7 +278,7 @@ final class LabelsLayer: CALayer {
         }
         // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
         needsBanner = layout.method == nil
-        banner.put(x: r.maxX, baseline: r.maxY + 22, edge: .right)
+        banner.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 22, edge: layout.isOnLeft(r) ? .left : .right)
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
         title.put(x: r.maxX, baseline: titleLine, edge: .right)
         unit.put(x: r.minX, baseline: titleLine)
@@ -335,7 +335,7 @@ final class LabelsLayer: CALayer {
             drawnTo = nil
         }
         // A first load says how far it is, whatever is turned off.
-        let noDates = !(layout?.shows(.timeline) ?? true) && !moment.isWaiting
+        let noDates = !(layout?.shows(.timeline) ?? true) && !moment.isWaiting && moment.loaded == nil
         if dates.isHidden != noDates { dates.isHidden = noDates }
         if opacity != Float(moment.captions) { opacity = Float(moment.captions) }
         if moment.loaded != drawnLoaded {
