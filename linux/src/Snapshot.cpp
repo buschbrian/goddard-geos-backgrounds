@@ -2,9 +2,10 @@
 #include "FieldStore.h"
 #include "GlobeStill.h"
 #include "Layout.h"
-#include "PanelsItem.h"
+#include "Panels.h"
 #include "PlacesItem.h"
 #include "Settings.h"
+#include "StatsCache.h"
 #include "Track.h"
 #include <QFile>
 #include <QGuiApplication>
@@ -103,17 +104,27 @@ static void draw(QStringList arguments) {
     window.setColor(Qt::transparent);
     window.resize(state.size.toSize());
     PlacesItem places(window.contentItem());
-    PanelsItem panels(window.contentItem());
     places.setStill(true);
     places.setEvents(events);
-    for (QQuickItem *item : {static_cast<QQuickItem *>(&places), static_cast<QQuickItem *>(&panels)}) item->setSize(state.size);
+    places.setSize(state.size);
     places.setState(state);
-    panels.setState(state);
-    QImage words = window.grabWindow();
-    if (words.isNull()) throw std::runtime_error("The words were not drawn");
-    words.setDevicePixelRatio(1);
+    QImage names = window.grabWindow();
+    if (names.isNull()) throw std::runtime_error("The names were not drawn");
+    names.setDevicePixelRatio(1);
     picture.setDevicePixelRatio(1);
-    QPainter(&picture).drawImage(0, 0, words);
+    QPainter painter(&picture);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(0, 0, names);
+    // Qt's software renderer leaves these out.
+    Panels panels;
+    panels.update(state, [&](Species s) -> StatsCache & { return engine.statistics(s); });
+    for (const Piece &p : panels.pieces()) {
+        if (p.hidden || p.rect.isEmpty()) continue;
+        painter.setOpacity(panels.opacity(p.group));
+        if (p.kind == Piece::Box) painter.fillRect(p.rect, p.color);
+        else if (!p.image.isNull()) painter.drawImage(p.rect, p.image, p.source.isNull() ? QRectF(p.image.rect()) : p.source);
+    }
+    painter.end();
     if (!picture.convertToFormat(QImage::Format_RGB888).save(arguments[0], "PNG")) throw std::runtime_error("The snapshot was not saved");
 }
 
