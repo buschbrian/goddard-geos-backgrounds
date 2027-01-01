@@ -23,6 +23,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
     private var link: CAMetalDisplayLink?
     private var frameRate = CAFrameRateRange.default
+    private var saving = false, isFlying = false
     private var isClosed = false
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
@@ -133,7 +134,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// Saving holds a fast screen to about 60.
     func setFrameRate(saving: Bool) {
-        let rate = Self.framesPerSecond(screen: window.screen?.maximumFramesPerSecond ?? 60, slow: engine.secondsPerDay > 20,
+        (self.saving, isFlying) = (saving, engine.flight != nil)
+        let rate = Self.framesPerSecond(screen: window.screen?.maximumFramesPerSecond ?? 60, slow: engine.secondsPerDay > 20 && engine.flight == nil,
                                         saving: saving, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         frameRate = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
         link?.preferredFrameRateRange = frameRate
@@ -172,7 +174,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
-        if engine.paused || !window.occlusionState.contains(.visible) {
+        if engine.isStill || !window.occlusionState.contains(.visible) {
             link?.invalidate()
             link = nil
         } else if link == nil {
@@ -185,7 +187,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             link.add(to: .main, forMode: .common)
             self.link = link
         }
-        if engine.paused { draw() }
+        if engine.isStill { draw() }
     }
 
     /// One picture now. A running link shows any change with its next frame.
@@ -199,21 +201,34 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         MainActor.assumeIsolated {
             guard isReady else { return }
             draw(on: update.drawable, at: update.targetPresentationTimestamp)
+            // Paused, the globe moves only for a visit. Then it is still again.
+            if engine.isStill { visibilityChanged() }
         }
     }
 
     private func draw(on drawable: CAMetalDrawable, at time: CFTimeInterval) {
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
-        events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
+        if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-        places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown, at: engine.paused ? nil : time)
+        events.update(moment, at: engine.isStill ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
+        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: engine.isStill ? nil : time)
+        setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
         forecast.update(moment, showsPanels: !hidden)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
+    }
+
+    /// The globe with its names, over the page.
+    private func setOpacity(_ opacity: Float) {
+        guard metal.opacity != opacity else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [metal, events, places] { layer.opacity = opacity }
+        CATransaction.commit()
     }
 
     func close() {

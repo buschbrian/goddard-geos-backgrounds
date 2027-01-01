@@ -6,7 +6,7 @@ private let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-
 private let window = FieldWindow(newest: newest)
 
 /// Engines over whole layers of zeros, which take no room on disk.
-@MainActor private func withEngine(_ layers: [Species], show: Show, _ body: @MainActor (Engine) async throws -> Void) async throws {
+@MainActor func withEngine(_ layers: [Species], show: Show, _ body: @MainActor (Engine) async throws -> Void) async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let stores = try layers.map { species in

@@ -32,8 +32,8 @@ final class HomeCache {
     init(store: FieldStore) { self.store = store }
 
     nonisolated static func value(in file: URL, at cell: GridCell) -> Float? {
-        guard let data = try? Data(contentsOf: file, options: .alwaysMapped), data.count == FieldStore.fileSize else { return nil }
-        return Float(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self) })
+        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data) else { return nil }
+        return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
     }
 
     func value(_ id: FieldID) -> Float? { id.run == nil ? values[id.step] : forecasts[id] }

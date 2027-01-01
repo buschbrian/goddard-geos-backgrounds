@@ -1,6 +1,7 @@
 #pragma once
 
 // Compiled when the app starts, so building needs no separate Metal toolchain.
+// CLOSE is 1 for the shaders of a closer view. Those of the whole globe have none of it, so their pictures stay the same to the bit.
 inline constexpr const char *kShaderSource = R"MSL(
 #include <metal_stdlib>
 using namespace metal;
@@ -23,6 +24,7 @@ struct Uniforms {
     float secondHasMotion;
     float coast;
     packed_float3 page;
+    float zoom;
 };
 
 struct Varying { float4 position [[position]]; };
@@ -111,6 +113,22 @@ static float saltDepth(texture2d<half> a, texture2d<half> b, texture2d<float> mo
     return sum / float(taps);
 }
 
+#if CLOSE
+// How much the whole globe would face the camera there, for the shade and the rim of the disc. The closer view keeps them.
+static float discFacing(float2 q) {
+    float3 ray = normalize(float3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
+    float b = kDistance * ray.z;
+    return saturate(sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+}
+#endif
+
+// The second map has no dark forests taken for water, which are too small to notice on the whole globe.
+#if CLOSE
+static float landAt(float4 maps, constant Uniforms &u) { return mix(maps.r, maps.g, saturate(2.0 * u.zoom - 2.0)); }
+#else
+static float landAt(float4 maps, constant Uniforms &) { return maps.r; }
+#endif
+
 // A fixed half-step of noise hides banding in the dark gradients.
 static float4 encodeColor(float3 color, float noise, float colorStep) {
     float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
@@ -156,10 +174,18 @@ fragment float4 globe(Varying in [[stage_in]],
 
     // Derivatives need every pixel of a quad to run this, so clamp to the disc instead of branching.
     float2 q = p * min(1.0, 0.9999 / max(r, 1e-4));
+#if CLOSE
+    float shown = discFacing(q);
+    q /= u.zoom;
+#endif
     float3 ray = normalize(float3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
     float b = kDistance * ray.z;
     float3 n = float3(0, 0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+#if CLOSE
+    float facing = shown;
+#else
     float facing = saturate(dot(n, -ray));
+#endif
 
     float cl = cos(u.latitude), sl = sin(u.latitude);
     float3 g = float3(n.x, n.y * cl + n.z * sl, n.z * cl - n.y * sl);
@@ -176,7 +202,12 @@ fragment float4 globe(Varying in [[stage_in]],
     half3 lights = 0.0h;
     for (int i = 0; i < 4 && kIsLit; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
-        half3 texel = half3(earth.sample(es, uv + dx * o.x + dy * o.y, gradient2d(dx * 0.5, dy * 0.5)).rgb);
+        float2 at = uv + dx * o.x + dy * o.y;
+#if CLOSE
+        // Where a texel covers several pixels the taps also spread across it, or its square would show.
+        at += o * 1.4 * (1.0 - 1.0 / u.zoom) / float2(earth.get_width(), earth.get_height());
+#endif
+        half3 texel = half3(earth.sample(es, at, gradient2d(dx * 0.5, dy * 0.5)).rgb);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
         half bright = dot(texel, half3(0.2126h, 0.7152h, 0.0722h));
         half lit = smoothstep(0.035h, 0.16h, bright);
@@ -189,10 +220,10 @@ fragment float4 globe(Varying in [[stage_in]],
     surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
 
     if (kIsDay) {
-        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float ground = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
         surface = mix(float3(0.604, 0.767, 0.847), kIsDrawn ? float3(0.68, 0.81, 0.87) : float3(0.805, 0.800, 0.785), smoothstep(0.35, 0.65, ground));
     } else if (!kIsLit) {
-        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float ground = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
         surface = mix(float3(0.0014, 0.0046, 0.0112), kIsDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
         surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
     }
@@ -226,7 +257,7 @@ fragment float4 globe(Varying in [[stage_in]],
         haze = cover;
         if (u.coast > 0.0 && !kIsDay && !kIsDrawn) {
             // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
-            float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+            float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
             float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
             surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
         }
@@ -234,7 +265,7 @@ fragment float4 globe(Varying in [[stage_in]],
 
     if (kIsDay) {
         // No lamps by day. Thin shores everywhere, and a soft shade that rounds the globe.
-        float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
         float line = 1.0 - smoothstep(0.5, 1.4, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
         surface = mix(surface, float3(0.010, 0.030, 0.090), (kIsDrawn ? 0.75 : 0.60) * line * smoothstep(0.1, 0.4, facing));
         surface *= mix(0.72, 1.0, smoothstep(0.0, 0.62, facing)) * (1.0 + 0.06 * dot(p, normalize(float2(-0.6, 0.8))));
@@ -244,14 +275,19 @@ fragment float4 globe(Varying in [[stage_in]],
 
     if (kIsDrawn) {
         // Shores drawn in light, over the data.
-        float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
         float line = 1.0 - smoothstep(0.5, 1.5, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
         surface += float3(0.16, 0.50, 0.72) * 0.85 * line * smoothstep(0.02, 0.35, facing);
     }
 
     // Lights bloom a little in clear air and more under salt haze.
     if (kIsLit) {
+#if CLOSE
+    // As wide on the screen as on the whole globe, but never as sharp as the lights themselves.
+    float3 near = earth.sample(es, uv, level(max(2.0 - log2(u.zoom), 1.0))).rgb, wide = earth.sample(es, uv, level(max(3.5 - log2(u.zoom), 1.5))).rgb;
+#else
     float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
+#endif
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
     }
@@ -282,6 +318,9 @@ static float3 onScreen(short2 point, constant Uniforms &u) {
     float cl = cos(u.latitude), sl = sin(u.latitude);
     float3 n = float3(g.x, g.y * cl - g.z * sl, g.y * sl + g.z * cl);
     float2 p = n.xy * sqrt(kDistance * kDistance - 1.0) / (kDistance - n.z);
+#if CLOSE
+    p *= u.zoom;
+#endif
     return float3(u.center + u.radius * float2(p.x, -p.y), dot(n, normalize(float3(0, 0, kDistance) - n)));
 }
 
@@ -319,7 +358,11 @@ struct Drawn {
 };
 
 // Adds only what the lines drawn before left uncovered, so a joint or a crossing is no stronger than a line.
-fragment Drawn borderLine(Border in [[stage_in]], constant Lines &lines [[buffer(1)]], float before [[color(1)]]) {
+fragment Drawn borderLine(Border in [[stage_in]], constant Uniforms &u [[buffer(0)]], constant Lines &lines [[buffer(1)]], float before [[color(1)]]) {
+#if CLOSE
+    float2 p = (in.position.xy - u.center) / u.radius;
+    in.facing = min(in.facing, dot(p, p) < 1.0 ? discFacing(p) : 0.0);
+#endif
     float edge = abs(in.across) - lines.width * 0.5;
     float now = max(before, (1.0 - smoothstep(-0.5, 0.5, edge)) * smoothstep(0.05, 0.45, in.facing));
     return { float4(lines.color.rgb, lines.color.a * (now - before) / (1.0 - lines.color.a * before)), now };
