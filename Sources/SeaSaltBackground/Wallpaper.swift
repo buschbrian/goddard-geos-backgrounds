@@ -172,9 +172,14 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         draw()
     }
 
+    /// Names still fade for a moment after a visit ends.
+    private var restsFrom: CFTimeInterval = 0
+    private func isStill(at time: CFTimeInterval) -> Bool { engine.isStill && time >= restsFrom }
+
     /// Nothing is drawn while other windows cover the desktop, or while paused.
     @objc func visibilityChanged() {
-        if engine.isStill || !window.occlusionState.contains(.visible) {
+        let isStill = isStill(at: CACurrentMediaTime())
+        if isStill || !window.occlusionState.contains(.visible) {
             link?.invalidate()
             link = nil
         } else if link == nil {
@@ -187,7 +192,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             link.add(to: .main, forMode: .common)
             self.link = link
         }
-        if engine.isStill { draw() }
+        if isStill { draw() }
     }
 
     /// One picture now. A running link shows any change with its next frame.
@@ -202,7 +207,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             guard isReady else { return }
             draw(on: update.drawable, at: update.targetPresentationTimestamp)
             // Paused, the globe moves only for a visit. Then it is still again.
-            if engine.isStill { visibilityChanged() }
+            if isStill(at: update.targetPresentationTimestamp) { visibilityChanged() }
         }
     }
 
@@ -212,11 +217,13 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let moment = engine.advance(to: time)
+        if engine.flight != nil { restsFrom = time + 1 }
+        let moves = isStill(at: time) ? nil : time
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-        events.update(moment, at: engine.isStill ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
-        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: engine.isStill ? nil : time)
+        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
+        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: moves)
         setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting

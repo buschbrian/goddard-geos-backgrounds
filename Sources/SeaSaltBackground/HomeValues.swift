@@ -92,6 +92,7 @@ extension Engine {
     func homeNote(_ moment: Moment, at home: Place) -> PlacesLayer.Note? {
         guard !moment.isWaiting, let window = moment.window else { return nil }
         let id = window.shown(at: moment.phase), cell = GridCell(home), layers = moment.layers
+        homeCell = cell
         let numbers = layers.map { layer in
             let cache = self[layer].home
             cache.prepare(window, at: cell)

@@ -159,9 +159,10 @@ final class Track {
     }
 
     /// The numbers too, so that both are here when the layer is.
-    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
+    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil, home cell: GridCell? = nil) {
         guard let window = shared ?? pending ?? window else { return }
         statistics.prepare(window)
+        if let cell { home.prepare(window, at: cell) }
         let a = window.bracket(at: phase).a
         motions.prepare((-1...2).map { a.advanced(by: $0) }.filter { $0 >= window.oldest && $0 < window.last }.map(window.pair))
     }

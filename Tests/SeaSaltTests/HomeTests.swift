@@ -135,6 +135,17 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+/// So its first picture says the value, not that there is none.
+@MainActor @Test func theNextLayersValuesAreReadBeforeItShows() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder), try store(.dust, in: folder)], show: .salt)
+        _ = engine.homeNote(engine.advance(to: 0), at: home)
+        engine.show = .dust
+        #expect(engine.layers == [.salt])
+        try await read(engine[.dust].home) { engine[.dust].home.values.count == 240 }
+    }
+}
+
 @MainActor @Test func theValueUnderTheNameIsThatOfTheDate() async throws {
     try await inFolder { folder in
         let cell = GridCell(home)

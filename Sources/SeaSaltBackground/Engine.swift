@@ -226,9 +226,12 @@ final class Engine {
         for layer in layers { tracks[layer]!.show(window) }
     }
 
+    /// Read for the next layer before it shows, as its numbers are.
+    var homeCell: GridCell?
+
     private func prepareMotion(of layers: [Species], at phase: Double) {
         let shared = layers.count > 1 ? common(layers) : nil
-        for layer in layers { tracks[layer]!.prepareMotion(at: phase, in: shared) }
+        for layer in layers { tracks[layer]!.prepareMotion(at: phase, in: shared, home: homeCell) }
     }
 
     subscript(species: Species) -> Track { tracks[species]! }
