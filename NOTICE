@@ -6,8 +6,8 @@ parts below, which keep their own terms.
 
 - vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified. Its
   license is vendor/metal-cpp/LICENSE.txt, and metal-cpp-LICENSE.txt in the app.
-- Resources/black-marble-2016.jpg: NASA Earth Observatory images by Joshua
-  Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
+- Resources/black-marble-2016.jpg: NASA's Black Marble, NASA Earth
+  Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
   NASA says its images generally are not subject to copyright in the United
   States, and asks to be acknowledged as the source.
 - Resources/borders-50m.bin: from Natural Earth's 1:50m boundary lines on

@@ -70,7 +70,7 @@ enum About {
             ]),
             ("Credit and sources", [
                 "The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.",
-                "Lights: NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
+                "Lights: NASA's Black Marble, NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
                 "City names, coastlines and country borders: made with Natural Earth, public domain.",
                 "Storms and wildfires: NASA's Earth Observatory Natural Event Tracker (EONET), which lists reports from others. Most are from the Global Disaster Alert and Coordination System (GDACS). Others are from the Joint Typhoon Warning Center (JTWC) and Integrated Reporting of Wildfire Information (IRWIN). The line on screen names the sources of the events for the layer shown.",
                 "Places you type: found by Apple's map service.",

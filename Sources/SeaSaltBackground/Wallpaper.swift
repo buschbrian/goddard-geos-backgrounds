@@ -165,6 +165,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         showsPanels = visible
         panels.isHidden = !visible
         labels.isHidden = !visible
+        events.showsPanels = visible
         draw()
     }
 
