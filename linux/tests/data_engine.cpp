@@ -380,6 +380,95 @@ private slots:
         QVERIFY(restart(engine, 20).window == next && both(next));
     }
 
+    /// At every speed the last picture before a gap is gone by the time the date reaches the missing field.
+    void noPictureStandsUnderAnotherDate() {
+        const QTemporaryDir folder;
+        const auto salt = filled(Species::Salt, folder.path()), whole = filled(Species::Dust, folder.path());
+        const ModelStep gap = plain.oldest().advanced(100);
+        QVERIFY(QFile::remove(whole->file({gap, {}})));
+        const auto dust = std::make_shared<FieldStore>(Species::Dust, whole->folder);
+        for (const auto &[show, speed] : {std::pair(Show::Together, 2.0), {Show::Dust, 2}, {Show::Dust, 8}}) {
+            Engine engine({salt, dust}, show);
+            engine.secondsPerDay = speed;
+            engine.seek(96.0 / 239);
+            double time = 0, seen = 0, after = 0;
+            Moment last = engine.advance(0);
+            while (engine.phase() * 239 < 106) {
+                time += 1.0 / 60;
+                const Moment m = engine.advance(time);
+                const auto now = plain.bracket(m.phase);
+                if (m.pair) QVERIFY(m.pair->a == now.a && std::abs(m.pair->mix - now.mix) < 1e-9);
+                else QCOMPARE(m.saltOpacity, 0.0);
+                QVERIFY2(std::abs(m.saltOpacity - last.saltOpacity) < 0.25, "no jump");
+                if (now.a == gap || now.b == gap) QVERIFY(!m.pair);
+                if (now.b < gap) seen = std::max(seen, m.saltOpacity);
+                if (now.a > gap) after = m.saltOpacity;
+                last = m;
+            }
+            QVERIFY(seen > 0.99 && after > 0.3);
+            // Exactly at its own time a field beside the gap needs no other.
+            for (const int near : {99, 101}) {
+                engine.seek(near / 239.0);
+                const Moment m = engine.advance(time + 1000);
+                QVERIFY(m.pair && m.saltOpacity == 1 && plain.oldest().distance(m.pair->mix < 0.5 ? m.pair->a : m.pair->b) == near);
+                QVERIFY(std::min(m.pair->mix, 1 - m.pair->mix) < 1e-6);
+            }
+        }
+    }
+
+    /// Most fields do not fall on a whole number when their place in the loop is worked out, and a still shows each one in full.
+    void aStillBesideAGapShowsItsField() {
+        const QTemporaryDir folder;
+        std::vector<int> some;
+        for (const int i : range(0, 239)) if (i < 40 || i >= 200 || i % 2) some.push_back(i - 239);
+        Engine engine({stored(Species::Salt, folder.path(), some)});
+        for (int k = 41; k < 199; k += 2) {
+            engine.seek(k / 239.0);
+            const Moment m = engine.advance(k * 100);
+            QVERIFY2(m.pair && m.saltOpacity == 1, qPrintable(QString::number(k)));
+        }
+    }
+
+    /// A forecast whose first field is damaged does not carry on from the analysis.
+    void aDamagedJoinLeavesTheForecastOut() {
+        const QTemporaryDir folder;
+        const auto store = filled(Species::Salt, folder.path());
+        save(run, *store, step);
+        QFile first(store->file({step.advanced(1), run}));
+        QVERIFY(first.open(QIODevice::WriteOnly) && first.write(QByteArray(FieldStore::fileSize, char(0xFF))) == FieldStore::fileSize);
+        first.close();
+        QVERIFY(!Engine({std::make_shared<FieldStore>(Species::Salt, store->folder)}, Show::Salt, true).window()->run);
+    }
+
+    /// What the forecast says must not change a picture of the past.
+    void aForecastLeavesTheAnalysisAlone() {
+        const QTemporaryDir folder;
+        const auto store = filled(Species::Salt, folder.path());
+        save(run, *store, step);
+        Engine engine({store}, Show::Salt, true);
+        QVERIFY(engine.window()->run == run);
+        engine.seek(238.5 / 279);
+        const Moment past = engine.advance(0);
+        QVERIFY(past.path->before && past.path->across && !past.path->after);
+        engine.seek(239.5 / 279);
+        QVERIFY(engine.advance(100).path->after);
+    }
+
+    /// One layer two fields ahead and the other one: the day both have is shown, not the day they started from.
+    void twoLayersMoveToTheNewestDayBothHave() {
+        const QTemporaryDir folder;
+        const auto salt = filled(Species::Salt, folder.path()), dust = filled(Species::Dust, folder.path());
+        Engine engine({salt, dust}, Show::Together);
+        // Neither offers the day that both have.
+        for (const int k : {1, 3}) salt->save(flat(0), step.advanced(k));
+        for (const int k : {1, 2}) dust->save(flat(0), step.advanced(k));
+        engine.offer({step.advanced(3), {}}, Species::Salt);
+        engine.offer({step.advanced(2), {}}, Species::Dust);
+        engine.seek(0.9999);
+        for (int i = 0; i <= 60; ++i) engine.advance(i / 30.0);
+        for (const Species s : {Species::Salt, Species::Dust}) QVERIFY(engine[s].window()->newest == step.advanced(1));
+    }
+
     void aFieldMissingFromOneLayerHidesBoth() {
         const QTemporaryDir folder;
         const auto salt = filled(Species::Salt, folder.path()), whole = filled(Species::Dust, folder.path());

@@ -15,7 +15,8 @@ class FieldStore {
 public:
     static constexpr qint64 fileSize = qint64(SALT_CELLS) * 2;
     /// The folder is made if it is not there. Throws std::runtime_error if that fails.
-    FieldStore(Species, const QString &folder);
+    /// Read only is for pictures of someone's own folder: nothing in it is made, changed or deleted.
+    FieldStore(Species, const QString &folder, bool isReadOnly = false);
     ~FieldStore();
     /// $XDG_DATA_HOME/goddard-geos-backgrounds/<folderName>
     static QString defaultFolder(Species);
@@ -24,7 +25,15 @@ public:
     const QString folder;
     const QSet<ModelStep> &available() const;
     bool has(const FieldID &) const;
-    Halves field(const FieldID &) const;         // null if it is not here
+    /// Null if it is not here. One that is gone or damaged is given up, so that it is downloaded again.
+    Halves field(const FieldID &) const;
+    /// Looks at the file again after something else could not read it, and gives the field up if it is gone or damaged, though it may still be open here.
+    void recheck(const FieldID &);
+    /// The stored fields of a window, its forecast included, and a number that changes as more arrive.
+    std::vector<FieldID> stored(const FieldWindow &) const;
+    qsizetype countIn(const FieldWindow &) const;
+    /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.
+    void ignoreAfter(const ModelStep &newest);
     QString file(const FieldID &) const;
     FieldStore *forecast(const ForecastRun &) const;
     FieldWindow withForecast(const FieldWindow &) const;
@@ -42,8 +51,8 @@ public:
     qint64 bytesOnDisk() const;                  // forecasts included
 
     static std::optional<ModelStep> step(const QString &fileName, int offset = ModelStep::seconds / 2);
-    /// Memory-mapped. Null unless it is a whole field. Any thread may call it.
-    static Halves read(const QString &path);
+    /// Memory-mapped. Null unless it is a whole field with values the layer can have. Any thread may call it.
+    static Halves read(const QString &path, Species);
 
 private:
     struct Private;

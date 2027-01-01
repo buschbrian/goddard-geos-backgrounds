@@ -13,6 +13,12 @@ public:
     int revision() const;
     void prepare(const FieldWindow &);
     void computeNow(const FieldWindow &);                   // for stills
+    /// Nothing for a field that is gone or damaged. Any thread may call it.
+    static std::optional<SaltStats> compute(const QString &file, Species);
+
+signals:
+    /// Everything asked for is worked out, as a paused picture draws no more frames of its own.
+    void finished();
 
 private:
     struct Private;

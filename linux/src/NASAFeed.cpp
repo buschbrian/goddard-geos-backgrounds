@@ -8,6 +8,8 @@
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <QTimer>
+#include <QtEndian>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -92,6 +94,22 @@ static QByteArray values(const QString &variable, const QByteArray &reply, int r
     return {};
 }
 
+/// The same row asked for alone. It must be one row, at its own time.
+static QByteArray oneRow(const QString &variable, const ModelStep &step, const QByteArray &reply) {
+    static const QByteArray mark = "\nData:\n";
+    constexpr qsizetype size = SALT_COLUMNS * 4, time = 8 + size, latitude = time + 16, across = latitude + 16;
+    const qsizetype start = reply.indexOf(mark) + mark.size();
+    if (start < mark.size() || reply.size() < start + across + 8 + SALT_COLUMNS * 8
+        || !reply.first(start).contains(u" %1[time = 1][lat = 1][lon = %2]"_s.arg(variable).arg(SALT_COLUMNS).toLatin1())) return {};
+    const char *data = reply.constData() + start;
+    // Each list is its length twice, then its values.
+    const auto holds = [&](qsizetype at, quint32 count) { return qFromBigEndian<quint32>(data + at) == count && qFromBigEndian<quint32>(data + at + 4) == count; };
+    const auto number = [&](qsizetype at, int i) { return std::bit_cast<double>(qFromBigEndian<quint64>(data + at + 8 + i * 8)); };
+    if (!holds(0, SALT_COLUMNS) || !holds(time, 1) || !holds(latitude, 1) || !holds(across, SALT_COLUMNS) || number(latitude, 0) != 0) return {};
+    for (int i = 0; i < SALT_COLUMNS; ++i) if (!(std::abs(number(across, i) - (-180 + 0.3125 * i)) < 1e-6)) return {};
+    return std::abs(number(time, 0) - step.serverDays()) < 0.001 ? reply.sliced(start + 8, size) : QByteArray();
+}
+
 /// The server wants its brackets percent-encoded.
 static QString encoded(const QString &query) { return QString::fromLatin1(QUrl::toPercentEncoding(query, ",:")); }
 
@@ -108,7 +126,7 @@ Task<QByteArray> NASAFeed::field(ModelStep step, Species species, Catalog catalo
     const QByteArray reply = co_await get(query, 90);
     const QByteArray field = co_await inBackground([=] { return decode(reply, species, step); });
     const QByteArray analysis = co_await strip;
-    const QByteArray mine = values(variable, reply, equator), theirs = values(variable, analysis, 0);
+    const QByteArray mine = values(variable, reply, equator), theirs = oneRow(variable, step, analysis);
     if (mine.isEmpty() || mine != theirs) throw FeedError(FeedError::BadReply, step.label() + u" is not the analysis yet in NASA's combined series"_s);
     co_return field;
 }
@@ -183,6 +201,8 @@ Task<QByteArray> NASAFeed::fetch(QString address, int timeout, qint64 largest) {
 
     if (isTooLong) throw FeedError(FeedError::BadReply, u"The reply is too long"_s);
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    // NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
+    if (status == 404) co_return reply->readAll();
     if (status != 0 && status != 200) throw FeedError(FeedError::BadReply, u"The server returned an error"_s);
     if (reply->error() != QNetworkReply::NoError) throw NetworkError(kind(reply->error()), reply->errorString());
     co_return reply->readAll();

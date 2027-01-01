@@ -1,5 +1,6 @@
 // Decoding, files, statistics and movement.
 #include "data_help.h"
+#include <QDirIterator>
 #include <QThreadPool>
 #include <cmath>
 #include <limits>
@@ -57,6 +58,105 @@ private slots:
         QVERIFY(refused(Species::Carbon, whole.first(whole.size() * 3 / 4)));
     }
 
+    /// A turned, shifted or cut grid would put every value somewhere else on the globe.
+    void refusesAnyOtherGridOrTime() {
+        const auto fails = [](const QStringList &names, Species s, int bad, bool isLongitude, const std::function<void(std::vector<double> &)> &bend) {
+            return refused(s, reply(names, step.serverDays(), [](int, int) { return 0.1f; }, -1, 0,
+                                    [&](int part, bool across, std::vector<double> &places) { if (part == bad && across == isLongitude) bend(places); }));
+        };
+        for (const bool isLongitude : {false, true}) {
+            QVERIFY(fails(parts(Species::Salt), Species::Salt, 0, isLongitude, [](auto &p) { std::ranges::reverse(p); }));
+            QVERIFY(fails(parts(Species::Salt), Species::Salt, 0, isLongitude, [](auto &p) { for (double &v : p) v += 0.125; }));
+            QVERIFY(fails(parts(Species::Salt), Species::Salt, 0, isLongitude, [](auto &p) { p[300] = std::nan(""); }));
+            for (const int part : {0, 1, 2}) QVERIFY(fails(parts(Species::Carbon), Species::Carbon, part, isLongitude, [](auto &p) { std::ranges::reverse(p); }));
+        }
+        QVERIFY(refused(Species::Salt, sent(Species::Salt).chopped(1)));
+    }
+
+    /// Right size, wrong contents, or gone since the program started. Never drawn, counted or kept as present.
+    void aDamagedFieldIsGivenUp() {
+        const QTemporaryDir folder;
+        const auto store = std::make_shared<FieldStore>(Species::Salt, folder.path());
+        for (const int k : range(-30, 0)) store->save(flat(0.1f), step.advanced(k));
+        const auto write = [&](const ModelStep &s, const QByteArray &data) {
+            QFile file(store->file({s, {}}));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(data) == data.size());
+        };
+        int k = 0;
+        for (const quint16 bits : {0x7E00, 0x7C00, 0x8400, 0xFC00, 0x7BFF, 0x5640}) {
+            const ModelStep bad = step.advanced(-k++);
+            QByteArray data = flat(0.1f);
+            memcpy(data.data() + 4000, &bits, 2);
+            write(bad, data);
+            QVERIFY(store->available().contains(bad) && !StatsCache::compute(store->file({bad, {}}), Species::Salt));
+            QVERIFY(!store->field({bad, {}}) && !store->available().contains(bad));
+        }
+        const ModelStep gone = step.advanced(-9), late = step.advanced(-20);
+        QFile::remove(store->file({gone, {}}));
+        QVERIFY(!store->field({gone, {}}) && !store->available().contains(gone));
+        QVERIFY(store->field({late, {}}));
+        // Damaged while it is still open here.
+        QFile::remove(store->file({late, {}}));
+        write(late, QByteArray(FieldStore::fileSize, char(0xFF)));
+        QVERIFY(store->field({late, {}}));
+        store->recheck({late, {}});
+        QVERIFY(!store->field({late, {}}) && !store->available().contains(late));
+        // Downloaded again, it is used again.
+        store->save(flat(0.3f), step);
+        QVERIFY(std::abs(value(store->field({step, {}}).get(), 0) - 0.3f) < 1e-3f);
+        store->save(flat(0.2f), step);
+        QVERIFY2(std::abs(value(store->field({step, {}}).get(), 0) - 0.2f) < 1e-3f, "not the one from before");
+        // The numbers give it up too, and say so when they are done.
+        write(step.advanced(-12), QByteArray(FieldStore::fileSize, char(0xFF)));
+        StatsCache stats(*store);
+        int finished = 0;
+        QObject::connect(&stats, &StatsCache::finished, [&] { ++finished; });
+        stats.prepare({step, {}});
+        QTRY_COMPARE(finished, 1);
+        QVERIFY(stats.values().size() == store->available().size() && !store->available().contains(step.advanced(-12)));
+    }
+
+    /// A saved picture of someone's own folder leaves the folder as it was.
+    void aReadOnlyFolderIsLeftAlone() {
+        const QTemporaryDir folder;
+        const QString path = folder.filePath(u"fields"_s);
+        FieldStore(Species::Salt, folder.filePath(u"none"_s), true);
+        QVERIFY(!QFile::exists(folder.filePath(u"none"_s)));
+        {
+            FieldStore store(Species::Salt, path);
+            for (const int k : {-400, 0}) store.save(flat(0.1f), step.advanced(k));
+            for (const int i : {0, 8, 16}) store.forecast(ForecastRun::dayOf(step.advanced(i)))->save(flat(0), step.advanced(i));
+            QFile part(path + u"/20261215_1330.f16.AbCdEf"_s);
+            QVERIFY(part.open(QIODevice::WriteOnly) && part.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFileDevice::FileModificationTime));
+        }
+        const auto list = [&] {
+            QStringList all;
+            for (QDirIterator i(path, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); i.hasNext();) all << i.next();
+            all.sort();
+            return all;
+        };
+        const QStringList before = list();
+        FieldStore store(Species::Salt, path, true);
+        QCOMPARE(store.available().size(), 2);
+        store.markShown();
+        store.lastShown();
+        store.prune(step);
+        store.pruneForecasts(FieldWindow{step, ForecastRun::dayOf(step.advanced(16))});
+        store.pruneForecasts(std::vector<ForecastRun>{});
+        store.forecast(ForecastRun::dayOf(step.advanced(80)));
+        QCOMPARE(list(), before);
+    }
+
+    void aSmallValueNeverReadsAsNothing() {
+        using namespace species;
+        QCOMPARE(here(Species::Rain, 0.04f), u"0.04"_s); QCOMPARE(here(Species::Rain, 0.004f), u"<0.01"_s);
+        QCOMPARE(here(Species::Rain, 0), u"0.00"_s); QCOMPARE(here(Species::Rain, 12.34f), u"12.3"_s);
+        QCOMPARE(here(Species::Salt, 0.0004f), u"<0.001"_s); QCOMPARE(here(Species::Salt, 0.0123f), u"0.012"_s); QCOMPARE(here(Species::Vapor, 8.25f), u"8.2"_s);
+        // Not finer than half precision.
+        QCOMPARE(peak(Species::Dust, 0.4567f), u"0.457"_s); QCOMPARE(peak(Species::Dust, 4.103f), u"4.10"_s);
+        QCOMPARE(peak(Species::Rain, 46.25f), u"46.2"_s); QCOMPARE(peak(Species::Rain, 130.125f), u"130"_s);
+    }
+
     void eachLayerHasItsOwnLimit() {
         QVERIFY(std::abs(value(NASAFeed::decode(sent(Species::Vapor, 7, 83.77f), Species::Vapor, own(Species::Vapor)), 7) - 83.77f) <= 0.032f);
         QVERIFY(refused(Species::Vapor, sent(Species::Vapor, 7, 121)) && refused(Species::Salt, sent(Species::Salt, 7, 51)));
@@ -83,14 +183,14 @@ private slots:
 
     void leftoverPartsOfFilesAreCleared() {
         const QTemporaryDir folder;
-        for (const auto &[name, age] : {std::pair(u"20261215_1330.f16.AbCdEf"_s, 7200), {u"20261215_1330.f16.GhIjKl"_s, 10}, {u"20261215_1330.f16.sb-ad16a09f"_s, 7200}, {u"notes.txt"_s, 7200}}) {
+        for (const auto &[name, age] : {std::pair(u"20261215_1330.f16.AbCdEf"_s, 7200), {u"20261215_1330.f16.GhIjKl"_s, 10}, {u"20261215_1330.f16.sb-ad16a09f"_s, 7200}, {u"notes.txt"_s, 7200}, {u"notes.f16.AbCdEf"_s, 7200}, {u"20261215_1330.f16.old-copy"_s, 7200}}) {
             QFile file(folder.filePath(name));
             QVERIFY(file.open(QIODevice::WriteOnly) && file.setFileTime(QDateTime::currentDateTime().addSecs(-age), QFileDevice::FileModificationTime));
         }
         FieldStore store(Species::Salt, folder.path());
-        QCOMPARE(QDir(folder.path()).entryList(QDir::Files), (QStringList{u"20261215_1330.f16.GhIjKl"_s, u"notes.txt"_s}));
+        QCOMPARE(QDir(folder.path()).entryList(QDir::Files), (QStringList{u"20261215_1330.f16.GhIjKl"_s, u"20261215_1330.f16.old-copy"_s, u"notes.f16.AbCdEf"_s, u"notes.txt"_s}));
         store.save(flat(0.1f), step);
-        QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 3);
+        QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 5);
         QCOMPARE(store.bytesOnDisk(), FieldStore::fileSize);
         // A cut file is not a field.
         QFile cut(folder.filePath(u"20261215_1630.f16"_s));

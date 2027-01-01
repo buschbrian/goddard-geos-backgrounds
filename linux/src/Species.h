@@ -36,7 +36,10 @@ QString shareUnit(Species);
 /// Rounded as the Mac app and C do, an exact half to the even digit. Qt's own rounds it up.
 QString fixed(double, int decimals);
 QString mean(Species, float);
+/// Not finer than half precision, in which the fields are kept: steps of 0.001 from 1, and of an eighth from 128.
 QString peak(Species, float);
+/// One place's value, often far below the strongest. What would round to nothing says so.
+QString here(Species, float);
 float accent(Species);
 QColor color(Species, float position, float alpha, SaltStyle);
 std::vector<float> ticks(Species);

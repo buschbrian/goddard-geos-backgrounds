@@ -1,8 +1,10 @@
 #pragma once
 // Port of Cities.swift without its dialog: how many cities to show, and one a person adds to those on the globe.
+#include "SaltCore.h"
 #include <QRegularExpression>
 #include <QString>
 #include <QVariant>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -14,6 +16,24 @@ struct Place {
     /// At most one of a person's own cities. Its name has its own color and comes before every other.
     bool isHome = false;
     bool operator==(const Place &) const = default;
+    /// The same city, whether it is the home or not.
+    bool isSame(const std::optional<Place> &other) const;
+};
+
+inline bool Place::isSame(const std::optional<Place> &other) const {
+    return other && name == other->name && latitude == other->latitude && longitude == other->longitude;
+}
+
+/// The one cell of the model's grid that holds a place. A value stands at the middle of its cell, as the shader draws it:
+/// column 0 at 180W, 0.3125° apart and around the date line, and row 0 at 90S, 0.25° apart. The rows at the poles are half as tall.
+struct GridCell {
+    int column = 0, row = 0;
+    static GridCell of(double latitude, double longitude) {
+        const int east = int(std::floor((longitude + 180) / 0.3125 + 0.5));
+        return {(east % SALT_COLUMNS + SALT_COLUMNS) % SALT_COLUMNS, std::clamp(int(std::floor((latitude + 90) / 0.25 + 0.5)), 0, SALT_ROWS - 1)};
+    }
+    static GridCell of(const Place &p) { return of(p.latitude, p.longitude); }
+    bool operator==(const GridCell &) const = default;
 };
 
 /// How many cities there are to show. Each choice adds to the one before it, and names still give way where they would meet.

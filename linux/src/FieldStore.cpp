@@ -2,6 +2,7 @@
 #include "Track.h"
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QTimeZone>
@@ -24,7 +25,11 @@ struct FieldStore::Private {
     QSet<ModelStep> available;
     std::map<ForecastRun, std::unique_ptr<FieldStore>> forecasts;
     std::deque<std::pair<ModelStep, Halves>> open;
+    /// Runs whose first field has been read and is good.
+    QSet<ForecastRun> joined;
+    bool isReadOnly;
 
+    void close(const ModelStep &step) { std::erase_if(open, [&](const auto &known) { return known.first == step; }); }
     QString runsFolder() const { return folder + u"/forecast"_s; }
     QString folderOf(const ForecastRun &run) const { return runsFolder() + u'/' + run.name(); }
     /// Newest first.
@@ -42,14 +47,16 @@ struct FieldStore::Private {
     }
 };
 
-FieldStore::FieldStore(Species s, const QString &path) : species(s), folder(path), d(new Private{s, path, {}, {}, {}}) {
-    if (!QDir().mkpath(path)) throw std::runtime_error("The folder for " + species::name(s).toLower().toStdString() + " could not be made");
+FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : species(s), folder(path), d(new Private{s, path, {}, {}, {}, {}, isReadOnly}) {
+    if (!isReadOnly && !QDir().mkpath(path)) throw std::runtime_error("The folder for " + species::name(s).toLower().toStdString() + " could not be made");
+    // Only the names that QTemporaryFile and the Mac app give.
+    static const QRegularExpression part(u"^\\d{8}_\\d{4}\\.f16\\.([A-Za-z0-9]{6}|sb-.*)$"_s);
     const QDateTime old = QDateTime::currentDateTimeUtc().addSecs(-3600);
     for (const QFileInfo &file : QDir(path).entryInfoList(QDir::Files)) {
         const QString name = file.fileName();
         // What was being saved when the program was stopped. Another copy of it may be saving one from just now.
-        if (name.contains(u".f16."_s)) {
-            if (file.lastModified() < old) QFile::remove(file.filePath());
+        if (part.match(name).hasMatch()) {
+            if (!isReadOnly && !file.isSymLink() && file.lastModified() < old) QFile::remove(file.filePath());
             continue;
         }
         const auto step = FieldStore::step(name, species::timeOffset(s));
@@ -68,7 +75,7 @@ const QSet<ModelStep> &FieldStore::available() const { return d->available; }
 FieldStore *FieldStore::forecast(const ForecastRun &run) const {
     if (const auto known = d->forecasts.find(run); known != d->forecasts.end()) return known->second.get();
     try {
-        return (d->forecasts[run] = std::make_unique<FieldStore>(species, d->folderOf(run))).get();
+        return (d->forecasts[run] = std::make_unique<FieldStore>(species, d->folderOf(run), d->isReadOnly)).get();
     } catch (const std::runtime_error &) {
         d->forecasts.erase(run);
         return nullptr;
@@ -92,21 +99,44 @@ Halves FieldStore::field(const FieldID &id) const {
     const auto known = std::ranges::find(d->open, id.step, &std::pair<ModelStep, Halves>::first);
     if (known != d->open.end()) return known->second;
     if (!d->available.contains(id.step)) return nullptr;
-    Halves data = read(file(id));
-    if (!data) return nullptr;
+    Halves data = read(file(id), species);
+    if (!data) {
+        d->available.remove(id.step);
+        return nullptr;
+    }
     d->open.emplace_back(id.step, data);
     if (d->open.size() > 6) d->open.pop_front();
     return data;
 }
 
-Halves FieldStore::read(const QString &path) {
+void FieldStore::recheck(const FieldID &id) {
+    if (FieldStore *holder = id.run ? forecast(*id.run) : this) {
+        holder->d->close(id.step);
+        holder->field({id.step, {}});
+    }
+}
+
+std::vector<FieldID> FieldStore::stored(const FieldWindow &window) const {
+    std::vector<FieldID> all;
+    for (ModelStep s = window.oldest(); s <= window.last(); s = s.advanced(1)) if (has(window.id(s))) all.push_back(window.id(s));
+    return all;
+}
+qsizetype FieldStore::countIn(const FieldWindow &window) const {
+    const FieldStore *run = window.run ? forecast(*window.run) : nullptr;
+    return d->available.size() + (run ? run->available().size() : 0);
+}
+
+void FieldStore::ignoreAfter(const ModelStep &newest) { d->available.removeIf([&](const ModelStep &s) { return s > newest; }); }
+
+Halves FieldStore::read(const QString &path, Species species) {
     const int file = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
     if (file < 0) return nullptr;
     struct stat info;
     void *bytes = fstat(file, &info) == 0 && info.st_size == fileSize ? mmap(nullptr, size_t(fileSize), PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
     ::close(file);
     if (bytes == MAP_FAILED) return nullptr;
-    return Halves(static_cast<const uint16_t *>(bytes), [](const uint16_t *p) { munmap(const_cast<uint16_t *>(p), size_t(fileSize)); });
+    const Halves field(static_cast<const uint16_t *>(bytes), [](const uint16_t *p) { munmap(const_cast<uint16_t *>(p), size_t(fileSize)); });
+    return salt_field_is_valid(species::core(species), field.get()) ? field : nullptr;
 }
 
 /// The window with the newest run that carries on from it. Without one that meets the analysis, there is no forecast.
@@ -122,14 +152,17 @@ std::vector<ForecastRun> FieldStore::runs(const ModelStep &newest) const {
     std::erase_if(all, [&](const ForecastRun &run) {
         const FieldWindow window{newest, run};
         const auto fields = window.forecast();
-        return run.first > newest.advanced(1) || !has(window.id(newest)) || !has(fields[0])
-            || std::ranges::count_if(fields, [&](const FieldID &id) { return !has(id); }) > Track::holesAllowed;
+        if (run.first > newest.advanced(1) || !has(window.id(newest)) || !has(fields[0])
+            || std::ranges::count_if(fields, [&](const FieldID &id) { return !has(id); }) > Track::holesAllowed) return true;
+        if (!d->joined.contains(run) && field(fields[0])) d->joined.insert(run);
+        return !d->joined.contains(run);
     });
     return all;
 }
 
 /// Clears runs older than the one shown, runs that end too soon to be shown again, and hours that have an analysis.
 void FieldStore::pruneForecasts(const FieldWindow &window) {
+    if (d->isReadOnly) return;
     for (const ForecastRun &run : d->runs()) {
         if (run < window.run.value_or(run) || run.first < window.newest.advanced(-FieldWindow::forecastCount)) {
             d->removeRun(run);
@@ -141,6 +174,7 @@ void FieldStore::pruneForecasts(const FieldWindow &window) {
 
 /// While the loop cannot restart, only the runs in use and the two newest stay. Two, because a layer shown beside this one may be a run behind.
 void FieldStore::pruneForecasts(const std::vector<ForecastRun> &used) {
+    if (d->isReadOnly) return;
     const auto all = d->runs();
     for (size_t i = 2; i < all.size(); ++i) {
         if (std::ranges::find(used, all[i]) == used.end()) d->removeRun(all[i]);
@@ -169,6 +203,7 @@ void FieldStore::save(const QByteArray &field, const ModelStep &step) {
     }
     part.setAutoRemove(false);
     d->available.insert(step);
+    d->close(step);
 }
 
 /// When this layer was last on screen. One without the mark yet counts from now.
@@ -181,6 +216,7 @@ QDateTime FieldStore::lastShown() const {
 /// Chosen at some time, even if nothing of it is here yet.
 bool FieldStore::wasShown() const { return QFileInfo::exists(folder + shownMark); }
 void FieldStore::markShown() {
+    if (d->isReadOnly) return;
     // Written anew, so that its date changes.
     QFile mark(folder + shownMark);
     if (mark.open(QIODevice::WriteOnly)) mark.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
@@ -201,6 +237,7 @@ std::vector<ModelStep> FieldStore::missing(const FieldWindow &window) const {
 }
 
 void FieldStore::prune(const ModelStep &before, const std::optional<FieldWindow> &shown) {
+    if (d->isReadOnly) return;
     d->available.removeIf([&](const ModelStep &old) {
         if (old >= before || (shown && old >= shown->oldest() && old <= shown->newest)) return false;
         QFile::remove(folder + u'/' + old.fileName());

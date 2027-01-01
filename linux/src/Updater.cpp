@@ -390,9 +390,11 @@ Task<bool> Updater::Private::update(std::vector<Species> layers, bool isShown, s
         std::exception_ptr problem;
         try {
             const Catalog catalog = co_await feed.catalog(species);
-            // NASA's catalog can step back, as its servers do not all change at once. What is here stays.
+            // NASA's catalog can step back, as its servers do not all change at once. Whole days that are here stay.
+            // A lone field from later cannot be the end of anything, because what lies between is not on the server.
             FieldWindow window{catalog.newest(), {}};
-            for (const auto &w : {track->window(), track->pending()}) if (w && w->newest > window.newest) window.newest = w->newest;
+            for (const auto &w : {track->window(), track->pending()}) if (w && track->isNearlyWhole(*w) && w->newest > window.newest) window.newest = w->newest;
+            track->store->ignoreAfter(std::max(window.newest, catalog.newest().advanced(8)));
             track->load(window, catalog, q->now());
             // With nothing worth showing yet, switch now and fill in as fields arrive.
             if (!track->window() || track->holes(*track->window()) > Track::holesAllowed) engine.offer(window, species);

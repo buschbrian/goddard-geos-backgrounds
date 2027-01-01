@@ -1,5 +1,6 @@
 #pragma once
 // Port of Track.swift: one layer's fields, statistics and motion, and the 30 days it shows.
+#include "HomeValues.h"
 #include "MotionCache.h"
 #include "StatsCache.h"
 #include <QHash>
@@ -12,6 +13,8 @@ public:
 
     const std::shared_ptr<FieldStore> store;
     StatsCache statistics;
+    /// The home city's own values.
+    HomeCache home;
     MotionCache motions;
 
     Species species() const { return store->species; }
@@ -31,6 +34,7 @@ public:
     static constexpr int holesAllowed = 4;
     /// Fields that are not here and may still come.
     int holes(const FieldWindow &) const;
+    bool isNearlyWhole(const FieldWindow &w) const { return holes(w) <= holesAllowed; }
     /// Nobody is waiting for this field.
     bool willNotCome(const ModelStep &s) const { return failed.contains(s) || isGone({s, {}}); }
 
@@ -64,7 +68,7 @@ public:
     /// Beside another layer it may have moved to days it has not loaded, or left out its own forecast.
     void leaveOther();
     /// The numbers too, so that both are here when the layer is.
-    void prepareMotion(double phase, const std::optional<FieldWindow> &shared = {});
+    void prepareMotion(double phase, const std::optional<FieldWindow> &shared = {}, const std::optional<GridCell> &cell = {});
 
 private:
     struct Refusal { int count; QDateTime again; };
@@ -72,7 +76,6 @@ private:
 
     int missing() const;
     bool isGone(const FieldID &) const;
-    bool isNearlyWhole(const FieldWindow &w) const { return holes(w) <= holesAllowed; }
     FieldWindow complete(const FieldWindow &) const;
 
     std::optional<FieldWindow> shown, waiting;

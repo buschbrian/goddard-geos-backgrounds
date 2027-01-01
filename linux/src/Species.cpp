@@ -112,7 +112,11 @@ QString fixed(double value, int decimals) {
     return QString::fromLatin1(text, end - text);
 }
 QString mean(Species s, float value) { return fixed(value, s == Species::Vapor ? 2 : s == Species::Rain ? 3 : 4); }
-QString peak(Species s, float value) { return fixed(value, s == Species::Vapor || s == Species::Rain ? 1 : 3); }
+QString peak(Species s, float value) { return fixed(value, s == Species::Vapor || s == Species::Rain ? (value < 100 ? 1 : 0) : value < 1 ? 3 : 2); }
+QString here(Species s, float value) {
+    if (s != Species::Vapor && value > 0 && value < (s == Species::Rain ? 0.01f : 0.001f)) return s == Species::Rain ? u"<0.01"_s : u"<0.001"_s;
+    return s == Species::Rain && value < 10 ? fixed(value, 2) : peak(s, value);
+}
 /// Where on its scale a layer takes the color of its name and numbers. Rain is seldom near its top, so those match the blue on the globe.
 float accent(Species s) { return s == Species::Rain ? 0.55f : 0.85f; }
 /// The layer's own scale color, for lines and marks.

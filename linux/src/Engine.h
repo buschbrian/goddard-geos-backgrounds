@@ -1,6 +1,7 @@
 #pragma once
 // Port of Engine.swift, and the only door to the data for everything that draws.
 // Everything here runs on the main thread. Field and motion bytes are shared, so a renderer may keep them while it draws.
+#include "Flight.h"
 #include "ModelStep.h"
 #include "Species.h"
 #include <QObject>
@@ -27,6 +28,8 @@ struct Moment {
     std::optional<FieldWindow> window;
     std::optional<QString> label;
     double longitude = 0;
+    /// During a visit to a city. The longitude is then that of the visit.
+    std::optional<Flight::View> view;
     double saltOpacity = 0;
     std::optional<FieldWindow::Bracket> pair;
     std::optional<Path> path;
@@ -49,6 +52,22 @@ public:
     double secondsPerDay = 8;
     bool paused = false;
     bool turnsGlobe = true;             // off keeps the globe still while the data goes on
+    /// Nothing changes until something is chosen.
+    bool isStill() const;
+    /// Read for the next layer before it shows, as its numbers are.
+    std::optional<GridCell> homeCell;
+
+    const std::optional<Flight> &flight() const;
+    /// Where the globe is going or staying, or will go next.
+    std::optional<Place> destination() const;
+    /// Chosen again, it goes back early. From one city to another it goes by way of the whole globe.
+    void fly(const Place &);
+    void flyBack();
+    /// For a still: this much of the way there, and no further.
+    void flyTo(const Place &, double along);
+    /// For reduced motion: a fade in place of a flight.
+    void setCutsFlights(bool);
+    bool cutsFlights() const;
     double secondsPerTurn() const;      // the analysis from its first field to its last, and one turn of the globe
 
     Show show() const;
@@ -78,6 +97,10 @@ public:
 
     FieldStore &store(Species);
     StatsCache &statistics(Species);
+
+signals:
+    /// A layer's numbers are worked out, or the values at home are here. A paused picture draws no more frames of its own.
+    void arrived();
 
 private:
     struct Private;

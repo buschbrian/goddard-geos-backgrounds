@@ -82,7 +82,7 @@ struct FakeNASA {
         QStringList names;
         for (auto all = variable.globalMatch(address); all.hasNext();) names += all.next().captured(1);
         const QByteArray other = fault(k, address);
-        co_return other.isEmpty() ? field(names, wanted) : other;
+        co_return !other.isEmpty() ? other : address.contains(u"[360:360]") ? strip(names[0], wanted.serverDays(), 0.1f) : field(names, wanted);
     }
     std::vector<int> sorted() const {
         auto all = asked;
@@ -202,6 +202,54 @@ private slots:
     }
 
     /// Nothing can be saved: stop at once instead of downloading fields to throw away.
+    /// A file named for a day that has not come must not hold up a first load.
+    void aFileFromTheFutureDoesNotStopTheLoad() {
+        for (const int ahead : {6, 8, 9, 9000}) {
+            const QTemporaryDir folder;
+            FakeNASA nasa;
+            const auto store = stored(Species::Salt, folder.path(), {-3, ahead});
+            Engine engine({store});
+            QVERIFY(engine.window()->newest == step.advanced(ahead));
+            Updater updater(engine, nasa.feed());
+            QVERIFY(finish(updater.update()));
+            QVERIFY(engine.window()->newest == step && store->missing({step, {}}).empty() && !engine[Species::Salt].isFilling());
+            QVERIFY2(QFile::exists(store->file({step.advanced(ahead), {}})), "left on disk");
+        }
+    }
+
+    /// NASA's list can fall behind by more than a day. What is here and whole stays on screen.
+    void aCatalogFarBehindChangesNothing() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        nasa.newest = -20;
+        const auto store = filled(Species::Salt, folder.path());
+        Engine engine({store});
+        Updater updater(engine, nasa.feed());
+        finish(updater.update());
+        QVERIFY(engine.window()->newest == step && store->available().size() == 240 && nasa.asked.empty());
+    }
+
+    /// The comparison with the analysis counts only if it is one row, at the same time.
+    void aComparisonOfAnotherKindProvesNothing() {
+        for (const int wrong : {-1, 0, 1, 2, 3}) {
+            const QTemporaryDir folder;
+            FakeNASA nasa;
+            nasa.lacks = u"brexttau"_s;
+            const auto store = stored(Species::Carbon, folder.path(), range(-239, -1));
+            nasa.fault = [wrong](int k, const QString &address) {
+                const QString name = u"ocexttau"_s;
+                const double days = step.advanced(k).serverDays();
+                if (!address.contains(u"[360:360]")) return QByteArray();
+                return wrong == 0 ? strip(name, step.advanced(k - 1).serverDays(), 0.1f) : wrong == 1 ? FakeNASA::field({name}, step.advanced(k))
+                    : wrong == 2 ? strip(name, days, 0.1f, 10) : wrong == 3 ? strip(name, days, 0.1f).chopped(4) : strip(name, days, 0.1f);
+            };
+            Engine engine({store}, Show::Carbon);
+            Updater updater(engine, nasa.feed());
+            QCOMPARE(finish(updater.update()), wrong < 0);
+            QCOMPARE(store->available().contains(step), wrong < 0);
+        }
+    }
+
     void aFailedSaveStopsTheDownload() {
         const QTemporaryDir folder;
         FakeNASA nasa;

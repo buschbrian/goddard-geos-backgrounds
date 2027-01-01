@@ -5,7 +5,7 @@
 using namespace Qt::StringLiterals;
 
 Track::Track(std::shared_ptr<FieldStore> s, bool forecast)
-    : store(std::move(s)), statistics(*store), motions(*store), includesForecast(forecast) {
+    : store(std::move(s)), statistics(*store), home(*store), motions(*store), includesForecast(forecast) {
     if (const auto best = store->bestWindow()) shown = complete(*best);
 }
 
@@ -129,10 +129,11 @@ void Track::leaveOther() {
     if (shown) shown = complete(*shown);
 }
 
-void Track::prepareMotion(double phase, const std::optional<FieldWindow> &shared) {
+void Track::prepareMotion(double phase, const std::optional<FieldWindow> &shared, const std::optional<GridCell> &cell) {
     const auto &window = shared ? shared : waiting ? waiting : shown;
     if (!window) return;
     statistics.prepare(*window);
+    if (cell) home.prepare(*window, *cell);
     const ModelStep a = window->bracket(phase).a;
     std::vector<FieldPair> pairs;
     for (int i = -1; i <= 2; ++i) {

@@ -27,10 +27,19 @@ struct Engine::Private {
     std::optional<std::vector<Species>> wanted;
     /// The forecast on screen is fading out because it was turned off.
     bool leaving = false;
+    std::optional<Flight> flight;
+    bool cutsFlights = false;
+    /// The date in words, made once for each field because it is asked for at every frame.
+    std::optional<std::pair<ModelStep, QString>> dated;
 
-    struct Loaded { FieldWindow window; std::vector<qsizetype> stored; std::vector<std::pair<int, int>> ranges; };
+    struct Loaded { std::vector<Species> layers; FieldWindow window; std::vector<qsizetype> stored; std::vector<std::pair<int, int>> ranges; };
     std::optional<Loaded> loaded;
 
+    void add(Species s, std::shared_ptr<FieldStore> store) {
+        const auto made = tracks[s] = std::make_shared<Track>(std::move(store), includesForecast);
+        connect(&made->statistics, &StatsCache::finished, q, &Engine::arrived);
+        connect(&made->home, &HomeCache::arrived, q, &Engine::arrived);
+    }
     Track &track(Species s) const { return *tracks.at(s); }
     Track &front() const { return track(layers[0]); }
     const std::optional<FieldWindow> &window() const { return front().window(); }
@@ -123,13 +132,13 @@ struct Engine::Private {
         const FieldWindow w = *window();
         std::vector<qsizetype> stored;
         for (const Track *t : shownTracks()) stored.push_back(t->store->available().size());
-        if (loaded && loaded->window == w && loaded->stored == stored) return loaded->ranges;
+        if (loaded && loaded->layers == layers && loaded->window == w && loaded->stored == stored) return loaded->ranges;
         std::vector<std::pair<int, int>> ranges;
         for (int i = 0; i <= w.intervals(); ++i) {
             if (!everyTrack([&](const Track &t) { return t.store->has(w.id(w.oldest().advanced(i))); })) continue;
             if (!ranges.empty() && ranges.back().second == i - 1) ranges.back().second = i; else ranges.emplace_back(i, i);
         }
-        loaded = Loaded{w, stored, ranges};
+        loaded = Loaded{layers, w, stored, ranges};
         // New fields may be the next to play, so their movement is worked out before then.
         prepareMotion(layers, phase);
         return ranges;
@@ -148,13 +157,19 @@ struct Engine::Private {
         }
         if (all.empty()) return {};
         std::ranges::stable_sort(all, [](const FieldWindow &a, const FieldWindow &b) { return a.newest > b.newest; });
+        // One may be a few fields ahead of the other, so this is not always a day that either offers.
+        for (FieldWindow w{all.front().newest, {}}; w.newest >= all.back().newest; w.newest = w.newest.advanced(-1)) {
+            if (std::ranges::all_of(layers, [&](Species s) { return track(s).store->has(w.id(w.newest)) && track(s).isNearlyWhole(w); })) return withForecast(w, layers);
+        }
         const auto shared = std::ranges::find_if(all, [&](const FieldWindow &w) {
             return std::ranges::all_of(offers, [&](const auto &offer) { return std::ranges::find(offer, w) != offer.end(); });
         });
         const auto holes = [&](const FieldWindow &w) {
             return std::accumulate(layers.begin(), layers.end(), 0, [&](int n, Species s) { return n + std::max(track(s).holes(w) - Track::holesAllowed, 0); });
         };
-        FieldWindow best = shared != all.end() ? *shared : std::ranges::min(all, {}, holes);
+        return withForecast(shared != all.end() ? *shared : std::ranges::min(all, {}, holes), layers);
+    }
+    FieldWindow withForecast(FieldWindow best, const std::vector<Species> &layers) const {
         if (!includesForecast) return best;
         for (const ForecastRun &run : track(layers[0]).store->runs(best.newest)) {
             const bool isInAll = std::ranges::all_of(layers, [&](Species s) {
@@ -171,7 +186,7 @@ struct Engine::Private {
     }
     void prepareMotion(const std::vector<Species> &layers, double phase) const {
         const auto shared = layers.size() > 1 ? common(layers) : std::nullopt;
-        for (const Species s : layers) track(s).prepareMotion(phase, shared);
+        for (const Species s : layers) track(s).prepareMotion(phase, shared, q->homeCell);
     }
 
     // The loop
@@ -220,7 +235,12 @@ struct Engine::Private {
             }
             return all;
         };
-        const auto around = pairs(-1, 1), ahead = pairs(2, 4);
+        const auto ahead = pairs(2, 4);
+        auto around = pairs(-1, 1);
+        // A forecast must not bend the path between two analyses.
+        const ModelStep b = a.advanced(1);
+        const bool hasAfter = b < window.last() && b != window.newest;
+        if (b < window.last() && !hasAfter) around.pop_back();
         if (opacity < 0.01 && !q->paused && !isFirst && waited < 0.25) {
             for (Track *t : shownTracks()) t->motions.prepare(around);
             if (!everyTrack([&](const Track &t) { return !t.motions.isPreparing(around); })) {
@@ -236,7 +256,7 @@ struct Engine::Private {
         paths.clear();
         for (Track *t : shownTracks()) {
             paths.push_back({a > window.oldest() ? t->motions.now(window.pair(a.advanced(-1))) : nullptr, t->motions.now(window.pair(a)),
-                             a.advanced(1) < window.last() ? t->motions.now(window.pair(a.advanced(1))) : nullptr});
+                             hasAfter ? t->motions.now(window.pair(b)) : nullptr});
         }
         // Ready well before they are needed, including across the restart of the loop.
         for (Track *t : shownTracks()) t->motions.prepare(ahead);
@@ -245,13 +265,23 @@ struct Engine::Private {
         if (wanted) prepareMotion(*wanted, phase);
         return true;
     }
+    /// The two fields to draw, if every layer on screen has both. In a still, a field exactly at its own time needs no other.
+    std::optional<FieldWindow::Bracket> drawable(const FieldWindow &window, bool isStill) const {
+        const auto isHere = [&](const ModelStep &step) { return everyTrack([&](const Track &t) { return t.window() == window && t.store->has(window.id(step)); }); };
+        const auto pair = window.bracket(phase);
+        if (isHere(pair.a) && isHere(pair.b)) return pair;
+        if (!isStill) return {};
+        if (pair.mix < 1e-6 && isHere(pair.a)) return FieldWindow::Bracket{pair.a, pair.a, 0};
+        if (1 - pair.mix < 1e-6 && isHere(pair.b)) return FieldWindow::Bracket{pair.b, pair.b, 0};
+        return {};
+    }
 };
 
 static double turn(double t) { return std::fmod(t, 1); }
 
 Engine::Engine(std::vector<std::shared_ptr<FieldStore>> stores, Show show, bool includesForecast, QObject *parent)
-    : QObject(parent), d(new Private{.q = this, .tracks = {}, .show = show, .includesForecast = includesForecast, .layers = {}, .lastTime = {}, .paths = {}, .shown = {}, .wanted = {}, .loaded = {}}) {
-    for (const auto &store : stores) d->tracks[store->species] = std::make_shared<Track>(store, includesForecast);
+    : QObject(parent), d(new Private{.q = this, .tracks = {}, .show = show, .includesForecast = includesForecast, .layers = {}, .lastTime = {}, .paths = {}, .shown = {}, .wanted = {}, .flight = {}, .dated = {}, .loaded = {}}) {
+    for (const auto &store : stores) d->add(store->species, store);
     const auto chosen = show::species(show);
     const auto ready = std::ranges::find_if(chosen, [this](Species s) { return d->isReady(s); });
     d->layers = show == Show::Together ? chosen : std::vector{ready != chosen.end() ? *ready : chosen[0]};
@@ -272,6 +302,53 @@ std::shared_ptr<Track> Engine::track(Species s) { return d->tracks.at(s); }
 Track &Engine::operator[](Species s) { return d->track(s); }
 FieldStore &Engine::store(Species s) { return *d->track(s).store; }
 StatsCache &Engine::statistics(Species s) { return d->track(s).statistics; }
+
+// Visits
+
+bool Engine::isStill() const { return paused && !d->flight; }
+const std::optional<Flight> &Engine::flight() const { return d->flight; }
+bool Engine::cutsFlights() const { return d->cutsFlights; }
+
+std::optional<Place> Engine::destination() const {
+    if (!d->flight) return {};
+    return d->flight->next ? d->flight->next : d->flight->isReturning() ? std::nullopt : std::optional(d->flight->place);
+}
+
+void Engine::fly(const Place &place) {
+    if (place.isSame(destination())) return flyBack();
+    if (!d->flight) {
+        d->flight.emplace(place, d->cutsFlights);
+        return;
+    }
+    const bool isSame = place.isSame(d->flight->place);
+    d->flight->next = isSame ? std::nullopt : std::optional(place);
+    if (d->flight->isReturning() == isSame) d->flight->turnAround();
+}
+
+void Engine::flyBack() {
+    if (!d->flight) return;
+    d->flight->next.reset();
+    if (!d->flight->isReturning()) d->flight->turnAround();
+}
+
+void Engine::flyTo(const Place &place, double along) {
+    d->flight.emplace(place);
+    d->flight->seek(along);
+}
+
+/// Turned on during a flight, what is left of it is a cut too.
+void Engine::setCutsFlights(bool cuts) {
+    d->cutsFlights = cuts;
+    if (!cuts || !d->flight || d->flight->isCut) return;
+    const Flight old = *d->flight;
+    d->flight.reset();
+    if (!old.isReturning()) {
+        d->flight.emplace(old.place, true);
+        d->flight->seek(1);
+    } else if (old.next) {
+        d->flight.emplace(*old.next, true);
+    }
+}
 
 /// About what is on screen.
 std::optional<QString> Engine::status() const {
@@ -382,7 +459,7 @@ void Engine::remove(Species species) {
     const QString folder = d->track(species).store->folder;
     const bool isGone = QDir(folder).removeRecursively();
     // Reads the folder again, whatever is left in it.
-    d->tracks[species] = std::make_shared<Track>(std::make_shared<FieldStore>(species, folder), d->includesForecast);
+    d->add(species, std::make_shared<FieldStore>(species, folder));
     if (!isGone) throw std::runtime_error("Some files of " + species::name(species).toLower().toStdString() + " could not be removed");
 }
 
@@ -418,20 +495,35 @@ Moment Engine::advance(double now) {
     }
 
     const auto w = window();
-    double target = 0;
+    double target = 0, gapFade = 1;
     bool isWaiting = d->isFilling();
     // With two layers, a field missing from one hides both.
-    if (w) {
-        const auto pair = w->bracket(d->phase);
-        const bool isWhole = d->everyTrack([&](const Track &t) { return t.window() == w && t.store->has(w->id(pair.a)) && t.store->has(w->id(pair.b)); });
-        if (isWhole) {
-            isWaiting = false;
-            if ((d->shown && d->shown->a == pair.a && !d->paths.empty()) || d->takeMotion(pair.a, *w, elapsed, isFirst)) target = !d->wanted && !d->leaving ? 1 : 0;
-            d->shown = pair;
-        }
+    if (const auto pair = w ? d->drawable(*w, paused || isFirst) : std::nullopt) {
+        isWaiting = false;
+        if ((d->shown && d->shown->a == pair->a && !d->paths.empty()) || d->takeMotion(pair->a, *w, elapsed, isFirst)) target = !d->wanted && !d->leaving ? 1 : 0;
+        d->shown = pair;
+        // Before a field that is missing the picture is gone by the time of the last one, so it never stands under another date.
+        // During a first load the loop waits there instead.
+        const int i = int(w->oldest().distance(pair->a)) + 1;
+        if (!paused && !isFirst && pair->b > pair->a && i < w->intervals() && !d->isHere(i, *w) && (!d->isFilling() || d->isPassable(i, *w)))
+            gapFade = std::min((1 - pair->mix) * 2, 1.0);
+    } else {
+        d->shown.reset();
+        d->paths.clear();
+        d->opacity = 0;
     }
     // While paused there is one picture and no later frame to finish a fade.
     d->opacity = paused ? target : d->opacity + (target - d->opacity) * eased(d->wanted ? 8 : 2.5);
+
+    double longitude = -150 - 360 * (d->phase * d->span() + d->turned);
+    if (d->flight) {
+        longitude = d->flight->advance(elapsed, longitude);
+        if (d->flight->isOver()) {
+            const auto next = d->flight->next;
+            d->flight.reset();
+            if (next) d->flight.emplace(*next, d->cutsFlights);
+        }
+    }
 
     // The last field is 30 days or more from the first, so fade between them instead of blending them.
     const double edge = std::min(d->phase, 1 - d->phase) * d->span() / 0.01, loopFade = std::clamp(edge, 0.0, 1.0);
@@ -441,9 +533,11 @@ Moment Engine::advance(double now) {
     m.species = d->layers[0];
     m.phase = d->phase;
     m.window = w;
-    if (at) m.label = at->step.label();
-    m.longitude = -150 - 360 * (d->phase * d->span() + d->turned);
-    m.saltOpacity = d->opacity * loopFade * loopFade * (3 - 2 * loopFade);
+    if (at && !(d->dated && d->dated->first == at->step)) d->dated = {at->step, at->step.label()};
+    if (at) m.label = d->dated->second;
+    m.longitude = longitude;
+    if (d->flight) m.view = d->flight->view();
+    m.saltOpacity = d->opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade);
     m.pair = d->shown;
     if (!d->paths.empty()) m.path = d->paths[0];
     if (isTwo) m.second = d->layers[1];
