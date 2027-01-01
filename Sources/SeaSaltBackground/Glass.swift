@@ -22,7 +22,8 @@ enum GlassStrength: String, CaseIterable, Sendable {
 ///
 /// Nothing in that program is changed. The sheet is this app's own window: it lets every click through, follows the other
 /// window about and lies just above it, so whatever covers that window covers the glass too. macOS tells any app where
-/// windows are and how long ago a key was pressed, and this asks for nothing more: not their titles, not what is in them, and not which key.
+/// windows and the pointer are, which program is in front and how long ago a key was pressed. This asks for nothing more: not
+/// their titles, not what is in them, and not which key.
 @MainActor
 final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     static let program = "com.microsoft.VSCode"
@@ -31,15 +32,15 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     var painter: Painter { didSet { if painter !== oldValue { prepared = nil } } }
     /// Each screen's frame, and where its globe is.
     var screens: [(frame: CGRect, layout: Layout)] = [] { didSet { redraw() } }
-    var strength = GlassStrength.off { didSet { chosenAt = .now; redraw() } }
+    var strength = GlassStrength.off { didSet { (chosenAt, share) = (.now, 1); redraw() } }
     /// On battery, unless the smoothest motion is chosen.
     var saving = false { didSet { pace() } }
     /// Steps back while that program is in use, so that words are easy to read, and is clear again after a pause.
     var fades = true { didSet { redraw() } }
-    /// Seconds since a key, a click or a scroll in that program.
+    /// Seconds since a key, a click or a scroll, while that program is in front.
     var idle: () -> Double = {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == program else { return .infinity }
-        return [.keyDown, .leftMouseDown, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
+        return [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
     }
     /// The processes whose front window gets the glass.
     var owners: () -> Set<Int> = { Set(NSRunningApplication.runningApplications(withBundleIdentifier: program).map { Int($0.processIdentifier) }) }

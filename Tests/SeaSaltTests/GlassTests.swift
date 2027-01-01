@@ -195,6 +195,14 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     idle = 0
     wait(1.8)
     #expect(glass.share == 0.4)
+    // A strength shows in full as soon as it is chosen, until the next key.
+    (idle, glass.strength) = (1, .strong)
+    #expect(glass.share == 1)
+    wait(0.5)
+    #expect(glass.share == 1)
+    idle = 0
+    wait(1.8)
+    #expect(glass.share == 0.4)
     glass.fades = false
     wait(0.5)
     #expect(glass.share > 0.5)
