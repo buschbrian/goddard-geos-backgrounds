@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <coroutine>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -113,6 +114,46 @@ template <class F> Task<std::invoke_result_t<F>> inBackground(F work) {
     if (job->error) std::rethrow_exception(job->error);
     co_return std::move(*job->value);
 }
+
+/// A Task that anything may stop, also from inside itself. It starts and stops from the event loop.
+class Errand {
+public:
+    Gate done;
+    /// What it returned, or false if it threw. Empty if it was stopped.
+    std::optional<bool> result;
+
+    static std::shared_ptr<Errand> start(std::function<Task<bool>()> work) {
+        auto errand = std::make_shared<Errand>();
+        errand->task = errand->carry(std::move(work));
+        return errand;
+    }
+    static void stop(const std::shared_ptr<Errand> &errand) {
+        if (!errand) return;
+        QMetaObject::invokeMethod(qApp, [errand] {
+            if (errand->result) return;
+            errand->end();
+        }, Qt::QueuedConnection);
+    }
+
+    /// At once, so never from inside it.
+    void end() {
+        { const Task<void> gone = std::move(task); }
+        done.open();
+    }
+
+private:
+    Task<void> task;
+    Task<void> carry(std::function<Task<bool>()> work) {
+        Gate next;
+        next.open();
+        co_await next;
+        try { result = co_await work(); } catch (const std::exception &error) {
+            qWarning("%s", error.what());
+            result = false;
+        }
+        done.open();
+    }
+};
 
 /// Time asleep counts too, give or take a minute.
 Task<void> sleepFor(double seconds);
