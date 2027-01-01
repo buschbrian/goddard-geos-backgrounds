@@ -20,9 +20,9 @@ target_include_directories(saltcore PUBLIC ../Sources/SaltCore/include ../Source
 
 enable_testing()
 # Each part lists its own files, so that parts can be worked on side by side.
-include(cmake/data.cmake)      # library geosdata: fields, downloads, loop timing. Qt Core and Network only
-include(cmake/globe.cmake)     # library geosglobe: the renderer and the GlobeItem QML type
-include(cmake/screen.cmake)    # library geosscreen: layout, panels, labels, legend
-include(cmake/overlays.cmake)  # library geosoverlays: city names, storms and wildfires
-include(cmake/app.cmake)       # the program: windows, settings, commands, stills
-include(cmake/packaging.cmake)
+include(cmake/data.cmake OPTIONAL)      # library geosdata: fields, downloads, loop timing. Qt Core and Network only
+include(cmake/globe.cmake OPTIONAL)     # library geosglobe: the renderer and the GlobeItem QML type
+include(cmake/screen.cmake OPTIONAL)    # library geosscreen: layout, panels, labels, legend
+include(cmake/overlays.cmake OPTIONAL)  # library geosoverlays: city names, storms and wildfires
+include(cmake/app.cmake OPTIONAL)       # the program: windows, settings, commands, stills
+include(cmake/packaging.cmake OPTIONAL)
