@@ -127,6 +127,31 @@ private let earth = URL(filePath: "Resources/black-marble-2016.jpg")
 
 /// One at a time, because every wallpaper in the process hears the screen go to sleep.
 @Suite(.serialized) struct WallpaperTests {
+    /// The desktop itself has the line about the sunlight of now, also with the panels off, and only then.
+    @MainActor @Test func theDesktopSaysWhenTheLightIsNow() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            let wallpaper = try unseen(engine, try Painter(earth: earth, widestGlobe: 400))
+            defer { wallpaper.close() }
+            wallpaper.isCovered = { true }
+            @MainActor func said() -> [String] {
+                func walk(_ layer: CALayer) -> [String] { layer.isHidden ? [] : ((layer as? CATextLayer)?.string as? String).map { [$0] } ?? (layer.sublayers ?? []).flatMap(walk) }
+                return walk(wallpaper.window.contentView!.layer!).filter { $0.contains("Sunlight") }
+            }
+            engine.now = { ISO8601DateFormatter().date(from: "2027-01-01T20:30:00Z")! }
+            for showsPanels in [true, false] {
+                for daylight in Daylight.allCases {
+                    engine.daylight = daylight
+                    _ = engine.advance(to: (engine.lastTime ?? 0) + 0.01)
+                    let count = wallpaper.last?.count ?? 0
+                    wallpaper.setPanels(visible: showsPanels)
+                    try await wait { wallpaper.last?.count ?? 0 > count }
+                    #expect(said() == (daylight == .now ? ["Sunlight: now, 20:30 UTC"] : []), "\(showsPanels) \(daylight)")
+                }
+            }
+        }
+    }
+
     /// A covered wallpaper keeps one picture and no drawables. The picture is that of the moment the globe is at, even when something else moves the globe on.
     @MainActor @Test func aCoveredWallpaperKeepsOnlyItsCurrentFrame() async throws {
         _ = NSApplication.shared

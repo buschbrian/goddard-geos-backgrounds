@@ -143,6 +143,10 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(credit, size: size)
     credit.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(credit)
+    let present = NowLine(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(present, size: size)
+    present.update(moment, showsPanels: showsPanels)
+    overlay.addSublayer(present)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style, isLighter: isLighter)
     painter.style = style
     painter.showsBorders = showsBorders

@@ -32,6 +32,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let home: Place?
     private let forecast: ForecastWord
     private let credit: CreditLine
+    private let present: NowLine
     let layout: Layout
     var frame: CGRect { window.frame }
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
@@ -62,6 +63,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
         forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         credit = CreditLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
+        present = NowLine(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         drawn = layout.drawn(in: size)
         scale = screen.backingScaleFactor * Lighter.detail(isOn: painter.isLighter, size: size, scale: screen.backingScaleFactor)
         pixels = CGSize(width: (drawn.width * scale).rounded(), height: (drawn.height * scale).rounded())
@@ -100,6 +102,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         view.layer?.addSublayer(forecast)
         layout.cover(credit, size: size)
         view.layer?.addSublayer(credit)
+        layout.cover(present, size: size)
+        view.layer?.addSublayer(present)
         panels.place(layout)
 
         window.contentView = view
@@ -360,6 +364,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         if labels.isHidden != hidden { labels.isHidden = hidden }
         forecast.update(moment, showsPanels: !hidden)
         credit.update(moment, showsPanels: !hidden)
+        present.update(moment, showsPanels: !hidden)
         events.showsPanels = !hidden
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
