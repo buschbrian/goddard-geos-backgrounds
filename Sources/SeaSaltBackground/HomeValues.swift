@@ -108,19 +108,35 @@ final class HomeCache {
     }
 }
 
+/// Kept until a value or a layer is another one.
+struct HomeWords {
+    private var layers: [Species] = [], values: [Float?] = []
+    private(set) var text = "", widest = ""
+    /// How often they were made.
+    private(set) var made = 0
+
+    mutating func match(_ layers: [Species], _ values: [Float?]) {
+        guard layers != self.layers || values != self.values else { return }
+        (self.layers, self.values) = (layers, values)
+        func line(_ numbers: [String]) -> String {
+            zip(layers, numbers).map { layers.count > 1 ? "\($0.name) \($1)" : $1 }.joined(separator: " · ")
+        }
+        text = line(zip(layers, values).map { layer, value in value.map { layer.here($0) + layer.shareUnit } ?? "—" })
+        widest = line(layers.map { ($0.isModel ? $0.peak($0.top) : $0.here(0)) + $0.shareUnit })
+        made += 1
+    }
+}
+
 extension Engine {
     /// What stands under the home's name: the model's value in its cell for the field the date is about. A dash where there is none. Nil while a first load waits.
     func homeNote(_ moment: Moment, at home: Place) -> PlacesLayer.Note? {
         guard !moment.isWaiting, let window = moment.window else { return nil }
         let id = window.shown(at: moment.phase), cell = GridCell(home), layers = moment.layers
-        let numbers = layers.map { layer in
+        homeWords.match(layers, layers.map { layer in
             let cache = self[layer].home
             cache.prepare(window, at: cell)
-            return cache.value(id).map { layer.here($0) + layer.shareUnit } ?? "—"
-        }
-        func line(_ numbers: [String]) -> String {
-            zip(layers, numbers).map { layers.count > 1 ? "\($0.name) \($1)" : $1 }.joined(separator: " · ")
-        }
-        return .init(text: line(numbers), widest: line(layers.map { ($0.isModel ? $0.peak($0.top) : $0.here(0)) + $0.shareUnit }), strength: moment.captions)
+            return cache.value(id)
+        })
+        return .init(text: homeWords.text, widest: homeWords.widest, strength: moment.captions)
     }
 }

@@ -182,6 +182,27 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+@MainActor @Test func theWordsAtHomeAreMadeOnceForEachField() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder)]), window = try #require(engine.window)
+        engine[.salt].home.computeNow(window, at: GridCell(home))
+        // Three fields at 60 frames a second, on two screens. Each has another value.
+        engine.seek(100.6 / Double(window.intervals))
+        var seen: [String] = []
+        for i in 0...180 {
+            for _ in 0..<2 {
+                let note = try #require(engine.homeNote(engine.advance(to: Double(i) / 60), at: home))
+                if seen.last != note.text { seen.append(note.text) }
+            }
+        }
+        #expect(seen.count >= 3 && engine.homeWords.made == seen.count, "\(seen), \(engine.homeWords.made)")
+        // A field that is lost is a dash at once.
+        let id = window.shown(at: engine.phase)
+        engine[.salt].home.forget(id)
+        #expect(engine.homeNote(engine.advance(to: 3), at: home)?.text == "—" && engine.homeWords.made == seen.count + 1)
+    }
+}
+
 @MainActor @Test func theValueUnderTheNameIsThatOfTheDate() async throws {
     try await inFolder { folder in
         let cell = GridCell(home)

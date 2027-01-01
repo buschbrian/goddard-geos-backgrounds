@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown] [--now 2027-01-01T15:00:00Z]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown] [--now 2027-01-01T15:00:00Z] [--lighter]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -45,6 +45,8 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     arguments.removeAll { $0 == "--no-borders" }
     let showsPanels = !arguments.contains("--no-panels")
     arguments.removeAll { $0 == "--no-panels" }
+    let isLighter = arguments.contains("--lighter")
+    arguments.removeAll { $0 == "--lighter" }
     let showsHomeValue = !arguments.contains("--no-home-value")
     arguments.removeAll { $0 == "--no-home-value" }
     let showsDetails = arguments.contains("--details")
@@ -77,7 +79,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown|now] [--now 2027-01-01T15:00:00Z]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown|now] [--now 2027-01-01T15:00:00Z] [--lighter]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -141,10 +143,10 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(credit, size: size)
     credit.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(credit)
-    let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style)
+    let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style, isLighter: isLighter)
     painter.style = style
     painter.showsBorders = showsBorders
-    guard let image = painter.snapshot(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, size: size, scale: scale, labels: overlay),
+    guard let image = painter.snapshot(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, size: size, scale: scale, detail: Lighter.detail(isOn: isLighter, size: size, scale: scale), labels: overlay),
           let out = CGImageDestinationCreateWithURL(URL(filePath: arguments[0]) as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { throw SetupError(description: "The snapshot was not drawn") }
     CGImageDestinationAddImage(out, image, nil)
