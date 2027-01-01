@@ -9,7 +9,7 @@ struct Conversion {
 
     /// Nil for a field that is damaged or would be no smaller, which stays as it is. Throws if the copy cannot be written. Any thread may call it.
     init?(_ plain: URL, of species: Species, after: (Step) throws -> Void = { _ in }) throws {
-        guard let stamp = FileStamp(plain), let field = try? Data(contentsOf: plain), field.count == FieldStore.fileSize,
+        guard let stamp = FileStamp(plain), stamp.size == FieldStore.fileSize, let field = try? Data(contentsOf: plain), field.count == FieldStore.fileSize,
               FieldStore.isValid(field as NSData, of: species), let packed = FieldStore.pack(field) else { return nil }
         // A name that FieldStore clears away if the app is stopped.
         part = plain.deletingLastPathComponent().appending(path: plain.lastPathComponent + "z.sb-" + UUID().uuidString)
@@ -55,6 +55,8 @@ final class Compressor {
     /// Bytes that packed fields save now.
     private(set) var saved = 0
     var onChange: () -> Void = {}
+    /// Tests look on from here, where the work is done.
+    var after: @Sendable (Conversion.Step) -> Void = { _ in }
 
     init(_ folders: [(species: Species, folder: URL)]) { self.folders = folders }
 
@@ -82,18 +84,26 @@ final class Compressor {
         (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == ending }
     }
 
+    /// Not a task, because a task is raised to the priority of whoever waits for it.
+    nonisolated private static let queue = DispatchQueue(label: "sea-salt.compress", qos: .background)
+    nonisolated private static func behind<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            queue.async(qos: .background, flags: .enforceQoS) { done.resume(with: Result { try autoreleasepool(invoking: work) }) }
+        }
+    }
+
     private func run() async {
         defer { (task, progress) = (nil, nil); onChange() }
-        let folders = folders
-        let files = await Task.detached(priority: .utility) {
+        let folders = folders, after = after
+        let files = (try? await Self.behind {
             folders.flatMap { species, folder in Self.files(in: folder, endingIn: "f16").filter { FieldStore.step(for: $0, offset: species.timeOffset) != nil }.map { (species, $0) } }
-        }.value
+        }) ?? []
         for (i, (species, file)) in files.enumerated() {
             guard !Task.isCancelled else { break }
             progress = (i, files.count)
             if i % 10 == 0 { onChange() }
             do {
-                _ = try await Task.detached(priority: .background) { try Conversion(file, of: species) }.value?.finish()
+                _ = try await Self.behind { try Conversion(file, of: species, after: after) }?.finish()
             } catch {
                 // Cleared away meanwhile, which is no reason to stop.
                 guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { continue }

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SaltCore
 import Testing
 @testable import SeaSaltBackground
@@ -351,5 +352,165 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         #expect(try item().state == .on && item().accessibilityLabel() == "Compress Stored Data. Saves 1.3 GB")
         contents.compressing = (420, 1680)
         #expect(try item().accessibilityLabel() == "Compress Stored Data. Working, 25% done")
+    }
+}
+
+/// Whoever waits for it, and the app's main thread does, it runs behind everything else. Both what it asks for and what the kernel gives it.
+@MainActor @Test func compressingRunsInTheBackground() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder)
+        for k in 0..<3 { try store.save(field(k), for: newest.advanced(by: -k)) }
+        let seen = OSAllocatedUnfairLock(initialState: [[Int]]())
+        let compressor = Compressor([(.salt, folder)])
+        compressor.after = { _ in
+            var info = thread_extended_info(), count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<natural_t>.size)
+            let thread = mach_thread_self()
+            defer { mach_port_deallocate(mach_task_self_, thread) }
+            _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(thread, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count) } }
+            let now = [Int(qos_class_self().rawValue), Int(info.pth_curpri), pthread_main_np() == 0 ? 0 : 1]
+            seen.withLock { $0.append(now) }
+        }
+        // As high as a caller can be.
+        await Task(priority: .userInitiated) { @MainActor in
+            compressor.start()
+            while compressor.saved == 0 { await Task.yield() }
+            await compressor.stop()
+        }.value
+        let all = seen.withLock { $0 }
+        print("compressing, quality of service and priority:", all.map { "\($0[0]) \($0[1])" })
+        #expect(all.count == 6 && all.allSatisfy { $0[0] <= Int(QOS_CLASS_UTILITY.rawValue) && $0[1] <= 20 && $0[2] == 0 }, "\(all)")
+    }
+}
+
+/// What a packed file could never be is refused by its size. This one would take a gigabyte to load.
+@MainActor @Test func aHugeFileIsNotLoaded() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder), file = try #require(store.file(FieldID(step: newest))), whole = field()
+        try store.save(whole, for: newest)
+        func huge(_ url: URL) throws {
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: 1 << 30)
+            try handle.close()
+        }
+        func peak() -> Int {
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            return usage.ru_maxrss
+        }
+        let before = peak()
+        try huge(FieldStore.packedFile(file))
+        #expect(FieldStore.read(file, of: .salt)?.isEqual(to: whole) == true)
+        try huge(folder.appending(path: "statistics.kept"))
+        #expect(KeptNumbers("statistics.kept", in: store).numbers(of: file) { [7] } == [7])
+        try huge(file)
+        #expect(FieldStore.read(file, of: .salt) == nil)
+        #expect(try Conversion(file, of: .salt) == nil)
+        #expect(peak() - before < 300_000_000, "\((peak() - before) / 1_000_000) MB")
+    }
+}
+
+/// What is on the disk is what has to match, not what was meant to be written.
+@MainActor @Test func aCopyThatReadsBackWrongIsNotUsed() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder), file = try #require(store.file(FieldID(step: newest)))
+        try store.save(field(1), for: newest)
+        func part() throws -> URL { try #require(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.lastPathComponent.contains(".sb-") }) }
+        // One bit wrong, and another field that is whole in itself.
+        for spoil in [{ var bytes = try Data(contentsOf: $0); bytes[5000] ^= 1; try bytes.write(to: $0) },
+                      { try #require(FieldStore.pack(field(2))).write(to: $0) }] as [(URL) throws -> Void] {
+            let made = try Conversion(file, of: .salt) { if $0 == .written { try spoil(part()) } }
+            #expect(made == nil)
+            #expect(try names(in: folder) == [newest.fileName])
+            #expect(try Data(contentsOf: file) == field(1))
+        }
+    }
+}
+
+/// Other contents in the same file, of the same size, with its date put back to the nanosecond.
+@MainActor @Test func aFieldChangedUnderItsOldDateIsReadAgain() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder), file = try #require(store.file(FieldID(step: newest)))
+        try store.save(field(1), for: newest)
+        let first = KeptNumbers("statistics.kept", in: store)
+        #expect(first.numbers(of: file) { [1] } == [1])
+        first.save()
+        var old = stat(), new = stat()
+        #expect(stat(file.path, &old) == 0)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: field(2))
+        try handle.close()
+        #expect(utimensat(AT_FDCWD, file.path, [old.st_atimespec, old.st_mtimespec], 0) == 0 && stat(file.path, &new) == 0)
+        #expect(old.st_ino == new.st_ino && old.st_size == new.st_size && old.st_mtimespec.tv_sec == new.st_mtimespec.tv_sec && old.st_mtimespec.tv_nsec == new.st_mtimespec.tv_nsec)
+        #expect(KeptNumbers("statistics.kept", in: store).numbers(of: file) { [2] } == [2])
+    }
+}
+
+/// Another macOS or another build of the app may round differently, so neither takes the other's numbers.
+@MainActor @Test func keptNumbersAreForOneBuildOnOneSystem() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder), file = try #require(store.file(FieldID(step: newest))), app = folder.appending(path: "app")
+        try store.save(field(1), for: newest)
+        try Data("one".utf8).write(to: app)
+        @MainActor func reads(_ maker: [String]?) -> Int {
+            let kept = KeptNumbers("statistics.kept", in: store, maker: maker)
+            _ = kept.numbers(of: file) { [1] }
+            kept.save()
+            return kept.reads
+        }
+        let one = KeptNumbers.maker(system: "26.1", build: app)
+        #expect(reads(one) == 1)
+        #expect(reads(KeptNumbers.maker(system: "26.1", build: app)) == 0)
+        #expect(reads(KeptNumbers.maker(system: "26.2", build: app)) == 1, "another macOS")
+        #expect(reads(one) == 1)
+        try Data("two".utf8).write(to: app)
+        #expect(reads(KeptNumbers.maker(system: "26.1", build: app)) == 1, "another build")
+        // Without being told, it is this one on this macOS.
+        #expect(reads(nil) == 1)
+        #expect(reads(KeptNumbers.maker()) == 0)
+    }
+}
+
+/// What was being saved when the app was stopped, of the numbers as of the fields. Another copy may be saving one from just now.
+@MainActor @Test func leftoverPartsOfKeptNumbersAreCleared() async throws {
+    try await inFolder { folder in
+        for (name, age) in [("statistics.kept.sb-ad16a09f-V2XuRo", 7200.0), ("home.kept.sb-ad16a09f-LgofrY", 7200), ("home.kept.sb-ad16a09f-abcdef", 10), ("notes.kept.sb-old", 7200), ("home.kept", 7200)] {
+            let file = folder.appending(path: name)
+            try Data(count: 10).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-age)], ofItemAtPath: file.path)
+        }
+        _ = try FieldStore(folder: folder, isReadOnly: true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 5)
+        _ = try FieldStore(folder: folder)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["home.kept.sb-ad16a09f-abcdef", "notes.kept.sb-old", "home.kept"])
+    }
+}
+
+/// The same runs carry on whether the fields at the join were read before or are read on the spot, and a file that changes is read again.
+@MainActor @Test func joinsReadBeforehandDecideTheSame() async throws {
+    try await inFolder { folder in
+        let packed = try #require(FieldStore.pack(field())), made = try FieldStore(folder: folder), older = ForecastRun(dayOf: newest.advanced(by: -8))
+        for k in -1...1 { try made.save(field(), for: newest.advanced(by: k), packed: packed) }
+        for one in [run, older] { for k in 1...45 { try #require(made.forecast(one)).save(field(), for: newest.advanced(by: k), packed: packed) } }
+        @MainActor func both(_ day: ModelStep) async throws -> (ready: [ForecastRun], direct: [ForecastRun], waits: Int) {
+            let ready = try FieldStore(folder: folder), direct = try FieldStore(folder: folder)
+            await ready.readJoins(after: day)
+            let answer = ready.runs(after: day), again = direct.runs(after: day)
+            #expect(ready.available == direct.available)
+            #expect(direct.waits > 0)
+            return (answer, again, ready.waits + ready.forecast(run)!.waits + ready.forecast(older)!.waits)
+        }
+        for day in [newest, newest.advanced(by: 1)] {
+            let (ready, direct, waits) = try await both(day)
+            #expect(ready == [run, older] && direct == ready && waits == 0)
+        }
+        // Spoiled after it was read, and then before.
+        let store = try FieldStore(folder: folder), first = FieldID(step: newest.advanced(by: 1), run: run)
+        await store.readJoins(after: newest)
+        try Data(count: packed.count).write(to: FieldStore.packedFile(try #require(store.file(first))))
+        #expect(store.runs(after: newest) == [older])
+        #expect(!store.has(first))
+        let (ready, direct, waits) = try await both(newest)
+        #expect(ready == [older] && direct == ready && waits == 0)
     }
 }

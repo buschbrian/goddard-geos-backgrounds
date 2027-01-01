@@ -5,9 +5,13 @@ import SaltCore
 final class Opening: @unchecked Sendable {
     private let done = DispatchGroup()
     private var data: NSData?
+    private var stamp: [FileStamp?] = []
 
     init(_ file: URL, of species: Species) {
-        DispatchQueue.global(qos: .userInitiated).async(group: done) { [self] in data = autoreleasepool { FieldStore.read(file, of: species) } }
+        DispatchQueue.global(qos: .userInitiated).async(group: done) { [self] in
+            stamp = KeptNumbers.stamp(file)
+            data = autoreleasepool { FieldStore.read(file, of: species) }
+        }
     }
     /// One that is open already.
     init(_ data: NSData) { self.data = data }
@@ -17,6 +21,11 @@ final class Opening: @unchecked Sendable {
     func wait() -> NSData? {
         done.wait()
         return data
+    }
+    /// Which files it was read from, as they were just before.
+    func source() -> [FileStamp?] {
+        done.wait()
+        return stamp
     }
 }
 
@@ -31,6 +40,10 @@ final class FieldStore {
     private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
     private var opening: [ModelStep: Opening] = [:]
+    /// The files of fields that have been read and were whole.
+    private var sound: [ModelStep: [FileStamp?]] = [:]
+    /// How often the main thread had to wait for a field to be read.
+    private(set) var waits = 0
     /// Told of a field that was here and is gone or damaged, so that nothing worked out from it stays.
     var onLoss: (FieldID) -> Void = { _ in }
     /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
@@ -43,7 +56,7 @@ final class FieldStore {
         if !isReadOnly { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
             // What was being saved when the app was stopped. Another copy of the app may be saving one from just now.
-            if !isReadOnly, url.lastPathComponent.contains(/^\d{8}_\d{4}\.f16z?\.sb-/),
+            if !isReadOnly, url.lastPathComponent.contains(/^(\d{8}_\d{4}\.f16z?|(statistics|home)\.kept)\.sb-/),
                let about = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)), about[.type] as? FileAttributeType == .typeRegular,
                let date = about[.modificationDate] as? Date, date.timeIntervalSinceNow < -3600 {
                 try? FileManager.default.removeItem(at: url)
@@ -85,15 +98,47 @@ final class FieldStore {
         FieldWindow(newest: window.newest, run: runs(after: window.newest).first)
     }
 
-    /// Every run that carries on from this analysis field, newest first.
-    func runs(after newest: ModelStep) -> [ForecastRun] {
+    /// Every run that carries on from this analysis field, newest first. It reads the two fields of a join only if readJoins has not.
+    func runs(after newest: ModelStep) -> [ForecastRun] { joins(after: newest).filter { $0.fields.allSatisfy(isSound) }.map(\.run) }
+
+    /// The runs that have the fields to carry on from this one, and the two fields where each would.
+    private func joins(after newest: ModelStep) -> [(run: ForecastRun, fields: [FieldID])] {
         guard species.hasForecast else { return [] }
-        return runs.sorted(by: >).filter { run in
-            let window = FieldWindow(newest: newest, run: run)
-            return run.first <= newest.advanced(by: 1) && has(window.id(newest)) && has(window.forecast[0])
-                && window.forecast.filter { !has($0) }.count <= Track.holesAllowed
-                && field(window.id(newest)) != nil && field(window.forecast[0]) != nil
+        return runs.sorted(by: >).compactMap { run in
+            let window = FieldWindow(newest: newest, run: run), fields = [window.id(newest), window.forecast[0]]
+            return run.first <= newest.advanced(by: 1) && fields.allSatisfy(has)
+                && window.forecast.filter { !has($0) }.count <= Track.holesAllowed ? (run, fields) : nil
         }
+    }
+
+    /// Read before and the same file since.
+    private func isKnown(_ id: FieldID) -> Bool {
+        guard let store = holder(of: id), let known = store.sound[id.step] else { return false }
+        return known == KeptNumbers.stamp(store.folder.appending(path: id.step.fileName))
+    }
+    private func isSound(_ id: FieldID) -> Bool { isKnown(id) || field(id) != nil }
+
+    /// Reads on another thread what runs(after:) needs to know, so that it does not wait for it. A damaged field is given up here as it is there.
+    func readJoins(after newest: ModelStep) async {
+        for id in Set(joins(after: newest).flatMap(\.fields)) where !isKnown(id) {
+            guard let store = holder(of: id) else { continue }
+            let file = store.folder.appending(path: id.step.fileName), species = species
+            let (isWhole, stamp) = await Task.detached(priority: .utility) { () -> (Bool, [FileStamp?]) in
+                let stamp = KeptNumbers.stamp(file)
+                return (autoreleasepool { Self.read(file, of: species) != nil }, stamp)
+            }.value
+            if isWhole {
+                store.sound[id.step] = stamp
+            } else if stamp == KeptNumbers.stamp(file), store.open.allSatisfy({ $0.step != id.step }), store.available.contains(id.step) {
+                store.giveUp(id.step)
+            }
+        }
+    }
+
+    private func giveUp(_ step: ModelStep) {
+        available.remove(step)
+        sound[step] = nil
+        onLoss(FieldID(step: step))
     }
 
     /// Clears runs older than the one shown, runs that end too soon to be shown again, and hours that have an analysis.
@@ -149,11 +194,13 @@ final class FieldStore {
     func field(_ step: ModelStep) -> NSData? {
         if let known = open.first(where: { $0.step == step }) { return known.data }
         guard available.contains(step) else { return nil }
-        guard let data = (opening.removeValue(forKey: step) ?? Opening(folder.appending(path: step.fileName), of: species)).wait() else {
-            available.remove(step)
-            onLoss(FieldID(step: step))
+        let reading = opening.removeValue(forKey: step) ?? Opening(folder.appending(path: step.fileName), of: species)
+        if !reading.isDone { waits += 1 }
+        guard let data = reading.wait() else {
+            giveUp(step)
             return nil
         }
+        sound[step] = reading.source()
         open.append((step, data))
         // Around one place in the loop, and the start of the next loop.
         if open.count > 10 { open.removeFirst() }
@@ -185,7 +232,13 @@ final class FieldStore {
 
     /// A whole field with values the layer can have, from the packed file or the plain one. Nil if neither is there and sound. Any thread may call it.
     nonisolated static func read(_ file: URL, of species: Species) -> NSData? {
-        func packed() -> NSData? { (try? Data(contentsOf: packedFile(file))).flatMap(unpack) }
+        // One is always smaller than the plain field, so a larger file is not one and is not loaded.
+        func packed() -> NSData? {
+            let small = packedFile(file)
+            guard let size = FileStamp(small)?.size, size < fileSize, let handle = try? FileHandle(forReadingFrom: small) else { return nil }
+            defer { try? handle.close() }
+            return (try? handle.read(upToCount: fileSize)).flatMap(unpack)
+        }
         func plain() -> NSData? { (try? NSData(contentsOf: file, options: .alwaysMapped)).flatMap { $0.length == fileSize ? $0 : nil } }
         // While a field is being compressed the packed file comes before the plain one goes, so the last look cannot miss both.
         for look in [packed, plain, packed] { if let data = look(), isValid(data, of: species) { return data } }
@@ -243,6 +296,7 @@ final class FieldStore {
             let file = folder.appending(path: old.fileName)
             for one in [file, Self.packedFile(file)] { try? FileManager.default.removeItem(at: one) }
             available.remove(old)
+            sound[old] = nil
         }
     }
 

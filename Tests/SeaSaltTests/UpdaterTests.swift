@@ -717,3 +717,31 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
     }
 }
+
+/// A check for data, with packed fields and the forecast on, never makes the main thread wait for a field to be read, and decides the same.
+@MainActor @Test func aCheckReadsNoFieldOnTheMainThread() async throws {
+    for show in [Show.salt, .together] {
+        try await inFolder { folder in
+            let nasa = FakeNASA(), run = ForecastRun(dayOf: base)
+            nasa.runs = [run]
+            @MainActor func start() throws -> (engine: Engine, updater: Updater) {
+                let stores = try [Species.salt, .dust].map { try FieldStore(species: $0, folder: folder.appending(path: $0.folderName)) }
+                let engine = Engine(stores: stores, show: show, includesForecast: true), updater = Updater(engine: engine, feed: nasa.feed)
+                updater.compresses = true
+                return (engine, updater)
+            }
+            for species in [Species.salt, .dust] { _ = try stored(species, in: folder, Array(-239...0)) }
+            #expect(try await start().updater.update())
+            nasa.newest = 2
+            let (engine, updater) = try start(), stores = [Species.salt, .dust].map { engine[$0].store }
+            #expect(engine.window == FieldWindow(newest: base, run: run))
+            @MainActor func waits() -> Int { stores.reduce(0) { $0 + $1.waits + $1.forecast(run)!.waits } }
+            let before = waits()
+            #expect(await updater.update())
+            #expect(waits() == before, "\(show)")
+            let next = base.advanced(by: 2)
+            #expect(engine[.salt].pending == FieldWindow(newest: next, run: run))
+            #expect(FileManager.default.fileExists(atPath: FieldStore.packedFile(stores[0].file(FieldID(step: next.advanced(by: 1), run: run))!).path))
+        }
+    }
+}
