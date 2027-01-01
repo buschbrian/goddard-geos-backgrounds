@@ -13,19 +13,19 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
 @Test func theSubjectsHaveTheirLayers() {
     #expect(Subject.allCases.map(\.name) == ["Aerosols", "Weather", "Events", "All Layers"])
     #expect(Subject.aerosols.shows == [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols, .turns])
-    #expect(Subject.weather.shows == [.vapor, .rain, .turns])
+    #expect(Subject.weather.shows == [.vapor, .rain, .observedRain, .turns])
     #expect(Subject.events.shows == [.rain, .carbon, .allAerosols, .turns])
     #expect(Subject.everything.shows == Show.allCases)
-    #expect(Subject.weather.species(of: .turns) == [.vapor, .rain] && Subject.everything.species(of: .turns) == Species.allCases)
+    #expect(Subject.weather.species(of: .turns) == [.vapor, .rain, .observedRain] && Subject.everything.species(of: .turns) == Species.allCases)
     #expect(Subject.allCases.filter { !$0.overlays.isEmpty } == [.events])
 }
 
-/// Before there were subjects only "show" was saved. Each of its values gives the same layers, in the same order for taking turns.
+/// Before there were subjects only "show" was saved. Each of its values, and the layer added since, gives the same layers, in the same order for taking turns.
 @Test func aSavedLayerSurvivesTheSubjects() throws {
     let before: [String: (species: [Species], subject: Subject)] = [
         "salt": ([.salt], .aerosols), "dust": ([.dust], .aerosols), "together": ([.salt, .dust], .aerosols), "carbon": ([.carbon], .aerosols),
-        "sulfate-nitrate": ([.sulfateNitrate], .aerosols), "all-aerosols": ([.allAerosols], .aerosols), "vapor": ([.vapor], .weather), "rain": ([.rain], .weather),
-        "turns": ([.salt, .dust, .vapor, .carbon, .sulfateNitrate, .allAerosols, .rain], .everything),
+        "sulfate-nitrate": ([.sulfateNitrate], .aerosols), "all-aerosols": ([.allAerosols], .aerosols), "vapor": ([.vapor], .weather), "rain": ([.rain], .weather), "observed-rain": ([.observedRain], .weather),
+        "turns": ([.salt, .dust, .vapor, .carbon, .sulfateNitrate, .allAerosols, .rain, .observedRain], .everything),
     ]
     #expect(Set(before.keys) == Set(Show.allCases.map(\.rawValue)))
     for (saved, expected) in before {
@@ -81,7 +81,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
     try withLayers([.salt: 240, .dust: 240, .carbon: 240]) { stores in
         let engine = Engine(stores: stores, show: .dust), contents = MenuContents(engine: engine)
         #expect(engine.choice(in: .events).show == .carbon, "here, so nothing is downloaded")
-        #expect(engine.choice(in: .weather).show == .vapor, "neither is here, so the first")
+        #expect(engine.choice(in: .weather).show == .vapor, "none is here, so the first")
         #expect(contents.nextSubject == .events, "the key never starts a large download")
         engine.choice = engine.choice(in: .events)
         engine.show = .turns
@@ -174,5 +174,45 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
                 }
             }
         }
+    }
+}
+
+/// One credit line stays on the screen while the layers change. It always names the source of the one shown.
+@MainActor @Test func theCreditFollowsTheLayer() throws {
+    try withLayers(Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0, 240) })) { stores in
+        let size = CGSize(width: 1800, height: 1169), layout = Layout(size: size, free: CGRect(origin: .zero, size: size), arrangement: Arrangement(hidden: [.sources]))
+        let engine = Engine(stores: stores, show: .salt), credit = CreditLine(pixelsPerPoint: 2, look: Style(), layout: layout)
+        @MainActor func check(_ species: Species) {
+            credit.update(engine.advance(to: 0), showsPanels: true)
+            let words = (credit.sublayers?.first as? CATextLayer)?.string as? String ?? ""
+            #expect(engine.species == species && words.hasPrefix(species == .observedRain ? "Satellite estimate: NASA IMERG, NASA GIBS · " : "GEOS-FP: NASA Goddard · "), "\(species): \(words)")
+        }
+        engine.paused = true
+        check(.salt)
+        for show in [Show.observedRain, .rain, .observedRain, .vapor] {
+            engine.show = show
+            check(show.species[0])
+        }
+        engine.choice = Choice(.observedRain, in: .weather)
+        check(.observedRain)
+        engine.choice = engine.choice(in: .aerosols)
+        check(engine.choice.species[0])
+
+        // Taking turns.
+        engine.choice = Choice(.turns, in: .weather)
+        _ = engine.advance(to: 0)
+        engine.paused = false
+        var seen: Set<Species> = []
+        for i in 1...6 {
+            engine.seek(0.9999)
+            for time in [Double(i) * 10, Double(i) * 10 + 0.2] {
+                let moment = engine.advance(to: time)
+                credit.update(moment, showsPanels: false)
+                let words = (credit.sublayers?.first as? CATextLayer)?.string as? String ?? ""
+                #expect(words.contains("IMERG") == (moment.species == .observedRain), "\(moment.species): \(words)")
+                seen.insert(moment.species)
+            }
+        }
+        #expect(seen == [.vapor, .rain, .observedRain])
     }
 }

@@ -22,6 +22,8 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     var lacks: Set<String> = []
     let combinedFirst = -500
 
+    private static let picture = FakeGIBS.flat(FakeGIBS.light)
+
     static func page(first: ModelStep, count: Int, lacks: Set<String> = []) -> Data {
         let names = Set(Species.allCases.flatMap { $0.variable.split(separator: ",").map(String.init) }).subtracting(lacks)
         let name = first.offset == 0 ? ModelStep.catalogHourFormat : ModelStep.catalogFormat
@@ -45,12 +47,18 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 
     var feed: NASAFeed {
         var feed = NASAFeed()
+        feed.pictureSize = FakeGIBS.size
         feed.get = { address, _ in try await self.answer(address) }
         return feed
     }
 
     private func answer(_ encoded: String) async throws -> Data {
         let address = encoded.removingPercentEncoding!
+        if address == PictureFeed.times {
+            let last = PictureFeed.halfHours(of: base.advanced(by: newest)).upperBound - 1
+            return FakeGIBS.times([last - count * 6...last])
+        }
+        if address.contains("gibs.") { return Self.picture }
         let offset = address.contains("inst3") ? 0 : ModelStep.seconds / 2
         let t = address.firstMatch(of: #/\[(\d+):\d+\]/#).flatMap { Int($0.1) }
         if t == nil {
@@ -381,7 +389,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
         #expect(await updater.update() == false)
         #expect(order == ["ssexttau", "duexttau", "tqv", "ocexttau", "suexttau", "totexttau", "prectot"])
-        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 6)
+        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 7)
         #expect(engine[.carbon].problem != nil && engine[.dust].problem == nil)
     }
 }

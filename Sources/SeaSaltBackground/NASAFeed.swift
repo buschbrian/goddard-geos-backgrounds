@@ -17,6 +17,8 @@ struct Catalog: Equatable {
     let count: Int
     /// Where NASA's combined series starts, when only that one has every part of the layer. It goes on into a forecast, so each field is checked.
     var combined: ModelStep?
+    /// Only for what comes as pictures: every half-hour NASA has.
+    var halfHours: [ClosedRange<Int>]?
     var newest: ModelStep { first.advanced(by: count - 1) }
 
     /// The run starts when its name says, and has every field from the next one on.
@@ -38,6 +40,9 @@ struct Catalog: Equatable {
 }
 
 struct NASAFeed {
+    /// Only tests ask for smaller ones.
+    var pictureSize = PictureFeed.size
+
     static func base(_ species: Species) -> String {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
     }
@@ -54,6 +59,8 @@ struct NASAFeed {
     /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three,
     /// and ten took about half as many again as six, with none refused.
     static let atOnce = 10
+    /// A field made of pictures asks for six at once.
+    static func atOnce(_ species: Species) -> Int { species.isModel ? atOnce : 1 }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -78,6 +85,7 @@ struct NASAFeed {
     }
 
     func catalog(of species: Species) async throws -> Catalog {
+        guard species.isModel else { return try Catalog(times: String(decoding: await get(PictureFeed.times, 25), as: UTF8.self)) }
         func has(_ page: String) -> Bool { species.variable.split(separator: ",").allSatisfy { page.contains(" \($0) {") } }
         let page = String(decoding: try await get(Self.base(species) + ".das", 25), as: UTF8.self)
         var catalog = try Catalog(das: page, offset: species.timeOffset)
@@ -102,6 +110,7 @@ struct NASAFeed {
     }
 
     func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
+        guard species.isModel else { return try await observed(step, in: catalog) }
         let query = try Self.query(step, of: species, in: catalog, at: address)
         guard address == nil, catalog.combined != nil else { return try Self.decode(await get(query, 90), of: species, expecting: step) }
         // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.

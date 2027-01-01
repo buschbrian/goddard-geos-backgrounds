@@ -20,6 +20,8 @@ final class FieldStore {
         self.folder = folder
         self.isReadOnly = isReadOnly
         if !isReadOnly { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        // A folder that is not there has no fields, and looking does not make one.
+        if isReadOnly, !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) { return }
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
             // What was being saved when the app was stopped. Another copy of the app may be saving one from just now.
             if !isReadOnly, url.lastPathComponent.contains(/^\d{8}_\d{4}\.f16\.sb-/),

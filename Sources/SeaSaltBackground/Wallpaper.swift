@@ -235,7 +235,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
         forecast.update(moment, showsPanels: !hidden)
-        credit.update(showsPanels: !hidden)
+        credit.update(moment, showsPanels: !hidden)
         events.showsPanels = !hidden
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })

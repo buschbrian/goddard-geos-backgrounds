@@ -9,7 +9,7 @@ let package = Package(
             name: "SaltCore",
             // Swift's release builds make C++ small, at half the speed.
             cxxSettings: [.headerSearchPath("../../vendor/metal-cpp"), .unsafeFlags(["-O2"], .when(configuration: .release))],
-            linkerSettings: [.linkedFramework("Metal"), .linkedFramework("QuartzCore"), .linkedFramework("Foundation")]
+            linkerSettings: [.linkedFramework("Metal"), .linkedFramework("QuartzCore"), .linkedFramework("Foundation"), .linkedLibrary("z")]
         ),
         .executableTarget(name: "SeaSaltBackground", dependencies: ["SaltCore"],
                           swiftSettings: [.enableUpcomingFeature("BareSlashRegexLiterals")]),

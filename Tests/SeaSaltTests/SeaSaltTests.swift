@@ -541,8 +541,8 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {
-                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged.
-                    let far = species.top * (species == .vapor ? 1.5 : 4)
+                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged. NASA's pictures of rain end at 53 mm/h.
+                    let far = species.top * (species == .vapor || species == .observedRain ? 1.5 : 4)
                     let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, far)
                     #expect(abs(end - start) > 40, "\(theme) \(palette) \(species): the field is not in the picture")
                     #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
@@ -2039,7 +2039,8 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         for theme in [Theme.night, .day] {
             painter.style = Style(theme: theme, palette: .aurora, globe: .dark)
             for (i, place) in [Float(0.3), 0.6, 0.9].enumerated() {
-                let greens = try Species.allCases.map { species in
+                // Rain from satellites has the model's colors value for value, not place for place.
+                let greens = try Species.allCases.filter(\.isModel).map { species in
                     let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString)), time = step.advanced(by: i)
                     let cells = [Float16](repeating: Float16(salt_scale_value(species.core, place)), count: Int(SALT_CELLS))
                     try store.save(cells.withUnsafeBytes { Data($0) }, for: time)
@@ -2051,4 +2052,20 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
             }
         }
     }
+}
+
+/// A picture of a layer that is not here shows an empty globe and makes no folder.
+@MainActor @Test func aSnapshotMakesNoFolder() throws {
+    let place = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), missing = place.appending(path: "nothing/observed-rain"), out = place.appending(path: "out.png")
+    try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: place) }
+    for layer in ["observed-rain", "salt", "together"] {
+        try snapshot([out.path(percentEncoded: false), "640x400@1", "0.5", missing.path(percentEncoded: false), "--layer", layer])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path(percentEncoded: false)) == ["out.png"], "\(layer)")
+        try FileManager.default.removeItem(at: out)
+    }
+    let store = try FieldStore(species: .observedRain, folder: missing, isReadOnly: true)
+    _ = (store.lastShown, store.bestWindow, store.withForecast(FieldWindow(newest: ModelStep(index: 0))))
+    store.markShown()
+    #expect(store.available.isEmpty && !FileManager.default.fileExists(atPath: missing.deletingLastPathComponent().path(percentEncoded: false)))
 }

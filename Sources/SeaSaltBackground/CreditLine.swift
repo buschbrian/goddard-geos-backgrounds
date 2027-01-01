@@ -4,20 +4,31 @@ import QuartzCore
 @MainActor
 final class CreditLine: CALayer {
     private var isNeeded = false
+    private var line: TextLine!, species: Species?
+    private let look: Style
 
     init(pixelsPerPoint: CGFloat, look: Style, layout: Layout) {
+        self.look = look
         super.init()
-        let line = TextLine(size: Layout.text, scale: pixelsPerPoint, theme: look.theme), block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block)
-        line.say("GEOS-FP: NASA Goddard · \(LabelsLayer.earthCredit(look))")
+        line = TextLine(size: Layout.text, scale: pixelsPerPoint, theme: look.theme)
+        let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block)
         line.put(x: isLeft ? block.minX : block.maxX, baseline: layout.creditLine, edge: isLeft ? .left : .right)
         addSublayer(line)
         isNeeded = !layout.hasFullCredit
         isHidden = !isNeeded
     }
-    override init(layer: Any) { super.init(layer: layer) }
+    override init(layer: Any) {
+        look = Style()
+        super.init(layer: layer)
+    }
     required init?(coder: NSCoder) { nil }
 
-    func update(showsPanels: Bool) {
+    /// Names the source of the layer on screen.
+    func update(_ moment: Engine.Moment, showsPanels: Bool) {
+        if species != moment.species {
+            species = moment.species
+            line.say("\(moment.species.credit.short) · \(LabelsLayer.earthCredit(look))")
+        }
         let hidden = showsPanels && !isNeeded
         if isHidden != hidden { isHidden = hidden }
     }

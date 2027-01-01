@@ -9,7 +9,7 @@ enum About {
     static var sections: [(heading: String, paragraphs: [String])] {
         [
             ("What you see", [
-                "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements.",
+                "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements. One layer, \(Species.observedRain.name.lowercased()), is not from the model. It is an estimate made from satellite observations.",
                 "This app is not made or endorsed by NASA.",
             ]),
             ("The layers", [
@@ -20,15 +20,16 @@ enum About {
                 "**Sulfate and nitrate.** Their optical depths, added together. Both come from people and from nature. SUEXTTAU plus NIEXTTAU in tavg3_2d_aer_Nx.",
                 "**All aerosols.** Optical depth of every kind of particle in total. TOTEXTTAU in tavg3_2d_aer_Nx.",
                 "**Rain and snow.** Total precipitation as millimeters of water per hour. PRECTOT in tavg3_2d_smp_Nx, three-hour averages.",
+                "**Satellite rain and snow.** NASA's IMERG estimate from the GPM satellites, for the same three hours as the layer above, so the two can be compared. It is not model output, and it is not a direct measurement. IMERG merges microwave and infrared observations from many satellites and uses rain gauges for calibration. Between satellite passes it moves the rain along, with motion from GEOS-FP, so the two layers are not fully independent. This is the Early Run, GPM_3IMERGHHE, the first version out. The app reads the values from the colors of the pictures in NASA's Global Imagery Browse Services (GIBS), to within 3%, and averages six half-hours. The pictures are clear below 0.1 mm/h, and clear counts as none. So a mean under 0.1 mm/h includes half-hours or pixels that were clear: no rain, rain under 0.1 mm/h or, beyond 60° from the equator, perhaps no estimate. It is a minimum. The last color means at least 53 mm/h and counts as that, so the strongest rain can be too low. The app takes the time of a picture as the start of its half-hour. NASA's list of times and its catalog fit that, but no NASA page says so.",
             ]),
             ("Color", [
-                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Rain and snow use a logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h. The others use square-root scales.",
-                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
+                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Both layers of rain and snow use one logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h, so the same amount has the same color in both. The others use square-root scales.",
+                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for both layers of rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
                 "Shown together, salt and dust share one cube-root scale. Equal distance along the two scales means equal amounts, and overlapping color is an average of the two that leans toward the one with more. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a one-line credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. For satellite rain and snow they cover only 60° north to 60° south, because IMERG has less to go on nearer the poles. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a one-line credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
@@ -41,7 +42,7 @@ enum About {
                 "Each layer fades out where a field is missing and at the end of each loop.",
             ]),
             ("Forecast", [
-                "5-Day Forecast in the menu adds 5 days of any layer but water vapor after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
+                "5-Day Forecast in the menu adds 5 days of any layer but water vapor and satellite rain and snow after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
@@ -59,18 +60,20 @@ enum About {
                 "Fly Home and Fly Here in the menu bring the globe round to one of your cities and closer for 20 seconds, then let it go again. Up close the model's cells of about 17 miles look soft, because no detail is made up to fill them. With Reduce Motion on, the globe fades to the closer view instead.",
             ]),
             ("Over your home city", [
-                "With a home city set, its name carries the model's value for the field nearest the time shown, and the \(FieldWindow.days)-day chart can draw that value instead of the global mean. It is the model's value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.",
+                "With a home city set, its name carries the model's value for the field nearest the time shown, and the \(FieldWindow.days)-day chart can draw that value instead of the global mean. For satellite rain and snow it is IMERG's estimate instead. Where every picture was clear, or all but a little, it says under 0.1 mm/h, and farther than 60° from the equator it is a dash, because there the pictures do not tell no rain from no estimate. It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.",
                 "Optical depth is for the whole column of air, not what is at the ground. A dash, or a gap in the chart, means the field is not here or is still being read. Value at Home, in the city's submenu, turns the number off. Panels and Sizes chooses what the chart shows.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",
             ]),
             ("On this Mac", [
-                "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate and \(LayerState.size(Species.carbon.downloadBytes)) for carbon. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
+                "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate, \(LayerState.size(Species.carbon.downloadBytes)) for carbon and \(LayerState.size(Species.observedRain.downloadBytes)) for satellite rain and snow. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
                 "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",
             ]),
             ("Credit and sources", [
                 "The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.",
+                "Satellite rain and snow: The IMERG data were provided by the NASA/Goddard Space Flight Center's Mesoscale Atmospheric Processes Laboratory and PPS, which develop and compute IMERG as a contribution to GPM, and archived at the NASA GES DISC. We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS).",
+                "The dataset: Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan, 2024: GPM IMERG Early Precipitation L3 Half Hourly 0.1 degree x 0.1 degree V07. Greenbelt, MD, Goddard Earth Sciences Data and Information Services Center (GES DISC). doi:10.5067/GPM/IMERG/3B-HH-E/07",
                 "Lights: NASA's Black Marble, NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
                 "City names, coastlines and country borders: made with Natural Earth, public domain.",
                 "Storms and wildfires: NASA's Earth Observatory Natural Event Tracker (EONET), which lists reports from others. Most are from the Global Disaster Alert and Coordination System (GDACS). Others are from the Joint Typhoon Warning Center (JTWC) and Integrated Reporting of Wildfire Information (IRWIN). The line on screen names the sources of the events for the layer shown.",
@@ -79,6 +82,8 @@ enum About {
                 "[NASA Global Modeling and Assimilation Office](https://gmao.gsfc.nasa.gov/)",
                 "[GEOS near-real-time data and NASA's notes on its use](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/)",
                 "[NASA Center for Climate Simulation](https://www.nccs.nasa.gov/)",
+                "[NASA IMERG](https://gpm.nasa.gov/data/imerg)",
+                "[NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/)",
                 "[NASA Earth Observatory: the night lights picture](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/)",
                 "[Natural Earth](https://www.naturalearthdata.com/)",
                 "[NASA EONET](https://eonet.gsfc.nasa.gov/)",
