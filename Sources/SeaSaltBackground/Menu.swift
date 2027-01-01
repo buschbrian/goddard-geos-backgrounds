@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), own: [Place] = [], showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -101,16 +101,18 @@ struct MenuContents {
             .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
     }
 
-    /// A status as a short line with the rest under it, in lines of up to 26 characters.
+    /// A status as a short line with the rest under it, in lines of up to 24 characters.
     static func short(_ status: String) -> (title: String, words: String?) {
-        if status.hasPrefix("Loading "), let comma = status.lastIndex(of: ",") { return (String(status[..<comma]), String(status[comma...].dropFirst(2))) }
-        let parts = status.split(separator: ". ", maxSplits: 1).map(String.init)
-        if parts[0].count <= 25 { return (parts[0], parts.count > 1 ? parts[1] : nil) }
-        var lines: [String] = []
-        for word in status.split(separator: " ") {
-            if let last = lines.last, last.count + word.count < 26 { lines[lines.count - 1] += " \(word)" } else { lines.append(String(word)) }
+        if status.hasPrefix("Loading "), let comma = status.lastIndex(of: ",") {
+            let name = status[..<comma].dropFirst(8)
+            return ("Loading", name.prefix(1).uppercased() + name.dropFirst() + "\n" + status[comma...].dropFirst(2))
         }
-        return ("Download waiting", lines.joined(separator: "\n"))
+        let parts = status.split(separator: ". ", maxSplits: 1).map(String.init), isShort = parts[0].count <= 20
+        var lines: [String] = []
+        for word in (isShort ? parts.dropFirst().joined() : status).split(separator: " ") {
+            if let last = lines.last, last.count + word.count < 24 { lines[lines.count - 1] += " \(word)" } else { lines.append(String(word)) }
+        }
+        return (isShort ? parts[0] : "Download waiting", lines.isEmpty ? nil : lines.joined(separator: "\n"))
     }
 
     /// After the dates of the analysis.
@@ -134,7 +136,7 @@ struct MenuContents {
             item.tag = tag
             guard let words else { return item }
             if #available(macOS 14.4, *) { item.subtitle = words } else { item.title += ". " + words }
-            item.setAccessibilityLabel("\(title). \(words)")
+            item.setAccessibilityLabel("\(title). \(words.replacing("\n", with: " "))")
             return item
         }
         func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
@@ -147,7 +149,8 @@ struct MenuContents {
 
         // What is on screen, and how its download is going. Kept to short lines, because the longest one sets the width of the menu.
         let names = engine.layers.map(\.name).enumerated().map { $0 == 0 ? $1 : $1.lowercased() }.joined(separator: " and ")
-        var all = [item((engine.paused ? "Paused: " : "") + names, under: engine.window.map { "\($0.oldest.dayLabel) to \($0.newest.dayLabel)" + forecastWords } ?? "No data yet")]
+        let dates = engine.window.map { "\($0.oldest.dayLabel) to \($0.newest.dayLabel)" + forecastWords } ?? "No data yet"
+        var all = [engine.paused ? item("Paused", under: names + "\n" + dates) : item(names, under: dates)]
         all += engine.statuses.map { let (title, words) = Self.short($0); return item(title, under: words) }
         all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
@@ -161,21 +164,25 @@ struct MenuContents {
             all.append(row)
         }
 
+        func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
+            [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
+        }
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
-                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
-                     heading("Your Cities")]
-            + own.enumerated().map { item("Remove \($1.name)", #selector(App.removeCity), tag: $0) } + [item("Add a City…", #selector(App.addCity), key: "a")]
+                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
+            + group("How Many Cities", cities, #selector(App.setCities), name: \.name) + [heading("Your Cities")]
+            + own.enumerated().map { item("Remove \($1.name.count > 24 ? $1.name.prefix(23) + "…" : $1.name)", #selector(App.removeCity), tag: $0) } + [item("Add a City…", #selector(App.addCity), key: "a")]
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
             + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
             + [heading("Swap Left and Right")]
-            + Row.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
+            // Without room beside the globe the legend and the numbers are parts of the other rows.
+            + Row.allCases.enumerated().map { item($1.name, showsPanels && (hasSides || $1 != .middle) ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
+            + [heading("Text Size")] + TextSize.allCases.enumerated().map { item($1.name, textSizes.contains($1) ? #selector(App.setTextSize) : nil, on: arrangement.text == $1, tag: $0) }
+            + [heading("Globe Size")]
+            + GlobeSize.allCases.enumerated().map { item($1.name, globeSizes.contains($1) ? #selector(App.setGlobeSize) : nil, on: arrangement.globe == $1, tag: $0) }
             + [line(), item("Put Everything Back", arrangement == Arrangement() ? nil : #selector(App.resetPanels))]
 
-        func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
-            [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
-        }
         let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)
         for (item, palette) in zip(colors.dropFirst(), Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
         let next = next
@@ -183,7 +190,7 @@ struct MenuContents {
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
                 submenu("On the Globe", globe),
-                submenu("Data Panels", panels),
+                submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
                     + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
                 submenu("Playback", [

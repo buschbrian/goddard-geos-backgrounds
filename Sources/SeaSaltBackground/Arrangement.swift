@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// The parts of the words beside the globe that can be turned off one by one.
 enum Panel: String, CaseIterable {
@@ -31,18 +32,35 @@ enum Row: String, CaseIterable {
     }
 }
 
-/// Which panels are shown, and which rows have their sides the other way around.
-struct Arrangement: Equatable {
-    var hidden: Set<Panel> = [], swapped: Set<Row> = []
+/// How large the words beside the globe and the names on it are. Standard is as large as the room beside a full globe allows.
+enum TextSize: String, CaseIterable {
+    case small, standard, large
+    var name: String { self == .small ? "Small" : self == .standard ? "Standard" : "Large" }
+    var factor: CGFloat { self == .small ? 0.8 : self == .standard ? 1 : 1.2 }
+}
 
-    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels")
-    init(hidden: Set<Panel> = [], swapped: Set<Row> = []) { (self.hidden, self.swapped) = (hidden, swapped) }
+enum GlobeSize: String, CaseIterable {
+    case small, medium, full
+    var name: String { self == .small ? "Small" : self == .medium ? "Medium" : "Full" }
+    var factor: CGFloat { self == .small ? 0.7 : self == .medium ? 0.85 : 1 }
+}
+
+/// Which panels are shown, which rows have their sides the other way around, and how large everything is.
+struct Arrangement: Equatable {
+    var hidden: Set<Panel> = [], swapped: Set<Row> = [], text = TextSize.standard, globe = GlobeSize.full
+
+    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels", text: "textSize", globe: "globeSize")
+    init(hidden: Set<Panel> = [], swapped: Set<Row> = [], text: TextSize = .standard, globe: GlobeSize = .full) { (self.hidden, self.swapped, self.text, self.globe) = (hidden, swapped, text, globe) }
     init(in settings: UserDefaults) {
         hidden = Set((settings.stringArray(forKey: Self.keys.hidden) ?? []).compactMap(Panel.init))
         swapped = Set((settings.stringArray(forKey: Self.keys.swapped) ?? []).compactMap(Row.init))
+        text = settings.string(forKey: Self.keys.text).flatMap(TextSize.init) ?? .standard
+        globe = settings.string(forKey: Self.keys.globe).flatMap(GlobeSize.init) ?? .full
     }
     func save(in settings: UserDefaults) {
         settings.set(hidden.map(\.rawValue).sorted(), forKey: Self.keys.hidden)
         settings.set(swapped.map(\.rawValue).sorted(), forKey: Self.keys.swapped)
+        settings.set(text.rawValue, forKey: Self.keys.text)
+        settings.set(globe.rawValue, forKey: Self.keys.globe)
     }
 }

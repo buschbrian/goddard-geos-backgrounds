@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -44,7 +44,9 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         arguments.removeSubrange(i...(i + 1))
         return Set(values)
     }
-    let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self))
+    let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self),
+                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full)
+    let density = try list("--cities", CityDensity.self).first ?? .standard
     var own: [Place] = []
     if let i = arguments.firstIndex(of: "--city") {
         guard i + 1 < arguments.count, let cut = arguments[i + 1].firstIndex(of: "="), let at = Place.coordinates(String(arguments[i + 1][..<cut]))
@@ -55,7 +57,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--city 40.69,-111.88=Millcreek]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -79,7 +81,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     panels.update(moment, stats: statistics)
     let overlay = CALayer()
     overlay.frame = CGRect(origin: .zero, size: size)
-    let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style, own: own)
+    let cities = PlacesLayer(pixelsPerPoint: scale * layout.zoom, look: style, own: own, cities: density)
     layout.cover(cities, size: size)
     cities.place(layout)
     overlay.addSublayer(cities)

@@ -9,13 +9,14 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
 @MainActor @Test func cityNamesStayApartAndOnTheGlobe() {
     for size in sizes {
         let layout = layout(size), middle = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom), radius = layout.radius / layout.zoom
-        for tilt in Tilt.allCases {
-            let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: tilt))
+        for (tilt, cities) in Tilt.allCases.flatMap({ tilt in CityDensity.allCases.map { (tilt, $0) } }) {
+            let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: tilt), cities: cities)
             places.place(layout)
             for longitude in stride(from: 0.0, to: 360, by: 3) {
                 places.update(longitude: longitude)
                 let all = places.shown
-                #expect(all.filter { $0.opacity > 0.9 }.count >= 2, "\(tilt) \(longitude): \(all.map(\.name))")
+                #expect(all.filter { $0.opacity > 0.9 }.count >= (cities == .few ? 0 : 2), "\(tilt) \(cities) \(longitude): \(all.map(\.name))")
+                if cities.isCrowded { #expect(all.allSatisfy { a in a.opacity == 1 || hypot(max(abs(a.box.minX - middle.x), abs(a.box.maxX - middle.x)), max(abs(a.box.minY - middle.y), abs(a.box.maxY - middle.y))) > radius - 20 || hypot(a.anchor.x - middle.x, a.anchor.y - middle.y) > radius * 0.9 }, "\(tilt) \(cities) \(longitude): a name half faded away from the edge") }
                 for (i, a) in all.enumerated() {
                     for (x, y) in [(a.box.minX, a.box.minY), (a.box.maxX, a.box.minY), (a.box.minX, a.box.maxY), (a.box.maxX, a.box.maxY)] {
                         #expect(hypot(x - middle.x, y - middle.y) < radius, "\(a.name) at \(longitude)")
@@ -28,14 +29,14 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
 }
 
 /// Names fade as the globe turns. At the Fast speed a frame turns it by a tenth of a degree.
-@MainActor @Test func cityNamesNeverBlink() {
-    let places = PlacesLayer(pixelsPerPoint: 1)
+@MainActor @Test(arguments: [CityDensity.standard, .many, .most]) func cityNamesNeverBlink(_ cities: CityDensity) {
+    let places = PlacesLayer(pixelsPerPoint: 1, cities: cities)
     places.place(layout(sizes[1]))
     var before: [String: Double] = [:]
     for i in 0...3600 {
-        places.update(longitude: Double(i) / 10)
+        places.update(longitude: Double(i) / 10, at: Double(i) / 60)
         let now = Dictionary(uniqueKeysWithValues: places.shown.map { ($0.name, $0.opacity) })
-        if i > 0 { for name in Set(before.keys).union(now.keys) { #expect(abs(before[name, default: 0] - now[name, default: 0]) < 0.35, "\(name) at \(Double(i) / 10)") } }
+        if i > 0 { for name in Set(before.keys).union(now.keys) { #expect(abs(before[name, default: 0] - now[name, default: 0]) < (cities.isCrowded ? 0.15 : 0.35), "\(name) at \(Double(i) / 10)") } }
         before = now
     }
     #expect(before.count > 3)
@@ -51,6 +52,32 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
     places.update(longitude: 36.81, events: [nairobi])
     #expect(!places.shown.contains { $0.name == "Nairobi" })
     #expect(Set(Place.all.map(\.name)).count == Place.all.count)
+}
+
+@MainActor @Test func moreCitiesAddToTheOnesBefore() {
+    let lists = CityDensity.allCases.map { $0.places.map(\.name) }
+    #expect(lists.map(\.count) == [16, 38, 199, 561])
+    for (less, more) in zip(lists, lists.dropFirst()) { #expect(Array(more.prefix(less.count)) == less) }
+    #expect(Set(lists[3]).count == lists[3].count && CityDensity.most.places.allSatisfy { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 })
+    let seen = CityDensity.allCases.map { cities in
+        let places = PlacesLayer(pixelsPerPoint: 1, cities: cities)
+        places.place(layout(sizes[1]))
+        return stride(from: 0.0, to: 360, by: 30).map { places.update(longitude: $0); return places.shown.count }.reduce(0, +)
+    }
+    #expect(seen == seen.sorted() && Set(seen).count == 4, "\(seen)")
+}
+
+/// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.
+@MainActor @Test func namesThatTakeTurnsNeverCross() {
+    for (cities, rate) in [(CityDensity.many, 60.0), (.most, 60), (.most, 120)] {
+        let places = PlacesLayer(pixelsPerPoint: 1, cities: cities)
+        places.place(layout(sizes[1]))
+        for i in 0..<Int(240 * rate) {
+            places.update(longitude: Double(i) / rate * 1.5, at: Double(i) / rate)
+            let all = places.shown.filter { $0.opacity > 0.15 }
+            for (i, a) in all.enumerated() { for b in all[(i + 1)...] where a.box.intersects(b.box) { Issue.record("\(a.name) \(a.opacity) and \(b.name) \(b.opacity), \(cities)") } }
+        }
+    }
 }
 
 /// Millcreek is beside Salt Lake City, which gives way to it.

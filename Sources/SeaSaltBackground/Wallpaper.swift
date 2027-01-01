@@ -15,6 +15,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// A forecast is never shown without the word, whatever else is hidden.
     private let forecast = CALayer()
     private let layout: Layout
+    /// Whether the legend and the numbers stand beside the globe, where they can change places.
+    var hasSides: Bool { layout.flanks != nil }
+    let textSizes: Set<TextSize>, globeSizes: Set<GlobeSize>
     private let engine: Engine
     private let painter: Painter
     /// Only while frames follow one another. The layer gives out no drawables of its own as long as it has one.
@@ -24,15 +27,16 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
 
-    init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], fadeIn: Bool) {
+    init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
-        let size = screen.frame.size
-        layout = Layout(size: size, free: screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY), arrangement: arrangement)
+        let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        layout = Layout(size: size, free: free, arrangement: arrangement)
+        (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
-        places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own)
+        places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
 
@@ -74,7 +78,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         // Where the date would be.
         if let r = layout.statistics {
             word.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.minY + Layout.upperLine(0, ruleAfter: 2), edge: layout.isOnLeft(r) ? .left : .right)
-        } else { word.put(x: layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: .right) }
+        } else { word.put(x: layout.isOnLeft(layout.scale) ? layout.scale.minX : layout.scale.maxX, baseline: layout.scale.minY + Layout.noteLine, edge: layout.isOnLeft(layout.scale) ? .left : .right) }
         forecast.addSublayer(word)
         forecast.isHidden = true
         view.layer?.addSublayer(forecast)
@@ -198,7 +202,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let moment = engine.advance(to: time)
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         events.update(moment, at: engine.paused ? nil : time, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay)
-        places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown)
+        places.update(longitude: moment.longitude, events: events.isHidden ? [] : events.shown, at: engine.paused ? nil : time)
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }

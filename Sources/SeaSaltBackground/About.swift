@@ -27,7 +27,7 @@ enum About {
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Data Panels in the menu turns each one on or off and swaps the left and right sides.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude. They describe the nearest NASA field, not the picture drawn between two fields. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
@@ -53,8 +53,8 @@ enum About {
                 "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",
             ]),
             ("City names", [
-                "A few capitals and other cities, to find your way by. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
-                "Add a City in the menu puts your own on the globe. The name you type goes to Apple's map service to find the place. A latitude and longitude stay on this Mac, and so does the list of your cities.",
+                "Capitals and other cities, to find your way by. How Many Cities in the menu shows fewer or more, and where two names would meet only one shows. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
+                "Add a City in the menu puts your own on the globe. The name you type goes to Apple's map service to find the place. A latitude and longitude are not sent, nor is any text with more than one number, and the list of your cities stays on this Mac.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",
@@ -121,7 +121,9 @@ enum About {
     /// Never shown, because the app has no menu bar of its own. It gives the window the usual keys.
     static func makeKeys() -> NSMenu {
         let edit = NSMenu(title: "Edit"), main = NSMenu()
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit

@@ -12,8 +12,8 @@ parts below, which keep their own terms.
   States, and asks to be acknowledged as the source.
 - Resources/borders-50m.bin: from Natural Earth's 1:50m boundary lines on
   land, version 5.1.2, public domain. Simplified a little.
-- City names and places in the code: from Natural Earth's populated places,
-  public domain.
+- Resources/cities.txt, and the city names and places in the code: from
+  Natural Earth's 1:10m populated places, public domain.
 - GEOS data, downloaded when the app runs and drawn in docs/: provided by the
   Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight
   Center through the online data portal in the NASA Center for Climate

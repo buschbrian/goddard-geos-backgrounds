@@ -6,6 +6,8 @@ final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer(), how = CALayer(), left = CALayer(), right = CALayer(), trend = CALayer()
     private let pixelsPerPoint: CGFloat
     private var subject, range, collection, measure, measured, cadence, day, time, average, computed: TextLine!
+    /// The system and who runs it, under the name of the data.
+    private var makers: [TextLine] = []
     /// The names and values under the rule on the left. A long variable takes a second line.
     private var facts: [(name: TextLine, value: TextLine)] = []
     private var more: TextLine!
@@ -45,16 +47,13 @@ final class PanelsLayer: CALayer {
             return t
         }
         func heading(_ string: String, in panel: CALayer) -> TextLine { text(string, in: panel, size: 12, weight: .semibold) }
-        func upper(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 2) }
         for (rule, panel) in [(leftRule, data), (headRule, statistics), (rightRule, statistics)] {
             rule.backgroundColor = theme.rule(0.25)
             panel.addSublayer(rule)
         }
 
         subject = text(in: data, size: 28, alpha: 1)
-        subject.put(x: 0, baseline: upper(0))
-        text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1).put(x: 0, baseline: upper(1))
-        text("NASA Goddard Space Flight Center", in: data).put(x: 0, baseline: upper(2))
+        makers = [text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1), text("NASA Goddard Space Flight Center", in: data)]
         facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "")]
             .map { (text($0.0, in: data), text($0.1, in: data)) }
         more = text(in: data)
@@ -140,12 +139,15 @@ final class PanelsLayer: CALayer {
         func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
 
         let isLong = !(more.string as? String ?? "").isEmpty
+        // At the right edge of the screen the values end there, like the numbers.
+        let isLeft = isOnLeft(layout.data), edge = isLeft ? CATextLayerAlignmentMode.left : .right, column = isLeft ? Self.factColumn : width
+        for (i, line) in ([subject!] + makers).enumerated() { line.put(at: isLeft, of: width, baseline: upper(i)) }
         for (i, fact) in facts.enumerated() {
             let y = upper(3 + i + (isLong && i > 1 ? 1 : 0))
             fact.name.put(x: 0, baseline: y)
-            fact.value.put(x: Self.factColumn, baseline: y)
+            fact.value.put(x: column, baseline: y, edge: edge)
         }
-        more.put(x: Self.factColumn, baseline: upper(5))
+        more.put(x: column, baseline: upper(5), edge: edge)
         place(leftRule, after: 2)
         place(headRule, after: 2)
 
@@ -154,10 +156,17 @@ final class PanelsLayer: CALayer {
         let names = isLarge ? 3 : 2
         for (i, column) in columns.enumerated() { column.name.put(x: species > 1 && i == 0 ? middle : width, baseline: upper(names), edge: .right) }
         for (i, line) in [day!, time!, average!].enumerated() { line.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(i)) }
-        average.isHidden = species > 1 && !isLarge
+        let showsDate = layout.shows(.date), showsNumbers = layout.shows(.numbers)
+        for t in [day!, time!] { t.isHidden = !showsDate }
+        average.isHidden = species > 1 && !isLarge || !showsDate
+        headRule.isHidden = !showsDate
         var line = species > 1 ? names : 2
+        // The lines this panel has with nothing turned off, so that the chart stays where it is.
+        let end = line + (isLarge ? species > 1 ? 3 : 2 : rows.count)
         for (i, row) in rows.enumerated() {
-            let hidden = isLarge && (i == 0 || i == 3 && species == 1)
+            let isMean = i == 0 || i == 3
+            // Without room beside the globe the mean and the share are here, and still belong to the numbers.
+            let hidden = isLarge ? i == 0 || i == 3 && species == 1 : !(isMean ? showsNumbers : showsDate)
             row.label.isHidden = hidden
             for (k, value) in row.values.enumerated() { value.isHidden = hidden || k >= species }
             guard !hidden else { continue }
@@ -165,14 +174,14 @@ final class PanelsLayer: CALayer {
             row.label.put(x: 0, baseline: upper(line))
             for (k, value) in row.values.enumerated() { value.put(x: species > 1 && k == 0 ? middle : width, baseline: upper(line), edge: .right) }
         }
-        rightRule.isHidden = isLarge
-        rightRule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint)
+        rightRule.isHidden = isLarge || !showsDate && !showsNumbers
+        rightRule.frame = CGRect(x: 0, y: upper(end) - 10, width: width, height: 1 / pixelsPerPoint)
         computed.isHidden = !isLarge
-        computed.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(line + 1) - 8)
+        computed.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(end + 1) - 8)
         for (i, t) in method.enumerated() { t.put(at: isOnLeft(layout.method), of: width, baseline: Layout.lowerLine(i)) }
 
         // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
-        let top = isLarge ? Layout.lowerLine(0) : upper(line + 1) - 8, bottom = isLarge ? -48 : -Layout.chartRoom
+        let top = isLarge ? Layout.lowerLine(0) : upper(end + 1) - 8, bottom = isLarge ? -48 : -Layout.chartRoom
         spans.put(x: 0, baseline: top)
         range.put(x: width, baseline: top, edge: .right)
         sparkline = CGRect(x: 0, y: bottom, width: width, height: top - bottom - (isLarge ? 18 : 11))
@@ -224,7 +233,7 @@ final class PanelsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         data.isHidden = layout.data == nil || !layout.shows(.dataset)
-        statistics.isHidden = layout.statistics == nil || !layout.shows(.date)
+        statistics.isHidden = layout.statistics == nil || !layout.shows(.date) && (layout.flanks != nil || !layout.shows(.numbers))
         if let r = layout.data { data.frame = r.snapped(to: pixelsPerPoint) }
         if let r = layout.statistics { statistics.frame = r.snapped(to: pixelsPerPoint) }
         how.isHidden = layout.method == nil || !layout.shows(.method)

@@ -91,7 +91,7 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String] {
     var out: [String] = []
     let blocks: [CGRect] = [layout.timeline, layout.scale] + [layout.sources, layout.data, layout.statistics].compactMap { $0 }
-    let left = blocks.map(\.minX).min()!, right = blocks.map(\.maxX).max()!, near: CGFloat = 0.6
+    let left = blocks.map(\.minX).min()!, right = blocks.map(\.maxX).max()!, near = max(0.6, 0.5 / layout.zoom + 0.01)
     let middle = layout.center.x / layout.zoom, column = right - Layout.labelWidth
     for t in all {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
@@ -288,6 +288,46 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
     }
 }
 
+/// Also once the first fields are on screen and more are on their way.
+@MainActor @Test func aFirstLoadSaysHowFarItIsWithoutTheTimeline() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, fields: 100..<230)])
+        engine.seek(0.6)
+        let layout = layouts(screens[3], Arrangement(hidden: [.timeline]))[0].layout
+        #expect(engine.advance(to: 0).loaded != nil)
+        #expect(written(engine, layout, size: screens[3], status: "Loading sea salt, 130 of 240 fields", drawn: false).contains { $0.text.contains("130 of 240") })
+    }
+}
+
+/// Every size keeps the rules, smaller words are smaller everywhere, and larger ones never cost the panels.
+@MainActor @Test func wordsAndGlobeComeInSizes() throws {
+    try inFolder { folder in
+        for show in [Show.carbon, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }, show: show, includesForecast: true)
+            engine.seek(0.95)
+            for size in screens + [CGSize(width: 1080, height: 1920)] {
+                let usual = layouts(size)
+                for globe in GlobeSize.allCases {
+                    for text in TextSize.allCases where text != .standard || globe != .full {
+                        for (i, (name, layout)) in layouts(size, Arrangement(text: text, globe: globe)).enumerated() {
+                            let found = problems(written(engine, layout, size: size), layout, size: size)
+                            #expect(found.isEmpty, "\(show) \(name) \(text) \(globe):\n\(found.joined(separator: "\n"))")
+                            let before = usual[i].layout
+                            #expect(text == .small ? layout.zoom < before.zoom - 0.05 : layout.zoom >= before.zoom, "\(name) \(text) \(globe): \(layout.zoom)")
+                            #expect((layout.flanks != nil) == (before.flanks != nil) && layout.data != nil, "\(name) \(text) \(globe)")
+                            #expect(globe == .full ? layout.radius > before.radius * 0.7 : layout.radius <= before.radius * 0.95, "\(name) \(text) \(globe): \(layout.radius)")
+                            // What can be chosen looks different from every other choice.
+                            let free = i == 0 ? CGRect(x: 0, y: 70, width: size.width, height: size.height - 104) : CGRect(x: 70, y: 0, width: size.width - 70, height: size.height - 34)
+                            let sizes = Layout.globeSizes(size: size, free: free, Arrangement(text: text)).map { Layout(size: size, free: free, arrangement: Arrangement(text: text, globe: $0)).radius }.sorted()
+                            #expect(zip(sizes, sizes.dropFirst()).allSatisfy { $0 < $1 * 0.97 }, "\(name) \(text): \(sizes)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Each row can have its sides the other way around, and every panel can go, without anything touching or leaving its edge.
 @MainActor @Test func panelsCanChangePlacesAndGo() throws {
     try inFolder { folder in
@@ -301,8 +341,10 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(show) \(name) \(swapped):\n\(found.joined(separator: "\n"))")
                         let middle = layout.center.x / layout.zoom
                         #expect((all.first { $0.text.hasPrefix("GEOS Forward") }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
+                        #expect((all.first { $0.text == "SOURCES" }!.ink.midX > middle) == swapped.contains(.bottom), "\(name)")
+                        // At the right edge the words end there, whatever their size.
+                        if swapped.contains(.top) { for start in ["GEOS Forward", "NASA Goddard Space", "0.3125°"] { #expect(abs(all.first { $0.text.hasPrefix(start) }!.ink.maxX - layout.data!.maxX) < 1, "\(name): \(start)") } }
                         if layout.flanks != nil {
-                            #expect((all.first { $0.text == "SOURCES" }!.ink.midX > middle) == swapped.contains(.bottom), "\(name)")
                             #expect((all.first { $0.text == show.species[0].legend.measure }!.ink.midX > middle) == swapped.contains(.middle), "\(name)")
                         }
                     }
@@ -313,6 +355,13 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
             for (panel, _) in marks {
                 let all = written(engine, layouts(size, Arrangement(hidden: [panel]))[0].layout, size: size, drawn: false).map(\.text)
                 for (other, words) in marks { #expect(all.contains { $0.hasPrefix(words) } == (other != panel), "\(show) without \(panel): \(words)") }
+            }
+            // Without room beside the globe the mean and the share stand with the maximum, and each still goes with its own panel.
+            let upright = CGSize(width: 1080, height: 1920), rows: [(Panel, String)] = [(.date, "Maximum"), (.date, "Where"), (.numbers, "Global mean"), (.numbers, "Area above"), (.chart, "GLOBAL MEAN")]
+            for hidden in [[.date], [.numbers], [.date, .numbers]] as [Set<Panel>] {
+                let layout = layouts(upright, Arrangement(hidden: hidden))[0].layout, all = written(engine, layout, size: upright), found = problems(all, layout, size: upright)
+                for (panel, words) in rows { #expect(all.contains { $0.text.hasPrefix(words) } != hidden.contains(panel), "\(show) upright without \(hidden): \(words)") }
+                #expect(found.isEmpty, "\(show) upright without \(hidden):\n\(found.joined(separator: "\n"))")
             }
         }
     }

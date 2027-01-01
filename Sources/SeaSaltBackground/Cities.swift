@@ -17,12 +17,40 @@ extension Place {
         settings.set(places.map { ["name": $0.name, "latitude": $0.latitude, "longitude": $0.longitude] as [String: Any] }, forKey: key)
     }
 
-    /// Two numbers, such as 40.69, -111.88. Nil for anything else.
+    /// A latitude and longitude as people write them: 40.69, -111.88 or 40.69° N, 111.88° W or 40°41′ N 111°53′ W. Nil for anything else.
     static func coordinates(_ text: String) -> (latitude: Double, longitude: Double)? {
-        guard let m = text.wholeMatch(of: /\s*([-−]?\d+(?:\.\d+)?)°?\s*[,\s]\s*([-−]?\d+(?:\.\d+)?)°?\s*/),
-              let latitude = Double(m.1.replacing("−", with: "-")), let longitude = Double(m.2.replacing("−", with: "-")),
-              abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
-        return (latitude, longitude)
+        var words = text.uppercased()
+        for (way, letter) in [("NORTH", "N"), ("SOUTH", "S"), ("EAST", "E"), ("WEST", "W")] { words = words.replacing(way, with: letter) }
+        for (mark, plain) in [("−", "-"), ("–", "-"), ("—", "-"), ("º", "°"), ("’", "′"), ("'", "′"), ("”", "″"), ("\"", "″"), ("(", " "), (")", " "), ("[", " "), ("]", " ")] {
+            words = words.replacing(mark, with: plain)
+        }
+        /// An angle at the start of what is left, with its letter before or after it.
+        func angle(_ rest: inout Substring) -> (value: Double, way: Character?)? {
+            guard let m = rest.prefixMatch(of: /\s*([NSEW])?\s*([+-])?(\d+(?:\.\d+)?)(?:\s*°)?(?:\s*(\d+(?:\.\d+)?)\s*′(?:\s*(\d+(?:\.\d+)?)\s*″)?)?/) else { return nil }
+            rest = rest[m.range.upperBound...]
+            var way = m.1?.first
+            if way == nil, let after = rest.prefixMatch(of: /\s*([NSEW])/) { (way, rest) = (after.1.first, rest[after.range.upperBound...]) }
+            guard let degrees = Double(m.3), let minutes = Double(m.4 ?? "0"), let seconds = Double(m.5 ?? "0"), minutes < 60, seconds < 60, way == nil || m.2 == nil else { return nil }
+            let size = degrees + minutes / 60 + seconds / 3600
+            return (m.2 == "-" || way == "S" || way == "W" ? -size : size, way)
+        }
+        var rest = words[...]
+        guard let first = angle(&rest), let gap = rest.prefixMatch(of: /\s*[,;\/]\s*|\s+/) else { return nil }
+        rest = rest[gap.range.upperBound...]
+        guard let second = angle(&rest), rest.allSatisfy(\.isWhitespace), (first.way == nil) == (second.way == nil) else { return nil }
+        let isTurned = first.way == "E" || first.way == "W"
+        if let way = second.way, (way == "N" || way == "S") != isTurned { return nil }
+        let (latitude, longitude) = isTurned ? (second.value, first.value) : (first.value, second.value)
+        return abs(latitude) <= 90 && abs(longitude) <= 180 ? (latitude, longitude) : nil
+    }
+
+    /// Whether a text may go to the map service. Anything that could be someone's position, even one that cannot be read, stays here.
+    static func isName(_ text: String) -> Bool {
+        // A name has one number at most, as a postal code. Grid references and plus codes are positions too.
+        if text.contains(/[°º′″]|\d[.,]\d|\w\+\w/) || text.matches(of: /\d+/).count > 1 { return false }
+        let directions: Set = ["N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST", "LAT", "LATITUDE", "LON", "LONG", "LONGITUDE", "DEG", "DEGREES", "MIN", "MINUTES", "SEC", "SECONDS", "AND"]
+        let words = text.uppercased().split { !$0.isLetter }.map(String.init)
+        return text.contains(where: \.isNumber) ? words.contains { $0.count > 1 && !directions.contains($0) } : !words.isEmpty
     }
 
     var position: String { String(format: "%.2f° %@, %.2f° %@", abs(latitude), latitude < 0 ? "S" : "N", abs(longitude), longitude < 0 ? "W" : "E") }
@@ -31,28 +59,36 @@ extension Place {
 /// Asks for a city, finds it and asks again before it goes on the globe.
 @MainActor
 enum CityDialog {
-    static func run() async -> Place? {
-        guard let text = ask("Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return nil }
-        var name = "", detail = "", latitude = 0.0, longitude = 0.0
-        if let typed = Place.coordinates(text) {
-            (latitude, longitude) = typed
-        } else {
-            let found = try? await CLGeocoder().geocodeAddressString(text)
-            guard let city = found?.first, let location = city.location else {
-                let alert = NSAlert()
-                alert.messageText = "No place was found for “\(text)”"
-                alert.informativeText = "Check the spelling and the internet connection, or type its latitude and longitude."
-                NSApp.activate()
-                alert.runModal()
-                return nil
-            }
-            (latitude, longitude) = (location.coordinate.latitude, location.coordinate.longitude)
-            name = city.locality ?? city.name ?? text
-            detail = [city.locality ?? city.name, city.administrativeArea, city.country].compactMap { $0 }.joined(separator: ", ") + "\n"
+    /// The questions hold up whatever started them, so none is asked from a task: the rest of the app's tasks would wait for the answer.
+    static func run(_ add: @escaping @MainActor (Place) -> Void) {
+        guard let text = ask("Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
+        if let at = Place.coordinates(text) { return confirm(Place("", at.latitude, at.longitude), "", add) }
+        guard Place.isName(text) else {
+            return tell("“\(text)” could not be read", "Type a latitude and longitude like 40.69, -111.88 or 40.69° N, 111.88° W, or the name of a city. Nothing was sent.")
         }
-        let place = Place("", latitude, longitude)
-        guard let chosen = ask("Add this city?", detail + place.position + "\n\nName on the globe:", button: "Add", text: name) else { return nil }
-        return Place(String(chosen.prefix(40)), latitude, longitude)
+        Task {
+            let city = try? await CLGeocoder().geocodeAddressString(text).first
+            let found = city?.location.map { Place(city?.locality ?? city?.name ?? text, $0.coordinate.latitude, $0.coordinate.longitude) }
+            let words = [city?.locality ?? city?.name, city?.administrativeArea, city?.country].compactMap { $0 }.joined(separator: ", ")
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    if let found { return confirm(found, words + "\n", add) }
+                    tell("No place was found for “\(text)”", "Check the spelling and the internet connection, or type its latitude and longitude.")
+                }
+            }
+        }
+    }
+
+    private static func confirm(_ place: Place, _ words: String, _ add: @MainActor (Place) -> Void) {
+        guard let name = ask("Add this city?", words + place.position + "\n\nName on the globe:", button: "Add", text: place.name) else { return }
+        add(Place(String(name.prefix(40)), place.latitude, place.longitude))
+    }
+
+    private static func tell(_ title: String, _ words: String) {
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (title, words)
+        NSApp.activate()
+        alert.runModal()
     }
 
     private static func ask(_ title: String, _ words: String, button: String, text: String = "") -> String? {

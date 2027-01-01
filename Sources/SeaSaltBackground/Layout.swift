@@ -73,6 +73,29 @@ struct Layout {
             .integral.intersection(CGRect(origin: .zero, size: size))
     }
 
+    /// The text sizes that change something here. Large needs room that some screens do not have.
+    static func textSizes(size: CGSize, free: CGRect, _ arrangement: Arrangement) -> Set<TextSize> {
+        func zoom(_ text: TextSize) -> CGFloat {
+            var a = arrangement
+            a.text = text
+            return Layout(size: size, free: free, arrangement: a).zoom
+        }
+        let usual = zoom(.standard)
+        return Set(TextSize.allCases.filter { $0 == .standard || abs(zoom($0) - usual) > 0.01 })
+    }
+
+    /// The globe sizes that look different here. Large words may already have made it smaller.
+    static func globeSizes(size: CGSize, free: CGRect, _ arrangement: Arrangement) -> Set<GlobeSize> {
+        var last = CGFloat.infinity, out: Set<GlobeSize> = []
+        for globe in GlobeSize.allCases.reversed() {
+            var a = arrangement
+            a.globe = globe
+            let radius = Layout(size: size, free: free, arrangement: a).radius
+            if radius < last * 0.96 { (last, _) = (radius, out.insert(globe)) }
+        }
+        return out
+    }
+
     /// free is the part of the screen not covered by the menu bar or Dock.
     init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
         self.arrangement = arrangement
@@ -123,18 +146,29 @@ struct Layout {
             if best != nil { break }
         }
         if best == nil { area = whole }
+        if arrangement.globe != .full || arrangement.text == .small || arrangement.text == .large && best != nil {
+            // A chosen size starts from the standard one. Larger words take their room from the globe, and stop where they would meet each other.
+            let usual = area, side = min(whole.width, whole.height), smaller = side * (1 - arrangement.globe.factor) / 2, wanted = max((best ?? 1) * arrangement.text.factor, 0.75)
+            search: for zoom in stride(from: wanted, to: min(wanted, best ?? 0.85) - 0.001, by: -0.02) {
+                for inset in stride(from: max(smaller, usual.minX - whole.minX), through: side * 0.25, by: 5) {
+                    area = whole.insetBy(dx: inset, dy: inset)
+                    if fits(zoom) { best = zoom; break search }
+                }
+                area = usual.width < whole.width - 2 * smaller ? usual : whole.insetBy(dx: smaller, dy: smaller)
+            }
+        }
         zoom = best ?? 1
         let c = corners(zoom)
         let beside = best == nil ? nil : sides(zoom), swapped = arrangement.swapped
         flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
-        scale = c.scale
-        // The left and right of the lowest row.
-        let (foot, other) = swapped.contains(.bottom) ? (c.scale, c.timeline) : (c.timeline, c.scale)
-        timeline = beside == nil ? c.timeline : other
+        // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
+        let isSwapped = swapped.contains(.bottom), (foot, other) = isSwapped ? (c.scale, c.timeline) : (c.timeline, c.scale)
+        timeline = beside == nil ? foot : other
+        scale = beside == nil ? other : c.scale
         if best != nil {
             (data, statistics) = swapped.contains(.top) ? (c.statistics, c.data) : (c.data, c.statistics)
-            sources = beside == nil ? c.sources : CGRect(origin: foot.origin, size: c.sources.size)
-            method = beside == nil ? c.method : sources!.offsetBy(dx: 0, dy: 106)
+            sources = beside == nil ? (isSwapped ? c.method : c.sources) : CGRect(origin: foot.origin, size: c.sources.size)
+            method = beside == nil ? (isSwapped ? c.sources : c.method) : sources!.offsetBy(dx: 0, dy: 106)
             // Its heading is level with the heading across the globe. The lines reach down to the timeline.
             chart = beside == nil ? nil : CGRect(origin: CGPoint(x: other.minX, y: method!.minY), size: method!.size)
         } else {

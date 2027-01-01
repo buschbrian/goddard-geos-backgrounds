@@ -39,6 +39,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isMenuOpen = false
     private lazy var aboutWindow = About.makeWindow()
     private var themeChoice: ThemeChoice { chosen("theme", .night) }
+    private var cities: CityDensity { chosen("cities", .standard) }
     private var style: Style { Style(theme: themeChoice.theme, palette: chosen("colors", .byLayer), globe: chosen("globe", .lights), tilt: chosen("from", .south)) }
     /// Before the 30 days, a speed was saved as seconds for each turn of 17: 24, 240 or 1200 for Fast, Normal and Slow.
     static func keepSpeed(in settings: UserDefaults) {
@@ -163,7 +164,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
-        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), fadeIn: first) }
+        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         showEvents()
@@ -195,7 +196,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), own: Place.own(in: settings), showsEvents: settings.bool(forKey: "showEvents"),
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
 
@@ -264,6 +265,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
     }
 
+    @objc func setCities(_ item: NSMenuItem) {
+        settings.set(CityDensity.allCases[item.tag].rawValue, forKey: "cities")
+        settings.set(true, forKey: "showPlaces")
+        build()
+    }
+
     @objc func toggleBorders() {
         painter.showsBorders.toggle()
         settings.set(painter.showsBorders, forKey: "showBorders")
@@ -277,6 +284,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.hidden.formSymmetricDifference([Panel.allCases[item.tag]]) } }
     @objc func swapRow(_ item: NSMenuItem) { arrange { $0.swapped.formSymmetricDifference([Row.allCases[item.tag]]) } }
+    @objc func setTextSize(_ item: NSMenuItem) { arrange { $0.text = TextSize.allCases[item.tag] } }
+    @objc func setGlobeSize(_ item: NSMenuItem) { arrange { $0.globe = GlobeSize.allCases[item.tag] } }
     @objc func resetPanels() { arrange { $0 = Arrangement() } }
     private func arrange(_ change: (inout Arrangement) -> Void) {
         var now = Arrangement(in: settings)
@@ -286,8 +295,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func addCity() {
-        Task {
-            guard let city = await CityDialog.run() else { return }
+        CityDialog.run { [self] city in
             Place.save(Place.own(in: settings).filter { $0.name != city.name } + [city], in: settings)
             settings.set(true, forKey: "showPlaces")
             build()
