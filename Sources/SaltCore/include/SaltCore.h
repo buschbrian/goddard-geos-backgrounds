@@ -13,7 +13,8 @@ enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_RO
 // Each kind of field has its own variable, scale and colors, set in Layers.cpp.
 typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_WATER_VAPOR, SALT_LAYER_CARBON,
                SALT_LAYER_SULFATE_NITRATE, SALT_LAYER_ALL_AEROSOLS,
-               SALT_LAYER_RAIN, SALT_LAYER_OBSERVED_RAIN, SALT_LAYER_COUNT } SaltLayer;
+               SALT_LAYER_RAIN, SALT_LAYER_OBSERVED_RAIN,
+               SALT_LAYER_CLOUDS, SALT_LAYER_OZONE, SALT_LAYER_CARBON_MONOXIDE, SALT_LAYER_COUNT } SaltLayer;
 const char *salt_layer_variable(SaltLayer layer);
 // The two ends of the layer's color scale.
 float salt_layer_top(SaltLayer layer);

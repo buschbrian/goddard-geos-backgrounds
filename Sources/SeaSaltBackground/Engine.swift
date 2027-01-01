@@ -344,7 +344,7 @@ final class Engine {
     }
 
     /// The date in words, made once for each field because it is asked for at every frame.
-    private var dated: (step: ModelStep, label: String)?
+    private var dated: (step: ModelStep, hours: Int, label: String)?
 
     /// Sets the movement across a new pair, once. Arriving halfway through would make the salt jump.
     /// While nothing is visible yet, it is worked out in the background and the fade waits for it: false until then.
@@ -444,7 +444,8 @@ final class Engine {
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
-        if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
+        let hours = species.hours
+        if field?.step != dated?.step || field?.step.offset != dated?.step.offset || hours != dated?.hours { dated = field.map { ($0.step, hours, $0.step.label(hours: hours)) } }
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
                       saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),

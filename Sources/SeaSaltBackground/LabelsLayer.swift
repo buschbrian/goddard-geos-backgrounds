@@ -237,7 +237,7 @@ final class LabelsLayer: CALayer {
             let line = CALayer()
             line.backgroundColor = theme.ink(0.5)
             let text = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
-            text.string = String(format: "%g", value) + (value == top ? "+" : "")
+            text.string = String(format: "%g", value) + (value == top && !first.isBounded ? "+" : "")
             key.addSublayer(line)
             key.addSublayer(text)
             return (value, line, text)

@@ -63,12 +63,13 @@ final class OverlayRunner {
 /// A new one needs only its case and line here.
 enum Subject: String, CaseIterable {
     // In the order of the menu. The last has every layer in turn, as the app did before there were subjects.
-    case aerosols, weather, events, everything
+    case aerosols, weather, gases, events, everything
 
     private var facts: (name: String, layers: [Show], overlays: Set<Overlay>) {
         switch self {
         case .aerosols: ("Aerosols", [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols], [])
-        case .weather: ("Weather", [.vapor, .rain, .observedRain], [])
+        case .weather: ("Weather", [.vapor, .rain, .observedRain, .clouds], [])
+        case .gases: ("Gases", [.ozone, .carbonMonoxide], [])
         case .events: ("Events", [.rain, .carbon, .allAerosols], [.events])
         case .everything: ("All Layers", Show.allCases.filter { $0 != .turns }, [])
         }

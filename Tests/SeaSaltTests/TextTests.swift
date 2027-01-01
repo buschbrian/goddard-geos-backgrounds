@@ -54,9 +54,9 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 @MainActor private func store(_ species: Species, in folder: URL, fields: Range<Int> = 0..<FieldWindow.count, run: Bool = false) throws -> FieldStore {
     let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
     let newest = ModelStep(index: ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!.index, offset: species.timeOffset)
-    var cells = [Float16](repeating: species == .vapor ? 28.88 : 0.0888, count: Int(SALT_CELLS))
+    var cells = [Float16](repeating: species == .vapor ? 28.88 : species == .clouds ? 88.8 : species == .ozone ? 288.8 : species == .carbonMonoxide ? 0.888 : 0.0888, count: Int(SALT_CELLS))
     // 68.5 N, 128.75 W, or as near as the grid has.
-    cells[634 * 1152 + 164] = species == .vapor ? 88.8 : 8.888
+    cells[634 * 1152 + 164] = species == .vapor ? 88.8 : species == .clouds ? 100 : species == .ozone ? 488.8 : 8.888
     let field = cells.withUnsafeBytes { Data($0) }, window = FieldWindow(newest: newest)
     for i in fields { try store.save(field, for: window.oldest.advanced(by: i)) }
     if run {
@@ -420,13 +420,19 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                     #expect(text.ranges(of: once).count == 1, "\(show) \(size): \(once)")
                 }
                 #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.contains("30 days") == (layout.flanks == nil) && !text.lowercased().contains("forecast"), "\(show) \(size)")
-                guard [.salt, .observedRain].contains(show), size.width == 1512 else { continue }
+                let isNew = [.clouds, .ozone, .carbonMonoxide].contains(show)
+                if isNew {
+                    #expect(!text.replacing(Species.honesty, with: "").lowercased().contains(#/measure|observed|observation of|CLDTOT|TO3|COCL/#.ignoresCase()), "\(show) \(size)")
+                    #expect(all.count { $0.text == show.species[0].span } == 1 && all.contains { $0.text.hasSuffix("UTC") && $0.text.contains("–") == (show != .ozone) }, "\(show) \(size): \(text)")
+                    #expect(text.contains("Maximum at") == (show != .clouds) && text.contains("100+") == false, "\(show) \(size)")
+                }
+                guard isNew || [.salt, .observedRain].contains(show), size.width == 1512 else { continue }
                 // Without the numbers beside the colors and the dates under the chart.
                 let counted = all.filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
                 let count = counted.map { $0.text.split(separator: " ").count }.reduce(0, +)
                 // A line is what shares a baseline on one side of the globe.
                 let middle = layout.center.x / layout.zoom, rows = Set(written(engine, layout, size: size).filter { t in counted.contains { $0.text == t.text && $0.size == t.size } }.map { [$0.ink.midX < middle ? 0 : 1, Int($0.baseline.rounded())] })
-                #expect(count <= (show == .salt ? 106 : 110) && rows.count <= 23, "\(show): \(count) words on \(rows.count) lines")
+                #expect(count <= (show == .observedRain ? 110 : 106) && rows.count <= 23, "\(show): \(count) words on \(rows.count) lines")
             }
         }
     }
@@ -476,7 +482,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
 /// Whichever of the three are off, with a forecast or without, each statement and the credit stand on the screen once. Beside the globe both sides end on one line, and the dates never crowd.
 @MainActor @Test func everyStatementIsSaidOnceAndBothSidesEndTogether() throws {
     try inFolder { folder in
-        for show in [Show.salt, .together, .observedRain] {
+        for show in [Show.salt, .together, .observedRain, .clouds, .ozone, .carbonMonoxide] {
             let first = show.species[0], stores = try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: first.hasForecast) }
             for (hasForecast, phase) in [(false, 0.5), (true, 0.5), (true, 0.95)] where first.hasForecast || !hasForecast {
                 let engine = Engine(stores: stores, show: show, includesForecast: hasForecast)
@@ -590,7 +596,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
 /// The credit that stands in for Sources is either more than a line from every other word, or beside none of them.
 @MainActor @Test func theShortCreditStandsClear() throws {
     try inFolder { folder in
-        for show in [Show.salt, .rain, .observedRain, .together] {
+        for show in [Show.salt, .rain, .observedRain, .clouds, .ozone, .carbonMonoxide, .together] {
             let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
             engine.seek(0.5)
             for size in [CGSize(width: 900, height: 1440), CGSize(width: 1080, height: 1920), CGSize(width: 1440, height: 2560)] {

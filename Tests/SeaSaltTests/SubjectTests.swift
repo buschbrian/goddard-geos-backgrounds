@@ -11,21 +11,23 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
 }
 
 @Test func theSubjectsHaveTheirLayers() {
-    #expect(Subject.allCases.map(\.name) == ["Aerosols", "Weather", "Events", "All Layers"])
+    #expect(Subject.allCases.map(\.name) == ["Aerosols", "Weather", "Gases", "Events", "All Layers"])
     #expect(Subject.aerosols.shows == [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols, .turns])
-    #expect(Subject.weather.shows == [.vapor, .rain, .observedRain, .turns])
+    #expect(Subject.weather.shows == [.vapor, .rain, .observedRain, .clouds, .turns])
+    #expect(Subject.gases.shows == [.ozone, .carbonMonoxide, .turns])
     #expect(Subject.events.shows == [.rain, .carbon, .allAerosols, .turns])
     #expect(Subject.everything.shows == Show.allCases)
-    #expect(Subject.weather.species(of: .turns) == [.vapor, .rain, .observedRain] && Subject.everything.species(of: .turns) == Species.allCases)
+    #expect(Subject.weather.species(of: .turns) == [.vapor, .rain, .observedRain, .clouds] && Subject.everything.species(of: .turns) == Species.allCases)
     #expect(Subject.allCases.filter { !$0.overlays.isEmpty } == [.events])
 }
 
-/// Before there were subjects only "show" was saved. Each of its values, and the layer added since, gives the same layers, in the same order for taking turns.
+/// Before there were subjects only "show" was saved. Each of its values, and the layers added since, gives the same layers, in the same order for taking turns.
 @Test func aSavedLayerSurvivesTheSubjects() throws {
     let before: [String: (species: [Species], subject: Subject)] = [
         "salt": ([.salt], .aerosols), "dust": ([.dust], .aerosols), "together": ([.salt, .dust], .aerosols), "carbon": ([.carbon], .aerosols),
         "sulfate-nitrate": ([.sulfateNitrate], .aerosols), "all-aerosols": ([.allAerosols], .aerosols), "vapor": ([.vapor], .weather), "rain": ([.rain], .weather), "observed-rain": ([.observedRain], .weather),
-        "turns": ([.salt, .dust, .vapor, .carbon, .sulfateNitrate, .allAerosols, .rain, .observedRain], .everything),
+        "clouds": ([.clouds], .weather), "ozone": ([.ozone], .gases), "carbon-monoxide": ([.carbonMonoxide], .gases),
+        "turns": ([.salt, .dust, .vapor, .carbon, .sulfateNitrate, .allAerosols, .rain, .observedRain, .clouds, .ozone, .carbonMonoxide], .everything),
     ]
     #expect(Set(before.keys) == Set(Show.allCases.map(\.rawValue)))
     for (saved, expected) in before {
@@ -89,7 +91,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         #expect(engine.show == .dust && engine.choice(in: .events).show == .turns)
 
         let rows = every(contents.items()).filter { $0.action == #selector(App.setSubject) }
-        #expect(rows.map(\.title) == Subject.allCases.map(\.name) && rows.map(\.state) == [.on, .off, .off, .off])
+        #expect(rows.map(\.title) == Subject.allCases.map(\.name) && rows.map(\.state) == [.on, .off, .off, .off, .off])
         #expect(rows[1].badge?.stringValue == "800 MB" && rows[1].toolTip == "Water vapor. Not downloaded yet, about 800 MB")
         for subject in Subject.allCases {
             engine.choice = engine.choice(in: subject)
@@ -189,7 +191,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         }
         engine.paused = true
         check(.salt)
-        for show in [Show.observedRain, .rain, .observedRain, .vapor] {
+        for show in [Show.observedRain, .rain, .observedRain, .vapor, .clouds, .ozone] {
             engine.show = show
             check(show.species[0])
         }
@@ -203,7 +205,7 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
         _ = engine.advance(to: 0)
         engine.paused = false
         var seen: Set<Species> = []
-        for i in 1...6 {
+        for i in 1...8 {
             engine.seek(0.9999)
             for time in [Double(i) * 10, Double(i) * 10 + 0.2] {
                 let moment = engine.advance(to: time)
@@ -213,6 +215,6 @@ private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
                 seen.insert(moment.species)
             }
         }
-        #expect(seen == [.vapor, .rain, .observedRain])
+        #expect(seen == [.vapor, .rain, .observedRain, .clouds])
     }
 }

@@ -233,7 +233,7 @@ final class PanelsLayer: CALayer {
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
-            t.say(String(format: "%g", value) + (value == top ? "+" : ""))
+            t.say(String(format: "%g", value) + (value == top && !first.isBounded ? "+" : ""))
             left.addSublayer(t)
             return t
         }
@@ -283,7 +283,7 @@ final class PanelsLayer: CALayer {
         sayDetails(species, hasForecast: false)
         for (line, words) in zip(method.dropFirst(), first.method) { line.say(words) }
         let level = String(format: "%g", first.shareLevel) + first.shareUnit
-        meanWords = first.counted.mean + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit)
+        meanWords = first.counted.mean + (first.shareUnit.isEmpty ? "" : ", " + first.shareUnit.trimmingCharacters(in: .whitespaces))
         shareWords = "\(first.counted.share) above " + level
         for (row, words) in zip(rows, [meanWords, shareWords, "Maximum", ""]) { row.label.say(words) }
         for (i, column) in columns.enumerated() {
@@ -339,10 +339,10 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let isForecast = shown.run != nil, isShared = species.count > 1
-        let label = step.labelParts
+        let label = step.labelParts(hours: species[0].hours)
         day.say((isForecast ? "Forecast, " : "") + label.day)
         time.say(label.time)
-        average.say(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
+        average.say(species[0].span)
         // Without room beside the globe the timeline names it.
         run.say(layout?.flanks != nil ? shown.run?.words ?? "" : "")
         if hasForecast != (window.run != nil) {
@@ -364,7 +364,7 @@ final class PanelsLayer: CALayer {
             } else {
                 large[1].number.say(share)
                 large[2].number.say(peak)
-                for label in [large[2].name, rows[2].label] { label.say("Maximum" + (place.map { " at \($0)" } ?? "")) }
+                for label in [large[2].name, rows[2].label] { label.say("Maximum" + ((species[0].isBounded ? nil : place).map { " at \($0)" } ?? "")) }
             }
         }
 
