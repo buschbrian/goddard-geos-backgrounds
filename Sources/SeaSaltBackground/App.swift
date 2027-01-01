@@ -52,12 +52,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
-            painter = try Painter(earth: Self.earth, widestGlobe: widestGlobe)
+            painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe)
+            painter.showsBorders = settings.bool(forKey: "showBorders")
             painter.style = style
         } catch {
             let alert = NSAlert()
@@ -127,6 +128,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Bundle.main.url(forResource: "black-marble-2016", withExtension: "jpg") ?? URL(filePath: "Resources/black-marble-2016.jpg")
     }
 
+    static var borders: URL {
+        Bundle.main.url(forResource: "borders-50m", withExtension: "bin") ?? URL(filePath: "Resources/borders-50m.bin")
+    }
+
     @objc private func rebuild() {
         let now = NSScreen.screens.map { ScreenShape($0) }
         guard wallpapers.isEmpty || now != shapes else { return }
@@ -151,7 +156,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func build() {
         // A wider screen than any before needs a larger earth picture, or the lights are soft.
-        if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, widestGlobe: widest) {
+        if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest) {
+            larger.showsBorders = painter.showsBorders
             larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
         }
@@ -188,7 +194,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"),
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), showsEvents: settings.bool(forKey: "showEvents"),
                      hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
     }
@@ -256,6 +262,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func togglePlaces() {
         settings.set(!settings.bool(forKey: "showPlaces"), forKey: "showPlaces")
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
+    }
+
+    @objc func toggleBorders() {
+        painter.showsBorders.toggle()
+        settings.set(painter.showsBorders, forKey: "showBorders")
+        redrawIfPaused()
     }
 
     @objc func togglePanels() {

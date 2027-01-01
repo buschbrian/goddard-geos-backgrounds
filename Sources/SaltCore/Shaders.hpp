@@ -262,4 +262,66 @@ fragment float4 globe(Varying in [[stage_in]],
 
     return encodeColor(color, noise, u.colorStep);
 }
+
+struct Lines {
+    float2 size;    // of the drawing, in pixels
+    float width;    // of a line, in pixels
+    float4 color;   // straight-alpha sRGB
+};
+
+struct Border {
+    float4 position [[position]];
+    float across [[center_no_perspective]];   // pixels from the middle of the line
+    float facing [[center_no_perspective]];
+};
+
+// Where a point stands in pixels, the reverse of what the globe above does for a pixel, and how much it faces the camera.
+static float3 onScreen(short2 point, constant Uniforms &u) {
+    float2 at = float2(point) / 180.0 * (M_PI_F / 180.0) - float2(u.longitude, 0.0);
+    float3 g = float3(cos(at.y) * sin(at.x), sin(at.y), cos(at.y) * cos(at.x));
+    float cl = cos(u.latitude), sl = sin(u.latitude);
+    float3 n = float3(g.x, g.y * cl - g.z * sl, g.y * sl + g.z * cl);
+    float2 p = n.xy * sqrt(kDistance * kDistance - 1.0) / (kDistance - n.z);
+    return float3(u.center + u.radius * float2(p.x, -p.y), dot(n, normalize(float3(0, 0, kDistance) - n)));
+}
+
+static float2 direction(float2 from, float2 to, float2 otherwise) {
+    float2 d = to - from;
+    return dot(d, d) > 1e-6 ? normalize(d) : otherwise;
+}
+
+// One segment as a quad. Neighbors share the two corners at their joint, so a line has no gaps.
+vertex Border borderQuad(uint corner [[vertex_id]], uint i [[instance_id]], constant Uniforms &u [[buffer(0)]],
+                         constant Lines &lines [[buffer(1)]], const device short2 *points [[buffer(2)]]) {
+    constexpr short gap = -32768;
+    Border out = { float4(0, 0, 0, 1), 0, 0 };
+    if (points[i].x == gap || points[i + 1].x == gap) return out;
+    float3 a = onScreen(points[i], u), b = onScreen(points[i + 1], u);
+    if (min(a.z, b.z) <= 0.0) return out;
+    bool isEnd = corner > 1;
+    float3 here = isEnd ? b : a;
+    short2 next = points[isEnd ? i + 2 : i - 1];
+    float2 along = direction(a.xy, b.xy, float2(1, 0)), other = along;
+    if (next.x != gap) other = isEnd ? direction(b.xy, onScreen(next, u).xy, along) : direction(onScreen(next, u).xy, a.xy, along);
+    float2 middle = direction(float2(0), along + other, along);
+    float side = corner & 1 ? 1.0 : -1.0, reach = lines.width * 0.5 + 0.5;
+    // A sharp turn would make a long spike.
+    float2 at = here.xy + float2(-middle.y, middle.x) * side * reach / max(dot(middle, along), 0.5);
+    out.position = float4((at / lines.size * 2.0 - 1.0) * float2(1, -1), 0, 1);
+    out.across = side * reach;
+    out.facing = here.z;
+    return out;
+}
+
+struct Drawn {
+    float4 color [[color(0)]];
+    float covered [[color(1)]];
+};
+
+// Adds only what the lines drawn before left uncovered, so a joint or a crossing is no stronger than a line.
+fragment Drawn borderLine(Border in [[stage_in]], constant Lines &lines [[buffer(1)]], float before [[color(1)]]) {
+    float edge = abs(in.across) - lines.width * 0.5;
+    float now = max(before, (1.0 - smoothstep(-0.5, 0.5, edge)) * smoothstep(0.05, 0.45, in.facing));
+    return { float4(lines.color.rgb, lines.color.a * (now - before) / (1.0 - lines.color.a * before)), now };
+}
 )MSL";

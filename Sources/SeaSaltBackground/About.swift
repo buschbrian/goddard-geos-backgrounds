@@ -55,6 +55,9 @@ enum About {
             ("City names", [
                 "A few capitals and other cities, to find your way by. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
             ]),
+            ("Country borders", [
+                "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",
+            ]),
             ("On this Mac", [
                 "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate and \(LayerState.size(Species.carbon.downloadBytes)) for carbon. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
                 "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",

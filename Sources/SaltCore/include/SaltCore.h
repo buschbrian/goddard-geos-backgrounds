@@ -77,6 +77,7 @@ typedef struct SaltFrame {
     SaltStyle style;
     SaltGlobe globe;
     float page[3];            // sRGB behind the globe
+    float borderWidth;        // of country borders, in pixels. 0 draws none
     const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;
 
@@ -87,6 +88,8 @@ bool salt_renderer_set_earth(SaltRenderer *renderer, const uint8_t *rgba, uint32
 // The city lights alone, which are most of the memory. NULL frees them. Only a night globe with SALT_GLOBE_LIGHTS reads them,
 // so any thread may set them while nothing like that is drawn.
 bool salt_renderer_set_lights(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
+// Country borders from tools/borders.py. False if the bytes are not such a file, and then there are none.
+bool salt_renderer_set_borders(SaltRenderer *renderer, const uint8_t *bytes, size_t length);
 // Makes the shaders for every scale in a look, so that no frame waits for one.
 void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe globe);
 // Draws to a drawable and presents it, or to a texture and waits.

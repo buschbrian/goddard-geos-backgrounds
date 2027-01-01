@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -22,6 +23,13 @@ struct alignas(8) Uniforms {
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
     float scaleTop, beyondRate, beyond[3], scaleBottom, hasSecond, secondHasMotion, coast;
     float page[3];
+};
+
+// The shader's Lines.
+struct Lines {
+    float size[2];
+    float width, padding;
+    float color[4];
 };
 
 struct Slot {
@@ -80,6 +88,9 @@ struct SaltRenderer {
     static constexpr int kGlobes = 3, kScales = 4;
     NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales];
     NS::SharedPtr<MTL::Texture> earth, land;
+    NS::SharedPtr<MTL::RenderPipelineState> borderPipeline;
+    NS::SharedPtr<MTL::Buffer> borders;   // int16 pairs, as in the file
+    std::vector<NS::SharedPtr<MTL::Texture>> coverages;   // one for each size of drawing
     NS::SharedPtr<MTL::Texture> ramps[SALT_LOOK_COUNT][SALT_PALETTE_COUNT][SALT_LAYER_COUNT];
     // Two fields are visible at once. Four slots keep a new upload off any texture the GPU may still read.
     struct Pool {
@@ -111,6 +122,16 @@ struct SaltRenderer {
         return buffer->status() == MTL::CommandBufferStatusCompleted ? texture : NS::SharedPtr<MTL::Texture>();
     }
 
+    // How much of each pixel borders cover so far, so that lines that meet are no stronger there. Lives only on the GPU during a pass.
+    MTL::Texture *coverage(NS::UInteger width, NS::UInteger height) {
+        for (auto &known : coverages) if (known->width() == width && known->height() == height) return known.get();
+        auto *d = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatR8Unorm, width, height, false);
+        d->setStorageMode(MTL::StorageModeMemoryless);
+        d->setUsage(MTL::TextureUsageRenderTarget);
+        auto made = NS::TransferPtr(device->newTexture(d));
+        return made ? coverages.emplace_back(made).get() : nullptr;
+    }
+
     // Made when first needed. The scale is numbered as in the shader.
     MTL::RenderPipelineState *pipeline(SaltLook look, SaltGlobe globe, int scale, NS::Error **problem = nullptr) {
         auto &known = pipelines[look][globe][scale];
@@ -128,6 +149,8 @@ struct SaltRenderer {
         d->setVertexFunction(vertex.get());
         d->setFragmentFunction(fragment.get());
         d->colorAttachments()->object(0)->setPixelFormat(pixelFormat);
+        d->colorAttachments()->object(1)->setPixelFormat(MTL::PixelFormatR8Unorm);
+        d->colorAttachments()->object(1)->setWriteMask(MTL::ColorWriteMaskNone);
         known = NS::TransferPtr(device->newRenderPipelineState(d.get(), problem));
         return known.get();
     }
@@ -198,7 +221,11 @@ struct SaltRenderer {
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
         color->setTexture(target);
-        auto *state = pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0);
+        auto *covered = coverage(target->width(), target->height());
+        pass->colorAttachments()->object(1)->setTexture(covered);
+        pass->colorAttachments()->object(1)->setLoadAction(MTL::LoadActionClear);
+        pass->colorAttachments()->object(1)->setStoreAction(MTL::StoreActionDontCare);
+        auto *state = !covered ? nullptr : pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0);
         color->setLoadAction(state ? MTL::LoadActionDontCare : MTL::LoadActionClear);
         color->setStoreAction(MTL::StoreActionStore);
         auto *encoder = buffer->renderCommandEncoder(pass);
@@ -216,6 +243,18 @@ struct SaltRenderer {
         }
         encoder->setFragmentBytes(&u, sizeof u, 0);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+        if (borders && f.borderWidth > 0) {
+            const Lines lines = f.style.look == SALT_LOOK_DAY
+                ? Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.07f, 0.13f, 0.27f, 0.24f}}
+                : Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.70f, 0.85f, 1.00f, 0.20f}};
+            encoder->setRenderPipelineState(borderPipeline.get());
+            encoder->setVertexBytes(&u, sizeof u, 0);
+            encoder->setVertexBytes(&lines, sizeof lines, 1);
+            encoder->setVertexBuffer(borders.get(), 0, 2);
+            encoder->setFragmentBytes(&lines, sizeof lines, 1);
+            // One quad from each point to the next.
+            encoder->drawPrimitives(MTL::PrimitiveTypeTriangleStrip, NS::UInteger(0), NS::UInteger(4), borders->length() / 4 - 1);
+        }
         encoder->endEncoding();
     }
 };
@@ -271,6 +310,40 @@ bool salt_renderer_set_lights(SaltRenderer *r, const uint8_t *rgba, uint32_t wid
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     r->earth = rgba ? r->makeMipmapped(MTL::PixelFormatRGBA8Unorm_sRGB, width, height, rgba, 4) : nullptr;
     return !rgba || r->earth;
+}
+
+bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t length) {
+    auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    r->borders.reset();
+    // Every line stands between two breaks, so the shader never looks past either end.
+    constexpr int16_t gap = INT16_MIN;
+    std::vector<int16_t> points(length / 2);
+    std::memcpy(points.data(), bytes, points.size() * 2);
+    if (length < 16 || length % 4 || points[0] != gap || points[points.size() - 2] != gap) return false;
+    for (size_t i = 0; i < points.size(); i += 2) {
+        const int longitude = points[i], latitude = points[i + 1];
+        if (longitude == gap ? latitude != gap : std::abs(longitude) > 180 * 180 || std::abs(latitude) > 90 * 180) return false;
+    }
+    if (!r->borderPipeline) {
+        auto vertex = NS::TransferPtr(r->library->newFunction(MTLSTR("borderQuad")));
+        auto fragment = NS::TransferPtr(r->library->newFunction(MTLSTR("borderLine")));
+        auto d = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
+        d->setVertexFunction(vertex.get());
+        d->setFragmentFunction(fragment.get());
+        auto *color = d->colorAttachments()->object(0);
+        color->setPixelFormat(r->pixelFormat);
+        color->setBlendingEnabled(true);
+        color->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
+        color->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+        color->setSourceAlphaBlendFactor(MTL::BlendFactorZero);
+        color->setDestinationAlphaBlendFactor(MTL::BlendFactorOne);
+        d->colorAttachments()->object(1)->setPixelFormat(MTL::PixelFormatR8Unorm);
+        NS::Error *problem = nullptr;
+        r->borderPipeline = NS::TransferPtr(r->device->newRenderPipelineState(d.get(), &problem));
+        if (!r->borderPipeline) return false;
+    }
+    r->borders = NS::TransferPtr(r->device->newBuffer(points.data(), length, MTL::ResourceStorageModeShared));
+    return bool(r->borders);
 }
 
 void salt_renderer_prepare(SaltRenderer *r, SaltLook look, SaltGlobe globe) {

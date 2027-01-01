@@ -12,6 +12,8 @@ final class Painter {
     private let renderer: OpaquePointer
     private let earth: URL, width: Int
     private(set) var hasLights = true
+    let hasBorders: Bool
+    var showsBorders = true
     private var loading: Task<Bool, Never>?
     var style = Style() {
         didSet {
@@ -58,7 +60,8 @@ final class Painter {
         return context
     }
 
-    init(earth: URL, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
+    /// Without readable borders the globe is drawn without them.
+    init(earth: URL, borders: URL? = nil, widestGlobe: CGFloat, format: MTLPixelFormat = .bgr10a2Unorm) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError(description: "This Mac has no Metal device") }
         self.device = device
         var message = [CChar](repeating: 0, count: 512)
@@ -66,6 +69,9 @@ final class Painter {
                                                   UInt64(format.rawValue), &message, message.count)
         else { throw SetupError(description: String(cString: message)) }
         self.renderer = renderer
+
+        let lines = borders.flatMap { try? Data(contentsOf: $0) } ?? Data()
+        hasBorders = lines.withUnsafeBytes { salt_renderer_set_borders(renderer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
 
         // One texel per pixel at the middle of the globe is enough, and saves memory on small screens.
         width = min(max(Int(widestGlobe * .pi), 4096), 8192)
@@ -89,6 +95,7 @@ final class Painter {
         f.style = style.core(layers: second == nil ? 1 : 2)
         f.globe = style.globe.core
         f.page = style.theme.page
+        f.borderWidth = showsBorders ? Float(0.6 * scale) : 0
         f.saltOpacity = Float(moment.saltOpacity)
         let fields = fill(&f, moment, store, moment.path)
         guard let second else { return withExtendedLifetime((fields, moment)) { draw(&f) } }
