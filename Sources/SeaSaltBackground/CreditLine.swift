@@ -24,10 +24,14 @@ final class CreditLine: CALayer {
     required init?(coder: NSCoder) { nil }
 
     /// Names the source of the layer on screen.
+    static func words(_ look: Style, _ species: Species) -> String { "\(species.credit.short) · \(LabelsLayer.earthCredit(look))" }
+    /// For a narrow window under the glass.
+    static func fewWords(_ look: Style, _ species: Species) -> String { (species.isModel ? "NASA GEOS-FP" : "NASA IMERG, GIBS") + (look.showsLights ? ", Black Marble" : "") }
+
     func update(_ moment: Engine.Moment, showsPanels: Bool) {
         if species != moment.species {
             species = moment.species
-            line.say("\(moment.species.credit.short) · \(LabelsLayer.earthCredit(look))")
+            line.say(Self.words(look, moment.species))
         }
         let hidden = showsPanels && !isNeeded
         if isHidden != hidden { isHidden = hidden }

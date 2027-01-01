@@ -117,6 +117,22 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     }
 }
 
+@MainActor @Test func theGlassCreditsWhatItShows() {
+    for theme in [Theme.night, .day] {
+        for globe in Globe.allCases {
+            let look = Style(theme: theme, globe: globe), line = TextLine(size: 11, scale: 2, theme: theme)
+            for species in Species.allCases {
+                for words in [CreditLine.words(look, species), CreditLine.fewWords(look, species)] {
+                    #expect(words.contains("NASA") && words.contains("Black Marble") == look.showsLights)
+                    #expect(words.contains("GEOS-FP") == species.isModel && words.contains("IMERG") == !species.isModel)
+                }
+                // The smallest window that gets the glass has room for the few words.
+                #expect(line.width(of: CreditLine.fewWords(look, species)) < 380 / 2)
+            }
+        }
+    }
+}
+
 /// GLASS_PICTURES=folder draws the glass at every strength from the fields on this Mac, to lay over a picture of a window.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["GLASS_PICTURES"] != nil)) func picturesOfTheGlass() throws {
     let environment = ProcessInfo.processInfo.environment, folder = URL(filePath: environment["GLASS_PICTURES"]!)
@@ -147,7 +163,7 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     }
 }
 
-/// GLASS_LIVE=1 lays the glass on a small window of its own for a few seconds, in a corner of the real screen.
+/// GLASS_LIVE=1 lays the glass on a small window of its own for a few seconds, in a corner of the real screen. Leave that corner clear: covered glass stops.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["GLASS_LIVE"] != nil)) func theGlassFollowsARealWindow() throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
@@ -178,10 +194,14 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     glass.strength = .medium
     wait(0.8)
     #expect(glass.window.isVisible && glass.window.frame == target.frame && isRightAbove() && glass.isMoving && glass.window.ignoresMouseEvents && !glass.window.isKeyWindow)
+    // The data and the map are credited at the foot, in the middle, within a third of the width.
+    let words = try #require(glass.credit?.string as? String), line = glass.credit!.frame
+    #expect(words.contains("NASA") && words.contains("GEOS-FP") && line.width < 420 / 2 && abs(line.midX - 210) < 3 && line.minY >= 0 && line.maxY < 24)
+    #expect(glass.window.contentView?.layer?.sublayers?.last === glass.credit)
     // Moved and made larger.
     target.setFrame(CGRect(x: free.minX + 60, y: free.minY + 50, width: 500, height: 340), display: true)
     wait(0.3)
-    #expect(glass.window.frame == target.frame && isRightAbove())
+    #expect(glass.window.frame == target.frame && isRightAbove() && abs(glass.credit!.frame.midX - 250) < 3)
     // What it costs.
     var before = rusage(), after = rusage()
     let phase = engine.phase
@@ -223,8 +243,11 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     glass.redraw()
     wait(0.3)
     #expect(glass.isMoving)
-    // It goes with the window.
+    // It goes with the window, and comes back with it.
     target.orderOut(nil)
     wait(0.8)
     #expect(!glass.window.isVisible && !glass.isMoving)
+    target.orderFrontRegardless()
+    wait(1.2)
+    #expect(glass.window.isVisible && glass.isMoving && isRightAbove())
 }

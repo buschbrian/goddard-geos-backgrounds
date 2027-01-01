@@ -59,6 +59,9 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     /// What a still glass shows now, to draw it again only when that changes.
     private var drawn: Painter.Pane?
     private var prepared: Style?
+    /// The credit, and what it was last written for.
+    private(set) var credit: TextLine?
+    private var credited: (look: Style, species: Species, size: CGSize, scale: CGFloat)?
 
     init(engine: Engine, painter: Painter) {
         (self.engine, self.painter) = (engine, painter)
@@ -109,13 +112,13 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         return abs(next - goal) < 0.004 ? goal : next
     }
 
-    /// Looks for the window and lies down on it: often while it moves, and seldom otherwise.
+    /// Looks for the window and lies down on it: often while it moves, and seldom while the glass cannot be seen.
     @objc func follow() {
         timer?.invalidate()
         timer = nil
         guard strength != .off else { return leave() }
         defer {
-            let next = Timer(timeInterval: movedAt.timeIntervalSinceNow > -0.6 ? 1 / 60 : over == 0 ? 0.5 : 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
+            let next = Timer(timeInterval: movedAt.timeIntervalSinceNow > -0.6 ? 1 / 60 : over == 0 || !window.occlusionState.contains(.visible) ? 0.5 : 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
             RunLoop.main.add(next, forMode: .common)   // also while a menu is open
             timer = next
         }
@@ -135,6 +138,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         isInUse = fades && Self.isInUse(idle: idle(), sinceChosen: -chosenAt.timeIntervalSinceNow)
         let seen = painter.styleBehindGlass(isLight: isLight)
         if seen != prepared { (prepared, _) = (seen, painter.prepare(seen)) }
+        sayCredit(seen, engine.species)
         pace()
         // Asked of a window no one can see, the layer makes the app wait.
         if link == nil, window.occlusionState.contains(.visible), let pane = pane(), pane != drawn, let drawable = metal.nextDrawable() { draw(pane, on: drawable, at: CACurrentMediaTime()) }
@@ -149,6 +153,19 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         metal.frame = CGRect(origin: .zero, size: window.frame.size)
         metal.drawableSize = size
         CATransaction.commit()
+    }
+
+    /// In the middle of the status bar, where that program keeps no words of its own. A third of the width is free there.
+    private func sayCredit(_ look: Style, _ species: Species) {
+        let size = window.frame.size, scale = window.backingScaleFactor
+        if let credited, credited == (look, species, size, scale) { return }
+        credited = (look, species, size, scale)
+        let line = TextLine(size: 11, alpha: TextLine.quiet, scale: scale, theme: look.theme), words = CreditLine.words(look, species)
+        line.say(line.width(of: words) < size.width / 3 ? words : CreditLine.fewWords(look, species))
+        line.put(x: size.width / 2, baseline: 7, edge: .center)
+        credit?.removeFromSuperlayer()
+        view.layer?.addSublayer(line)
+        credit = line
     }
 
     private func leave() {
