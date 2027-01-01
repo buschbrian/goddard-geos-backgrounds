@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--satellites reply.json] [--spotlight NOAA-20] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--satellites reply.json] [--spotlight NOAA-20] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -54,8 +54,12 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     arguments.removeAll { $0 == "--no-places" }
     let showsBorders = !arguments.contains("--no-borders")
     arguments.removeAll { $0 == "--no-borders" }
+    let showsPanels = !arguments.contains("--no-panels")
+    arguments.removeAll { $0 == "--no-panels" }
     let showsHomeValue = !arguments.contains("--no-home-value")
     arguments.removeAll { $0 == "--no-home-value" }
+    let showsDetails = arguments.contains("--details")
+    arguments.removeAll { $0 == "--details" }
     /// Reads "--name a,b" and takes it out of the arguments.
     func list<T: RawRepresentable & Hashable>(_ name: String, _: T.Type) throws -> Set<T> where T.RawValue == String {
         guard let i = arguments.firstIndex(of: name) else { return [] }
@@ -65,7 +69,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         return Set(values)
     }
     let arrangement = Arrangement(hidden: try list("--hide", Panel.self), swapped: try list("--swap", Row.self),
-                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full, chart: try list("--chart", ChartSubject.self).first ?? .home)
+                                  text: try list("--text", TextSize.self).first ?? .standard, globe: try list("--globe-size", GlobeSize.self).first ?? .full, chart: try list("--chart", ChartSubject.self).first ?? .home, showsDetails: showsDetails)
     let density = try list("--cities", CityDensity.self).first ?? .standard
     var own: [Place] = []
     for name in ["--city", "--home"] {
@@ -84,7 +88,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--satellites FILE] [--spotlight NAME] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--satellites FILE] [--spotlight NAME] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -100,7 +104,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     }
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
-    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement, hasNow: satellites != nil)
+    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement)
     let labels = LabelsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
     layout.cover(labels, size: size)
     labels.place(layout)
@@ -123,40 +127,42 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     // Before the events, which make room for it.
     cities.isHidden = !showsPlaces
     cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-    let marks = SatellitesLayer(pixelsPerPoint: scale * layout.zoom, look: style), caption = NowCaption(pixelsPerPoint: scale * layout.zoom, look: style)
-    for layer in [marks, marks.trails, caption] { layout.cover(layer, size: size) }
+    let marks = SatellitesLayer(pixelsPerPoint: scale * layout.zoom, look: style), words = SatelliteWords(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    for layer in [marks, marks.trails, words] { layout.cover(layer, size: size) }
     marks.setTracks(satellites)
     marks.chosen = spotlight?.id
     marks.place(layout)
-    caption.place(layout)
     let knows = marks.knows(now)
-    caption.update(knows ? [SatellitesLayer.thing] : [], credits: knows ? [SatellitesLayer.credit] : [], at: now, day: moment.globeDay, missing: satellites == nil || knows ? nil : SatellitesLayer.missing)
+    func describe() { words.update(moment, at: now, knows: knows, isMissing: satellites != nil && !knows, showsPanels: showsPanels, hasEvents: events != nil, describing: marks.described) { marks.card(at: now) } }
+    describe()
+    panels.makesRoom = words.isCard
     overlay.insertSublayer(marks.trails, at: 0)
     let reports = events.map { events in
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
         layout.cover(names, size: size)
         names.place(layout)
+        names.showsPanels = showsPanels
         overlay.addSublayer(names)
         return names
     }
-    marks.arrange(moment, now: now, at: nil, caption: caption.words, events: reports, places: cities)
+    marks.arrange(moment, now: now, at: nil, showsWords: showsPanels, words: words.taken, events: reports, places: cities)
     if let spotlight, !marks.shown.contains(where: { $0.id == spotlight.id }) { throw SetupError(description: "\(spotlight.short) is not in view") }
+    // Without a choice the card is about the first in view, known only now.
+    describe()
     overlay.addSublayer(marks)
-    overlay.addSublayer(caption)
+    (labels.isHidden, panels.isHidden) = (!showsPanels, !showsPanels)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
     layout.cover(word, size: size)
-    word.update(moment, showsPanels: true)
+    word.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(word)
     let credit = CreditLine(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
     layout.cover(credit, size: size)
+    credit.update(moment, showsPanels: showsPanels)
     overlay.addSublayer(credit)
-    let positions = PositionsCredit(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
-    layout.cover(positions, size: size)
-    positions.update(shows: knows, showsPanels: true, hasEvents: events != nil, caption: caption.words)
-    overlay.addSublayer(positions)
+    overlay.addSublayer(words)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style)
     painter.style = style
     painter.showsBorders = showsBorders
@@ -196,6 +202,11 @@ MainActor.assumeIsolated {
             exit(1)
         }
         exit(0)
+    }
+    // A mistyped job must not start the app, which would make its folders and run beside the copy on the desktop.
+    if let unknown = arguments.first, unknown.hasPrefix("--") {
+        FileHandle.standardError.write(Data("\(unknown) is not one of \(jobs.keys.sorted().joined(separator: ", "))\n".utf8))
+        exit(1)
     }
     if !App.others().isEmpty { exit(0) }
     let app = NSApplication.shared

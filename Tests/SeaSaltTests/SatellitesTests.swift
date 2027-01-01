@@ -127,7 +127,7 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     }
 }
 
-@MainActor @Test func theCaptionSaysNowOnlyWithAPositionForNow() throws {
+@MainActor @Test func nothingIsKnownOrDrawnWithoutAPositionForNow() throws {
     let marks = layer(try SatelliteFeed.decode(Data(contentsOf: file)))
     #expect(marks.knows(start) && marks.knows(start + 1_200))
     for now in [start - 1, start + 1_201, start + 86_400] {
@@ -139,22 +139,22 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     #expect(!marks.knows(start))
 }
 
-@MainActor @Test func theCaptionNamesWhatIsNowAndBothDates() {
-    let caption = NowCaption(pixelsPerPoint: 1), now = start + 2_530
-    caption.place(Layout(size: size, free: CGRect(origin: .zero, size: size), hasNow: true))
-    func words() -> [String] { caption.isHidden ? [] : caption.sublayers!.compactMap { ($0 as? CATextLayer)?.string as? String } }
-    caption.update([], at: now, day: "16 Dec 2026")
-    #expect(words().isEmpty && caption.words.isEmpty)
-    caption.update(["Satellites"], credits: [SatellitesLayer.credit], at: now, day: "16 Dec 2026")
-    #expect(words() == ["Satellites now, 1 Jan 2027, 15:42 UTC", "The globe shows 16 Dec 2026. Positions: NASA Satellite Situation Center"] && caption.words.count == 2)
-    caption.update(["Satellites", "Daylight"], credits: [SatellitesLayer.credit], at: now, day: nil)
-    #expect(words() == ["Satellites and daylight now, 1 Jan 2027, 15:42 UTC", "Positions: NASA Satellite Situation Center"])
-    caption.update(["Daylight"], at: now, day: "17 Dec 2026")
-    #expect(words() == ["Daylight now, 1 Jan 2027, 15:42 UTC", "The globe shows 17 Dec 2026"])
-    caption.update([], at: now, day: "17 Dec 2026", missing: SatellitesLayer.missing)
-    #expect(words() == ["Satellite positions are not available now", "The globe shows 17 Dec 2026"])
-    caption.update([], at: now, day: "17 Dec 2026")
-    #expect(words().isEmpty)
+/// Said only while it is so, and a card only with a position. The words go with the satellites, and come back with them.
+@MainActor @Test func theWordsSayWhatIsNowAndWhatIsMissing() {
+    let words = SatelliteWords(pixelsPerPoint: 1, look: Style(), layout: layout), one = SatelliteCard(Satellite.all.first { $0.id == "noaa20" }!, at: SIMD3(0, 0, 1.13))
+    var moment = view(0)
+    moment.label = "16 Dec 2026  13:30 UTC"
+    func said(knows: Bool = false, isMissing: Bool = false, showsPanels: Bool = true) -> [String] {
+        words.update(moment, at: start + 2_530, knows: knows, isMissing: isMissing, showsPanels: showsPanels, hasEvents: false, describing: "noaa20") { one }
+        return words.isHidden ? [] : words.sublayers!.filter { !$0.isHidden }.compactMap { ($0 as? CATextLayer)?.string as? String }
+    }
+    #expect(said().isEmpty && words.taken.isEmpty && !words.isCard)
+    let card = said(knows: true)
+    #expect(card.count == 7 && card[0] == "Satellites now, 1 Jan 15:42 UTC. Colors: 16 Dec" && card[1].hasPrefix("NOAA-20") && card[2] == "NOAA, NASA. Launched 18 Nov 2017", "\(card)")
+    #expect(card[5] == "Low orbit, 821 km up, over 0°, 0°" && card[6] == "Position: NASA SSCWeb", "\(card)")
+    #expect(said(knows: true, showsPanels: false).sorted() == ["Satellites now, 1 Jan 15:42 UTC. Colors: 16 Dec", "Satellites: NASA SSCWeb"] && !words.isCard && words.taken.count == 2)
+    #expect(said(isMissing: true) == [SatelliteWords.missing] && said(isMissing: true, showsPanels: false) == [SatelliteWords.missing])
+    #expect(SatelliteWords.missing.contains("positions not available") && said().isEmpty)
 }
 
 private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
@@ -203,9 +203,9 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     var checked = 0, clear = [0, 0, 0], named = [0, 0, 0], low = 0, trails = 0, turn = 0, lit = 0, views = 0
     for tilt in [Tilt.south, .equator, .north, .arctic] {
         for (size, arrangement) in [(size, Arrangement()), (size, Arrangement(swapped: Set(Row.allCases), text: .large)), (CGSize(width: 900, height: 1440), Arrangement())] {
-            let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement, hasNow: true), look = Style(tilt: tilt)
+            let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement), look = Style(tilt: tilt)
             for hasStorms in [false, true] {
-                let marks = SatellitesLayer(pixelsPerPoint: 1, look: look), places = PlacesLayer(pixelsPerPoint: 1, look: look), events = EventsLayer(pixelsPerPoint: 1, look: look)
+                let marks = SatellitesLayer(pixelsPerPoint: 1, look: look), places = PlacesLayer(pixelsPerPoint: 1, look: look), events = EventsLayer(pixelsPerPoint: 1, look: look), words = SatelliteWords(pixelsPerPoint: 1, look: look, layout: layout)
                 for layer in [marks, places, events] { layout.cover(layer, size: size) }
                 marks.setTracks(tracks)
                 marks.place(layout)
@@ -219,7 +219,9 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
                             marks.chosen = Satellite.all[turn].id
                             var moment = view(longitude, of: city)
                             moment.window = window
-                            marks.arrange(moment, now: evening + now, at: nil, events: events, places: places)
+                            words.update(moment, at: evening + now, knows: true, isMissing: false, showsPanels: true, hasEvents: hasStorms, describing: marks.chosen) { marks.card(at: evening + now) }
+                            marks.arrange(moment, now: evening + now, at: nil, words: words.taken, events: events, places: places)
+                            #expect(words.isCard && marks.panels.contains(layout.card!))
                             let names = places.shown + events.shown, found = problems(marks, names: names)
                             #expect(found.isEmpty, "\(tilt) \(longitude) \(now): \(found)")
                             if city == nil {
@@ -356,22 +358,25 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     #expect(Satellite.all.filter(\.feeds).count == 9 && !Satellite.all.contains { $0.feeds && $0.status != nil } && Satellite.table.allSatisfy { $0.source.scheme == "https" && !$0.card.isEmpty })
 }
 
-@Test func aCardHasOnlyWhatIsKnown() throws {
-    func card(_ name: String, latitude: Double = 12, longitude: Double = -44, height: Double = 824) throws -> SatelliteCard {
+@MainActor @Test func aCardHasOnlyWhatIsKnown() throws {
+    func text(_ weight: NSFont.Weight) -> TextLine { TextLine(size: Layout.text, weight: weight, scale: 2, theme: .night) }
+    func card(_ name: String, latitude: Double = 12, longitude: Double = -44, height: Double = 824, most: Int = 6) throws -> [String] {
         let one = try #require(Satellite.all.first { $0.name == name })
-        return SatelliteCard(one, at: NaturalEvent.point(latitude: latitude, longitude: longitude) * ((6_377.2 + height) / 6_371))
+        return SatelliteCard(one, at: NaturalEvent.point(latitude: latitude, longitude: longitude) * ((6_377.2 + height) / 6_371)).lines(name: text(.semibold), text: text(.regular), width: Layout.labelWidth, most: most)
     }
-    func text(_ card: SatelliteCard, _ kind: SatelliteCard.Kind) -> String? { card.lines.first { $0.kind == kind }?.text }
     let noaa = try card("NOAA-20")
-    #expect(noaa.lines.first?.text == "NOAA-20" && text(noaa, .operators) == "NOAA, NASA" && text(noaa, .launched) == "Launched 18 Nov 2017")
-    #expect(text(noaa, .place) == "824 km up, over 12° N, 44° W" && text(noaa, .feeds) == "NASA's model takes in its observations" && text(noaa, .status) == nil)
-    #expect(text(noaa, .purpose) == "A weather satellite circling over the poles that sees the whole globe twice a day.")
+    #expect(noaa[1] == "NOAA, NASA. Launched 18 Nov 2017" && noaa[2...3].joined(separator: " ") == "A weather satellite circling over the poles that sees the whole globe twice a day.")
+    #expect(noaa.suffix(2) == ["Low orbit, 824 km up, over 12° N, 44° W", "Position: NASA SSCWeb"], "\(noaa)")
+    #expect(try card("MMS 1")[0] == "MMS 1, Magnetospheric Multiscale" && card("Swarm A")[0] == "Swarm A")
     let reimei = try card("Reimei", latitude: -0.2, longitude: 179.8, height: 35_786)
-    #expect(text(reimei, .status) == "Past mission" && text(reimei, .feeds) == nil && text(reimei, .place)?.hasSuffix(" km up, over 0°, 180°") == true && text(reimei, .place)?.hasPrefix("35,78") == true)
-    let cube = try card("AeroCube-6A")
-    #expect(text(cube, .launched) == nil && text(cube, .status) == nil)
-    for (name, words) in ["GOES-16": "On-orbit storage", "Aqua": "Partly working", "TRACERS 1": "Partly working", "CASSIOPE": "Partly working", "Ørsted": "Science mission over"] { #expect(text(try card(name), .status) == words, "\(name)") }
-    for one in Satellite.all { #expect(try card(one.name).lines.allSatisfy { !$0.text.isEmpty && !$0.text.contains("null") }) }
+    #expect(reimei.last == "Past mission. Position: NASA SSCWeb" && reimei[reimei.count - 2].hasPrefix("Low orbit, 35,78") && reimei[reimei.count - 2].hasSuffix(" km up, over 0°, 180°"))
+    #expect(try card("AeroCube-6A")[1] == "The Aerospace Corporation")
+    // On a small screen no sentence is cut, and what is not simply at work still says so.
+    #expect(try card("NOAA-20", most: 3).dropFirst() == ["NOAA, NASA. Launched 18 Nov 2017", "Low orbit, 824 km up, over 12° N, 44° W"])
+    #expect(try card("Aqua", most: 3) == ["Aqua", "NASA. Launched 4 May 2002", "Partly working. Position: NASA SSCWeb"] && card("Aqua", most: 2).last == "Partly working. Position: NASA SSCWeb")
+    // Those with many operators say how many more there are.
+    #expect(try card("COSMIC-2 A")[1].contains(#/^NOAA.* and \d more\. Launched 25 Jun 2019$/#))
+    for (name, words) in ["GOES-16": "On-orbit storage", "Aqua": "Partly working", "TRACERS 1": "Partly working", "CASSIOPE": "Partly working", "Ørsted": "Science mission over", "AEPEX": "Status not confirmed"] { #expect(try card(name).last == words + ". Position: NASA SSCWeb", "\(name)") }
 }
 
 /// The card is about the satellite in the spotlight, where it is now.
@@ -380,10 +385,10 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     #expect(marks.card(at: evening + 600) == nil)
     update(marks, view(0), now: evening + 600)
     let card = try #require(marks.card(at: evening + 600))
-    #expect(card.id == marks.described && marks.shown.contains { $0.members.contains(card.id) })
+    #expect(card.satellite.id == marks.described && marks.shown.contains { $0.members.contains(card.satellite.id) })
     #expect(marks.card(at: evening + 86_400) == nil)
     marks.chosen = "iss"
-    #expect(marks.card(at: evening + 600)?.lines.first?.text == "International Space Station")
+    #expect(marks.card(at: evening + 600)?.satellite.name == "International Space Station")
 }
 
 /// The points that are left out of a reply, against the arc the app draws in their place.
@@ -467,29 +472,6 @@ private func listing(until end: Date) -> Data {
         let isLow = Satellite.all.first { $0.id == id }!.orbit == .low
         #expect(batch.every == (isLow ? 2 : 4) && batch.end == (id == "iss" ? start + 7_200 : start + SatelliteFeed.after), "never past the center's own end")
     } }
-}
-
-@MainActor @Test func theCreditOfThePositionsIsThereWithThem() {
-    for (width, height) in [(1800.0, 1169.0), (1512, 982), (1280, 800), (900, 1440)] {
-        let size = CGSize(width: width, height: height), layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: width, height: height - 104), hasNow: true), look = Style()
-        let positions = PositionsCredit(pixelsPerPoint: 1, look: look, layout: layout), short = CreditLine(pixelsPerPoint: 1, look: look, layout: layout), events = EventsLayer(pixelsPerPoint: 1, look: look)
-        events.place(layout)
-        func line(_ layer: CALayer) -> CGRect { (layer.sublayers![0] as! CATextLayer).frame }
-        #expect(positions.isHidden)
-        for hasPanels in [true, false] {
-            short.update(showsPanels: hasPanels)
-            events.showsPanels = hasPanels
-            let theirs = events.sublayers!.compactMap { $0 as? CATextLayer }.last!.frame
-            for hasEvents in [false, true] {
-                positions.update(shows: true, showsPanels: hasPanels, hasEvents: hasEvents)
-                #expect(!positions.isHidden && CGRect(origin: .zero, size: size).contains(line(positions)), "\(width) \(hasPanels)")
-                if !short.isHidden { #expect(!line(positions).insetBy(dx: 0, dy: 2).intersects(line(short)), "\(width) \(hasPanels)") }
-                if hasEvents { #expect(!line(positions).insetBy(dx: 0, dy: 2).intersects(theirs.insetBy(dx: 0, dy: 2)), "\(width) \(hasPanels) events") }
-            }
-        }
-        positions.update(shows: false, showsPanels: true, hasEvents: false)
-        #expect(positions.isHidden)
-    }
 }
 
 /// Answers in place of the Satellite Situation Center.

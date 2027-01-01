@@ -44,25 +44,34 @@ struct Satellite: Decodable, Sendable {
     private static let dayFormat = ModelStep.format("d MMM yyyy")
 }
 
-/// What a card says about one satellite, a line each. A fact without a source has no line.
-struct SatelliteCard: Equatable {
-    enum Kind { case name, mission, operators, launched, place, purpose, feeds, status }
-    struct Line: Equatable { let kind: Kind, text: String }
-    let id: String, lines: [Line]
+/// What is said about one satellite and where it is.
+struct SatelliteCard {
+    let satellite: Satellite, place: String
 
     /// The place is as in a SatelliteTrack.
     init(_ satellite: Satellite, at place: SIMD3<Double>) {
-        id = satellite.id
-        var lines = [Line(kind: .name, text: satellite.name)]
-        func add(_ kind: Kind, _ text: String?) { if let text { lines.append(Line(kind: kind, text: text)) } }
-        add(.mission, satellite.mission)
-        add(.operators, satellite.operators.isEmpty ? nil : satellite.operators.joined(separator: ", "))
-        add(.launched, satellite.launchDay.map { "Launched \($0)" })
-        add(.place, Self.place(place))
-        add(.purpose, satellite.card)
-        add(.feeds, satellite.feeds ? "NASA's model takes in its observations" : nil)
-        add(.status, satellite.shortStatus)
-        self.lines = lines
+        self.satellite = satellite
+        self.place = "\(satellite.orbit == .low ? "Low" : "High") orbit, \(Self.place(place))"
+    }
+
+    /// Its name and mission, who runs it and since when, what it is for, where it is, and how that is known. A fact without a source is left out.
+    /// Where there are fewer lines than it takes, whole facts are left out, never that a satellite is not simply at work. The layers measure the words.
+    @MainActor func lines(name: TextLine, text: TextLine, width: CGFloat, most: Int = Layout.cardLines - 1) -> [String] {
+        func first(_ choices: [String], _ line: TextLine) -> String { choices.first { line.width(of: $0) <= width } ?? choices.last! }
+        // Only where it says more than the name does.
+        let mission = satellite.mission?.replacing(#/ \(.*\)/#, with: "").trimmingCharacters(in: .whitespaces)
+        let title = first((mission.map { satellite.name.contains($0) ? [] : ["\(satellite.name), \($0)"] } ?? []) + [satellite.name], name)
+        let all = satellite.operators, launch = satellite.launchDay.map { "Launched \($0)" }
+        let owners = [all.joined(separator: ", ")] + (1..<max(all.count, 1)).reversed().map { "\(all.prefix($0).joined(separator: ", ")) and \(all.count - $0) more" }
+        let since = first(owners.map { [$0, launch ?? ""].filter { !$0.isEmpty }.joined(separator: ". ") }, text)
+        let last = [satellite.shortStatus, "Position: NASA SSCWeb"].compactMap { $0 }.joined(separator: ". ")
+        let facts = [[title], since.isEmpty ? [] : [since], text.broken(satellite.card, to: width), [place], [last]]
+        var kept: Set<Int> = [], room = most
+        for i in satellite.status == nil ? [0, 1, 2, 3, 4] : [0, 4, 1, 2, 3] where facts[i].count <= room {
+            kept.insert(i)
+            room -= facts[i].count
+        }
+        return kept.sorted().flatMap { facts[$0] }
     }
 
     /// "824 km up, over 12° N, 44° W". The height is above the Earth's ellipsoid.

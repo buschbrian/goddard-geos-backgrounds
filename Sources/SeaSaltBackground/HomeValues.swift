@@ -14,6 +14,11 @@ struct GridCell: Equatable {
     init(_ place: Place) { self.init(latitude: place.latitude, longitude: place.longitude) }
 }
 
+extension Species {
+    /// Whether the numbers are about this cell. A value where the estimate is not complete could not be told from none.
+    func counts(_ cell: GridCell) -> Bool { abs(Float(cell.row) * 0.25 - 90) <= countedLatitude }
+}
+
 /// The value of one cell in each stored field of a layer, read once in the background.
 @MainActor
 final class HomeCache {
@@ -57,6 +62,7 @@ final class HomeCache {
 
     func prepare(_ window: FieldWindow, at cell: GridCell) {
         turn(to: cell)
+        guard store.species.counts(cell) else { return }
         let stored = store.available.count + (window.run.flatMap(store.forecast)?.available.count ?? 0)
         guard last?.window != window || last?.stored != stored else { return }
         last = (window, stored)
@@ -73,6 +79,7 @@ final class HomeCache {
     /// For stills, which cannot wait.
     func computeNow(_ window: FieldWindow, at cell: GridCell) {
         turn(to: cell)
+        guard store.species.counts(cell) else { return }
         let here = fields(in: window).filter(store.has)
         asked.formUnion(here)
         keep(here.map { id in (id, store.file(id).flatMap { Self.value(in: $0, of: store.species, at: cell) }) }, at: cell)
@@ -97,7 +104,7 @@ final class HomeCache {
 }
 
 extension Engine {
-    /// What stands under the home's name: the model's value in its cell for the field the date is about. Nil while a first load waits.
+    /// What stands under the home's name: the model's value in its cell for the field the date is about. A dash where there is none. Nil while a first load waits.
     func homeNote(_ moment: Moment, at home: Place) -> PlacesLayer.Note? {
         guard !moment.isWaiting, let window = moment.window else { return nil }
         let id = window.shown(at: moment.phase), cell = GridCell(home), layers = moment.layers
@@ -109,6 +116,6 @@ extension Engine {
         func line(_ numbers: [String]) -> String {
             zip(layers, numbers).map { layers.count > 1 ? "\($0.name) \($1)" : $1 }.joined(separator: " · ")
         }
-        return .init(text: line(numbers), widest: line(layers.map { $0.peak($0.top) + $0.shareUnit }), strength: moment.captions)
+        return .init(text: line(numbers), widest: line(layers.map { ($0.isModel ? $0.peak($0.top) : $0.here(0)) + $0.shareUnit }), strength: moment.captions)
     }
 }

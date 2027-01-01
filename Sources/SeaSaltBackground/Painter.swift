@@ -89,9 +89,10 @@ final class Painter {
 
     deinit { salt_renderer_destroy(renderer) }
 
-    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero,
+    private func frame(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, height: CGFloat, scale: CGFloat, origin: CGPoint = .zero, style other: Style? = nil,
                        _ draw: (UnsafePointer<SaltFrame>) -> Void) {
         var f = SaltFrame()
+        let style = other ?? style
         f.scaleTop = moment.top ?? 0
         f.centerX = Float((layout.center.x - origin.x) * scale)
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
@@ -137,6 +138,53 @@ final class Painter {
         frame(moment, store, second, layout, height: layer.bounds.height, scale: layer.contentsScale, origin: layer.frame.origin) {
             salt_renderer_present(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0)
         }
+    }
+
+    /// A pane in points from the top left of a screen of this size.
+    struct Pane: Equatable {
+        var box: CGRect, screen: CGSize, scale: CGFloat = 2, corner: CGFloat = 16, strength: Float, isLight = false, lamp = Pane.unlit
+        /// Too far from the rim to brighten it.
+        static let unlit = CGPoint(x: -9999, y: -9999)
+    }
+
+    /// The same globe in the look that suits the window under the glass. The city lights are there only while the desktop shows them.
+    func styleBehindGlass(isLight: Bool) -> Style {
+        var seen = style
+        seen.theme = isLight ? .day : .night
+        if seen.globe == .lights, isLight || !hasLights { seen.globe = .dark }
+        return seen
+    }
+
+    /// Makes its shaders, so that no frame waits for one.
+    func prepare(_ style: Style) { salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core) }
+
+    private func glass(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, _ pane: Pane,
+                       _ draw: (UnsafePointer<SaltFrame>, UnsafePointer<SaltGlass>) -> Void) {
+        var g = SaltGlass(x: Float(pane.box.minX), y: Float(pane.box.minY), width: Float(pane.box.width), height: Float(pane.box.height),
+                          screenWidth: Float(pane.screen.width), screenHeight: Float(pane.screen.height), corner: Float(pane.corner), detail: Float(pane.scale),
+                          strength: pane.strength * Float(moment.view?.opacity ?? 1), lampX: Float(pane.lamp.x), lampY: Float(pane.lamp.y))
+        frame(moment, store, second, layout, height: pane.screen.height, scale: pane.scale, style: styleBehindGlass(isLight: pane.isLight)) { draw($0, &g) }
+    }
+
+    func present(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, drawable: CAMetalDrawable) {
+        glass(moment, store, second, layout, pane) {
+            salt_renderer_present_glass(renderer, Unmanaged.passUnretained(drawable as AnyObject).toOpaque(), $0, $1)
+        }
+    }
+
+    /// The glass alone, as blue, green, red and alpha. Not an image, because an image has no light without alpha.
+    func pixels(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout) -> [UInt8] {
+        let w = Int(pane.box.width * pane.scale), h = Int(pane.box.height * pane.scale)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        guard let texture = device.makeTexture(descriptor: d) else { return bytes }
+        glass(moment, store, second, layout, pane) {
+            salt_renderer_draw_glass(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), $0, $1)
+        }
+        texture.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        return bytes
     }
 
     /// Same picture as the desktop, as an image. Used to check the look without screen recording.

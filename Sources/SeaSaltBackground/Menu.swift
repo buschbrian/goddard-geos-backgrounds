@@ -56,7 +56,8 @@ enum LayerState: Equatable {
 extension Species {
     /// NASA sends 4 bytes a cell for each variable, and each one's own list of rows and columns as 8 bytes each.
     var downloadBytes: Int {
-        FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
+        guard isModel else { return FieldWindow.count * PictureFeed.perField * PictureFeed.bytes }
+        return FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
     }
 }
 
@@ -85,6 +86,8 @@ struct MenuContents {
     var showsHomeValue = true
     /// The person's own switches, and the overlays with nothing to show now.
     var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
+    /// Nil on a Mac without Visual Studio Code.
+    var glass: GlassStrength?, glassFades = true
 
     func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
@@ -204,7 +207,7 @@ struct MenuContents {
             + (engine.destination == nil ? [] : [item("Back to the Globe", #selector(App.flyBack))])
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
-            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
+            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: arrangement.shows($1), tag: $0) }
             // Only a home gives the chart a second thing to show.
             + (own.contains(where: \.isHome) ? [heading("Chart Shows")] + ChartSubject.allCases.enumerated().map {
                 item($1.name, showsPanels && !arrangement.hidden.contains(.chart) ? #selector(App.setChart) : nil, on: arrangement.chart == $1, tag: $0)
@@ -226,7 +229,10 @@ struct MenuContents {
                 submenu("On the Globe", globe),
                 submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
-                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
+                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name))]
+            + (glass.map { now in [submenu("Glass over VS Code", GlassStrength.allCases.enumerated().map { item($1.name, #selector(App.setGlass), on: $1 == now, tag: $0) }
+                + [line(), item("Fade While You Work", #selector(App.toggleGlassFades), on: glassFades)])] } ?? [])
+            + [
                 submenu("Playback", [
                     item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
                     item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),

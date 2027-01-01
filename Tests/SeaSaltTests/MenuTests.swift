@@ -35,7 +35,7 @@ private func blank(at file: URL) throws {
 /// The sizes come from what NASA sends: 4 bytes a cell for each variable, 240 times.
 @Test func sizesFollowFromTheData() {
     #expect(Species.salt.downloadBytes == 240 * (721 * 1152 * 4 + (721 + 1152) * 8))
-    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB"])
+    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB", "1.1 GB"])
     #expect(LayerState.size(FieldStore.fileSize * FieldWindow.count) == "400 MB" && LayerState.size(3_300_000) == "5 MB" && LayerState.size(10) == "1 MB")
 }
 
@@ -49,7 +49,7 @@ private func blank(at file: URL) throws {
         #expect(words(.rain, in: contents) == "Loading, 45 of 240 fields, about 650 MB to go")
         #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
-        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1680 fields, about 6.") == true)
+        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1920 fields, about 7.") == true)
         #expect(contents.items().contains { $0.title == "Loading" && $0.accessibilityLabel() == "Loading. Rain and snow 45 of 240 fields" })
         // At the end of each line, in a few characters.
         #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
@@ -164,7 +164,7 @@ private func blank(at file: URL) throws {
         #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading. Rain and snow 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
-        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5], show: .rain))
+        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5] + [stores[7]], show: .rain))
         MenuContents.refresh(menu, with: whole.items())
         #expect(!menu.items.contains { $0.title.hasPrefix("Loading") })
     }
@@ -219,12 +219,12 @@ private func blank(at file: URL) throws {
     let text = About.text.string
     for species in Species.allCases {
         #expect(text.contains(species.collection) && text.contains(String(format: "%g", species.top)))
-        for variable in species.variable.split(separator: ",") { #expect(text.contains(variable.uppercased())) }
+        for variable in species.variable.split(separator: ",") where species.isModel { #expect(text.contains(variable.uppercased())) }
     }
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
-                 "clear below 15 kg/m²", "clear below 0.03 mm/h", "2.4 GB for carbon",
-                 "Black Marble", "Natural Earth", "EONET", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
+                 "clear below 15 kg/m²", "4D-EnVar", "GOCART-2G", "radiosondes", "satellite radiances", "12.5 km", "0.3125° by 0.25°", "1152 by 721", "240 fields", "550 nm", "no unit", "Dataset Details", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon",
+                 "Black Marble", "Natural Earth", "EONET", "at least 53 mm/h", "no NASA page says", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
@@ -232,7 +232,7 @@ private func blank(at file: URL) throws {
     let facts = Set(Satellite.table.flatMap { [$0.source, $0.launchSource].compactMap { $0 } })
     #expect(facts.isSubset(of: links))
     links.removeAll { facts.contains($0) }
-    #expect(links.count == 13 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
+    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
@@ -333,12 +333,19 @@ private func blank(at file: URL) throws {
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Arrangement(in: settings) == Arrangement())
     let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle], text: .large, globe: .medium)
+    // Settings from before there were Dataset Details do not have them, whatever they hide.
+    settings.set(["chart", "method"], forKey: "hiddenPanels")
+    #expect(Arrangement(in: settings) == Arrangement(hidden: [.chart, .method]) && !Arrangement(in: settings).shows(.details))
     chosen.save(in: settings)
     #expect(Arrangement(in: settings) == chosen)
+    var detailed = chosen
+    detailed.toggle(.details)
+    detailed.save(in: settings)
+    #expect(Arrangement(in: settings) == detailed && detailed.shows(.details) && detailed.hidden == chosen.hidden)
     try withLayers([.salt: 240]) { stores in
         var contents = MenuContents(engine: Engine(stores: stores), arrangement: chosen)
         let panels = every(contents.items()).filter { $0.action == #selector(App.togglePanel) }
-        #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.chart, .method] && panels.count == Panel.allCases.count)
+        #expect(panels.filter { $0.state == .off }.map { Panel.allCases[$0.tag] } == [.details, .chart, .method] && panels.count == Panel.allCases.count)
         #expect(every(contents.items()).filter { $0.action == #selector(App.swapRow) && $0.state == .on }.map { Row.allCases[$0.tag] } == [.middle])
         #expect(every(contents.items()).filter { [#selector(App.setTextSize), #selector(App.setGlobeSize)].contains($0.action) && $0.state == .on }.map(\.title) == ["Large", "Medium"])
         contents.textSizes = [.small, .standard]
@@ -390,5 +397,18 @@ private func blank(at file: URL) throws {
         #expect(every(MenuContents(engine: Engine(stores: stores), own: moved).items()).contains { $0.title == "Sandy (Home)" })
         // Nothing of one's own to show yet.
         #expect(!every(MenuContents(engine: Engine(stores: stores)).items()).contains { $0.title == "Only Yours" && $0.action != nil })
+    }
+}
+
+/// The glass is offered only where there is a VS Code to lay it on.
+@MainActor @Test func theMenuOffersGlass() throws {
+    try withLayers([.salt: 240]) { stores in
+        var contents = MenuContents(engine: Engine(stores: stores))
+        #expect(!contents.items().contains { $0.title == "Glass over VS Code" })
+        contents.glass = .medium
+        let choices = contents.items().first { $0.title == "Glass over VS Code" }?.submenu?.items ?? []
+        #expect(choices.prefix(4).map(\.title) == ["Off", "Faint", "Medium", "Strong"] && choices.prefix(4).map(\.state) == [.off, .off, .on, .off])
+        #expect(choices.prefix(4).allSatisfy { $0.action == #selector(App.setGlass) } && choices.prefix(4).map(\.tag) == [0, 1, 2, 3])
+        #expect(choices.count == 6 && choices.last?.title == "Fade While You Work" && choices.last?.action == #selector(App.toggleGlassFades) && choices.last?.state == .on)
     }
 }

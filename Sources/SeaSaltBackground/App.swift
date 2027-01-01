@@ -31,6 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
     private var wallpapers: [Wallpaper] = []
+    private var glass: Glass!
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
     private let network = NWPathMonitor()
@@ -52,7 +53,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "glassFades": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
@@ -81,7 +82,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The menu is the only control, so the icon comes back even if it was removed before.
         statusItem.isVisible = true
 
+        glass = Glass(engine: engine, painter: painter)
         rebuild()
+        glass.fades = settings.bool(forKey: "glassFades")
+        glass.strength = chosen("glass", .off)
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.applyStyle() }
         }
@@ -170,7 +174,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
-        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, hasNow: shows(.satellites), fadeIn: first) }
+        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
@@ -178,6 +182,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
+        glass.painter = painter
+        glass.screens = wallpapers.map { ($0.frame, $0.layout) }
         matchPower()
     }
 
@@ -185,6 +191,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
         let saving = source == kIOPMBatteryPowerKey && !settings.bool(forKey: "fullRateOnBattery")
         wallpapers.forEach { $0.setFrameRate(saving: saving) }
+        glass.saving = saving
     }
 
     /// Reduce Motion keeps the globe still unless the menu says otherwise. The data still moves, because that is what the app shows.
@@ -206,7 +213,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.choice.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
                      fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
-                     overlays: Overlay.chosen(in: settings), empty: overlays.empty)
+                     overlays: Overlay.chosen(in: settings), empty: overlays.empty,
+                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength, glassFades: glass.fades)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -215,12 +223,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Nothing else draws while paused.
     private func redrawIfPaused() {
-        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+        if engine.paused { wake() }
+    }
+    private func wake() {
+        wallpapers.forEach { $0.visibilityChanged() }
+        glass.redraw()
     }
 
     @objc func togglePause() {
         engine.paused.toggle()
-        wallpapers.forEach { $0.visibilityChanged() }
+        wake()
     }
 
     @objc func jumpToStart() {
@@ -254,6 +266,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func setColors(_ item: NSMenuItem) { choose(Palette.allCases[item.tag].rawValue, "colors") }
     @objc func setGlobe(_ item: NSMenuItem) { choose(Globe.allCases[item.tag].rawValue, "globe") }
     @objc func setTilt(_ item: NSMenuItem) { choose(Tilt.allCases[item.tag].rawValue, "from") }
+    @objc func setGlass(_ item: NSMenuItem) {
+        glass.strength = GlassStrength.allCases[item.tag]
+        settings.set(glass.strength.rawValue, forKey: "glass")
+    }
+    @objc func toggleGlassFades() {
+        glass.fades.toggle()
+        settings.set(glass.fades, forKey: "glassFades")
+    }
     private func choose(_ value: String, _ key: String) {
         settings.set(value, forKey: key)
         applyStyle()
@@ -308,7 +328,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
     }
 
-    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.hidden.formSymmetricDifference([Panel.allCases[item.tag]]) } }
+    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.toggle(Panel.allCases[item.tag]) } }
     @objc func swapRow(_ item: NSMenuItem) { arrange { $0.swapped.formSymmetricDifference([Row.allCases[item.tag]]) } }
     @objc func setTextSize(_ item: NSMenuItem) { arrange { $0.text = TextSize.allCases[item.tag] } }
     @objc func setGlobeSize(_ item: NSMenuItem) { arrange { $0.globe = GlobeSize.allCases[item.tag] } }
@@ -360,7 +380,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let own = Place.own(in: settings)
         guard own.indices.contains(item.tag) else { return }
         engine.fly(to: own[item.tag])
-        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+        redrawIfPaused()
     }
     @objc func flyBack() { engine.flyBack() }
 
@@ -378,8 +398,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
                             isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
         case .satellites: .init(store: satellites, draw: { [unowned self] on in
-            // What is said about them has its own room under the globe, so the windows are made again.
-            if wallpapers.contains(where: { $0.hasNow != on }) { return build() }
             wallpapers.forEach { $0.setSatellites(on ? satellites.tracks : nil, hasAnswer: satellites.hasAnswer) }
         }, isEmpty: { [unowned self] in satellites.hasAnswer && !satellites.has(at: .now) })
         }

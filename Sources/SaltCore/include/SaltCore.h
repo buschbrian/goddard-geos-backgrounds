@@ -13,7 +13,7 @@ enum { SALT_COLUMNS = 1152, SALT_ROWS = 721, SALT_CELLS = SALT_COLUMNS * SALT_RO
 // Each kind of field has its own variable, scale and colors, set in Layers.cpp.
 typedef enum { SALT_LAYER_SEA_SALT = 0, SALT_LAYER_DUST, SALT_LAYER_WATER_VAPOR, SALT_LAYER_CARBON,
                SALT_LAYER_SULFATE_NITRATE, SALT_LAYER_ALL_AEROSOLS,
-               SALT_LAYER_RAIN, SALT_LAYER_COUNT } SaltLayer;
+               SALT_LAYER_RAIN, SALT_LAYER_OBSERVED_RAIN, SALT_LAYER_COUNT } SaltLayer;
 const char *salt_layer_variable(SaltLayer layer);
 // The two ends of the layer's color scale.
 float salt_layer_top(SaltLayer layer);
@@ -30,6 +30,23 @@ typedef enum {
 // and converting to the units shown.
 // timeValue receives the server's own time coordinate for the field.
 SaltDecodeResult salt_decode(SaltLayer layer, const uint8_t *bytes, size_t length, uint16_t *halfOut, double *timeValue);
+
+typedef enum {
+    SALT_PICTURE_OK = 0,
+    SALT_PICTURE_EMPTY,         // no color anywhere, which is also how NASA's map server answers for a time it does not have
+    SALT_PICTURE_OTHER_COLOR,   // not NASA's color table
+} SaltPictureResult;
+
+// Mm per hour for a color of NASA's pictures of IMERG: the geometric middle of its range. Below 0 if the color is not in the table.
+float salt_picture_rate(uint8_t red, uint8_t green, uint8_t blue);
+// Whether a PNG came whole: the header first, every part with the check sum it came with, the end last, and the picture's data, unpacked,
+// exactly the rows and columns of the header. Only straight RGBA of 8 bits that is not interlaced passes.
+bool salt_png_is_whole(const uint8_t *bytes, size_t length);
+// Adds a picture of the whole globe, straight-alpha RGBA with 90N first, to SALT_CELLS sums. Each cell gets the mean of the pixels
+// it covers, those it covers in part by that part. Clear pixels count as 0.
+SaltPictureResult salt_picture_add(const uint8_t *rgba, size_t columns, size_t rows, size_t bytesPerRow, float *sum);
+// The mean of this many pictures as half floats.
+void salt_picture_mean(const float *sum, int count, uint16_t *halfOut);
 
 // Whether a stored field holds only what salt_decode can write: nothing negative, missing or beyond the layer's limit.
 bool salt_field_is_valid(SaltLayer layer, const uint16_t *field);
@@ -54,6 +71,8 @@ typedef struct {
 } SaltStats;
 
 void salt_stats_above(const uint16_t *field, float level, SaltStats *out);
+// The same for only the part of the globe from this latitude south to this latitude north.
+void salt_stats_within(const uint16_t *field, float level, float latitude, SaltStats *out);
 
 enum { SALT_MOTION_COLUMNS = 576, SALT_MOTION_ROWS = 361, SALT_MOTION_VALUES = SALT_MOTION_COLUMNS * SALT_MOTION_ROWS * 2 };
 
@@ -103,6 +122,20 @@ void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe glob
 // Draws to a drawable and presents it, or to a texture and waits.
 void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
 void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);
+
+// A pane of glass with the globe behind it. All in points, from the top left.
+typedef struct {
+    float x, y, width, height;         // the pane on its screen
+    float screenWidth, screenHeight;
+    float corner;                      // radius of the pane's corners
+    float detail;                      // pixels to a point in the picture the glass shows, which the frame is measured in
+    float strength;                    // 0 to 1
+    float lampX, lampY;                // in the pane, a light that brightens the rim near it
+} SaltGlass;
+// Draws the globe and the glass over it. What is not globe or rim is clear. Blend it as premultiplied:
+// over a dark window that adds light to what is there, and with the day look, over a light one, it is ink.
+void salt_renderer_present_glass(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame, const SaltGlass *glass);
+void salt_renderer_draw_glass(SaltRenderer *renderer, void *texture, const SaltFrame *frame, const SaltGlass *glass);
 
 #ifdef __cplusplus
 }

@@ -16,11 +16,9 @@ struct Spotlight {
     }
 }
 
-/// Scientific satellites over the globe where they are now, whatever date the globe shows. NowCaption says so.
+/// Scientific satellites over the globe where they are now, whatever date the globe shows. SatelliteWords says so.
 /// Covers the screen in text points, like the other text.
 final class SatellitesLayer: CALayer {
-    /// What the caption calls them, where they are from, and what it says without them.
-    static let thing = "Satellites", credit = "Positions: NASA Satellite Situation Center", missing = "Satellite positions are not available now"
     /// A trail goes back in so many steps at most, and is as long as this on the screen. One that would be shorter than the least is left out.
     static let pieces = 8, pieceSeconds = 45.0
     static let trailLength: CGFloat = 44, leastTrail: CGFloat = 16
@@ -63,10 +61,11 @@ final class SatellitesLayer: CALayer {
     private var tracks: [String: SatelliteTrack] = [:]
     /// The time the satellites stand at.
     private var stands: Double?, last: CFTimeInterval?
-    /// Where the words beside the globe are, and how far past the globe's edge there are none.
+    /// Where the words beside the globe are, the card of a satellite among them, and how far past the globe's edge there are none.
     private(set) var panels: [CGRect] = []
+    private var beside: [CGRect] = []
     private var sky = 0.0
-    private var wordsAt: (isShown: Bool, layers: Int)?, taken: [CGRect] = []
+    private var wordsAt: (isShown: Bool, layers: Int)?
     private var spotlight = Spotlight()
     /// Shown in place of taking turns, in a still.
     var chosen: String?
@@ -140,14 +139,14 @@ final class SatellitesLayer: CALayer {
 
     /// Everything named on the globe. Marks stand first, whatever is there, with the name in the spotlight. Then events and cities make room,
     /// and the names of other satellites take what is left.
-    func arrange(_ moment: Engine.Moment, now: Date, at time: CFTimeInterval?, every step: Double = 0.25, secondsPerDay: Double = 8, showsWords: Bool = true, caption: [CGRect] = [],
+    func arrange(_ moment: Engine.Moment, now: Date, at time: CFTimeInterval?, every step: Double = 0.25, secondsPerDay: Double = 8, showsWords: Bool = true, words: [CGRect] = [],
                  events: EventsLayer?, places: PlacesLayer) {
         let kept = places.kept(for: moment.view)
-        stand(moment, now: now, every: step, showsWords: showsWords, caption: caption)
+        stand(moment, now: now, every: step, showsWords: showsWords, words: words)
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, fade = passed < 0 || passed > 0.9 ? 1 : passed / Self.fadeTime
         last = time
         let lit = drawn.first { $0.isStrong }
-        if let lit { find(lit, fade: fade, held: taken + [kept].compactMap { $0 }, isMoving: false) }
+        if let lit { find(lit, fade: fade, held: panels + [kept].compactMap { $0 }, isMoving: false) }
         let clear = drawn.map(\.bodyBox) + (lit?.spot == nil ? [] : [lit!.box])
         events?.update(moment, at: time, secondsPerDay: secondsPerDay, kept: kept, clear: clear)
         let reported = events.map { $0.isHidden ? [] : $0.shown } ?? []
@@ -157,7 +156,7 @@ final class SatellitesLayer: CALayer {
 
     /// Puts the marks where they are now, which is the real time. The moment gives only the view. The satellites move on every so many seconds,
     /// and turn with the globe each time.
-    private func stand(_ moment: Engine.Moment, now: Date, every step: Double, showsWords: Bool, caption: [CGRect]) {
+    private func stand(_ moment: Engine.Moment, now: Date, every step: Double, showsWords: Bool, words: [CGRect]) {
         guard !isHidden, let layout else { return }
         let now = now.timeIntervalSince1970
         if stands.map({ !(0..<step).contains(now - $0) }) ?? true {
@@ -169,7 +168,7 @@ final class SatellitesLayer: CALayer {
             }
         }
         findPanels(layout, showsWords: showsWords, layers: moment.layers.count)
-        taken = panels + caption
+        panels = beside + words
 
         let zoom = moment.view?.zoom ?? 1
         let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: moment.view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: zoom)
@@ -187,13 +186,13 @@ final class SatellitesLayer: CALayer {
             }
             let out = hypot(mark.anchor.x - center.x, mark.anchor.y - center.y)
             mark.strength = min(mark.strength, (edge - out) / 3)
-            // Under the globe the caption stands in the sky.
-            if out > radius, let gap = caption.map({ mark.bodyBox.gap(to: $0) }).min() { mark.strength = min(mark.strength, gap / 6) }
+            // The words about satellites may stand in the sky.
+            if out > radius, let gap = words.map({ mark.bodyBox.gap(to: $0) }).min() { mark.strength = min(mark.strength, gap / 6) }
             mark.strength = max(mark.strength, 0)
         }
         if chosen == nil { spotlight.step(Set(marks.lazy.filter { $0.strength == 1 }.map(\.satellite.id)), of: order, at: now) }
         gather()
-        for mark in marks where !mark.isHigh { follow(mark, sight, edge, caption) }
+        for mark in marks where !mark.isHigh { follow(mark, sight, edge, words) }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -234,14 +233,14 @@ final class SatellitesLayer: CALayer {
         }
     }
 
-    /// Back along the way it came, as long as a trail is, or to where it comes into sight or from under the caption.
-    private func follow(_ mark: Mark, _ sight: Sight, _ edge: Double, _ caption: [CGRect]) {
+    /// Back along the way it came, as long as a trail is, or to where it comes into sight or from under words.
+    private func follow(_ mark: Mark, _ sight: Sight, _ edge: Double, _ words: [CGRect]) {
         mark.path.removeAll(keepingCapacity: true)
         mark.extent = 0
         guard mark.isShown else { return }
         mark.path.append(mark.anchor)
         for place in mark.places.dropFirst() {
-            guard let place, let (point, _) = sight.seeAbove(place), hypot(point.x - center.x, point.y - center.y) < edge, !caption.contains(where: { $0.contains(point) }) else { break }
+            guard let place, let (point, _) = sight.seeAbove(place), hypot(point.x - center.x, point.y - center.y) < edge, !words.contains(where: { $0.contains(point) }) else { break }
             let from = mark.path.last!, step = hypot(point.x - from.x, point.y - from.y), share = min((Self.trailLength - mark.extent) / max(step, 1e-9), 1)
             mark.path.append(CGPoint(x: from.x + (point.x - from.x) * share, y: from.y + (point.y - from.y) * share))
             mark.extent += step * share
@@ -258,7 +257,7 @@ final class SatellitesLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let others = names.filter { $0.opacity > 0 }.map { $0.box.union(CGRect(x: $0.anchor.x - 7, y: $0.anchor.y - 7, width: 14, height: 14)) }
-        var held = taken + others + [kept].compactMap { $0 }
+        var held = panels + others + [kept].compactMap { $0 }
         if let lit {
             // It waits for a name that is leaving.
             if lit.spot != nil, fade < 1, others.contains(where: lit.box.intersects) { lit.alpha = max(lit.alpha - 2 * fade, 0) }
@@ -358,11 +357,11 @@ final class SatellitesLayer: CALayer {
     private func findPanels(_ layout: Layout, showsWords: Bool, layers: Int) {
         guard wordsAt?.isShown != showsWords || wordsAt?.layers != layers else { return }
         wordsAt = (showsWords, layers)
-        panels = []
-        /// The side that faces the globe is free as far as lines of words end before it.
+        beside = []
+        /// The side that faces the globe is free as far as lines of words end before it. Three of them keep a line of words while any panel is on.
         func take(_ panel: Panel, _ r: CGRect?, above: CGFloat = 0, below: CGFloat = 0, free: CGFloat = 0) {
-            guard showsWords, layout.shows(panel), let r else { return }
-            panels.append(CGRect(x: layout.isOnLeft(r) ? r.minX : r.minX + free, y: r.minY - below, width: r.width - free, height: r.height + below + above))
+            guard showsWords, layout.shows(panel) || layout.showsAny && [.dataset, .method, .timeline].contains(panel), let r else { return }
+            beside.append(CGRect(x: layout.isOnLeft(r) ? r.minX : r.minX + free, y: r.minY - below, width: r.width - free, height: r.height + below + above))
         }
         let isBeside = layout.flanks != nil
         take(.dataset, layout.data, free: 14)
@@ -374,7 +373,7 @@ final class SatellitesLayer: CALayer {
         take(.method, layout.method, free: 14)
         take(.sources, layout.sources, above: isBeside ? 0 : 52, below: 18, free: 14)
         take(.timeline, layout.timeline, above: layout.sources == nil ? 38 : 0)
-        let room = panels.map { hypot(max($0.minX - center.x, 0, center.x - $0.maxX), max($0.minY - center.y, 0, center.y - $0.maxY)) }.min() ?? .infinity
+        let room = beside.map { hypot(max($0.minX - center.x, 0, center.x - $0.maxX), max($0.minY - center.y, 0, center.y - $0.maxY)) }.min() ?? .infinity
         sky = min(max(room - radius - Self.half, 6), 0.15 * radius)
     }
 

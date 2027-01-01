@@ -69,7 +69,7 @@ enum Subject: String, CaseIterable {
     private var facts: (name: String, layers: [Show], overlays: Set<Overlay>) {
         switch self {
         case .aerosols: ("Aerosols", [.salt, .dust, .together, .carbon, .sulfateNitrate, .allAerosols], [])
-        case .weather: ("Weather", [.vapor, .rain], [])
+        case .weather: ("Weather", [.vapor, .rain, .observedRain], [])
         case .events: ("Events", [.rain, .carbon, .allAerosols], [.events])
         case .satellites: ("Satellites", [.allAerosols, .vapor], [.satellites])
         case .everything: ("All Layers", Show.allCases.filter { $0 != .turns }, [])

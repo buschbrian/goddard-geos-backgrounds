@@ -14,6 +14,16 @@ LEFT_OUT = {"gold"}
 SHORT = {"iss": "ISS"}
 # The table confirms only some of the operators it lists for these.
 OPERATORS = {"gracefo1": ["NASA"], "gracefo2": ["NASA"], "solar1": ["NOAA"]}
+# No dated source says how this one is.
+STATUS = {"aepex": "status not confirmed (the university laboratory lists it as current, on a page without a date)"}
+# Shorter than the table's, to fit two lines on the card.
+MMS = "One of four craft studying how magnetic fields snap and reconnect, freeing energy."
+CARDS = {
+    "aqua": "Tracks Earth's water: clouds, rain, vapor, sea ice, snow, soil moisture and ocean temperature.",
+    "arase": "Flies through the radiation belts to learn how particles there reach very high energies.",
+    "reimei": "A small Japanese satellite that tested new technology and studied the northern lights.",
+    **{f"mms{i}": MMS for i in range(1, 5)},
+}
 ORBITS = {"low": "low", "geostationary": "high", "geosynchronous (inclined)": "high", "highly elliptical": "high"}
 
 
@@ -63,8 +73,8 @@ def entry(craft):
         "isEarthScience": craft["kind"].startswith("Earth science"),
         "orbit": ORBITS.get(craft["orbit"]["class"]),
         "where": None if craft["orbit"]["class"] in ORBITS else where(craft),
-        "card": craft.get("card") or sentence(craft["purpose"]),
-        "status": status,
+        "card": CARDS.get(craft["id"]) or craft.get("card") or sentence(craft["purpose"]),
+        "status": STATUS.get(craft["id"], status),
         # One put in storage since NASA wrote its list, GOES-16, observes nothing for the model now.
         "feeds": craft["feedsGEOS"] and not status,
         "source": (checked or {}).get("purpose") or craft["sources"][0],

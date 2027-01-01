@@ -79,6 +79,8 @@ struct ForecastRun: Hashable, Comparable {
     var start: Date { Date(timeIntervalSince1970: Double((first.index + 1) * ModelStep.seconds)) }
     var name: String { Self.nameFormat.string(from: start) }
     var label: String { ModelStep.labelFormat.string(from: start) }
+    /// What the screen says about it.
+    var words: String { "Forecast from " + label.replacing("  ", with: ", ") }
 
     static func < (a: Self, b: Self) -> Bool { a.first < b.first }
     private static let nameFormat = ModelStep.format("yyyyMMdd_HH")

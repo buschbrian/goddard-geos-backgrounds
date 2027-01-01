@@ -62,6 +62,9 @@ constexpr Layer kLayers[] = {
       {0.480f, 0.960f, 0.900f, 0.930f},
       {1.000f, 0.970f, 0.380f, 0.945f}},
      1000.0f, 0.03f, false, 0, true, 3600.0f},
+    // From NASA's pictures of IMERG, which say nothing of rates below 0.1 or how far above 53 one is. A mean below 0.1 had rain in only
+    // some of its pixels and half-hours. The scale and colors are those of the model's rain, value for value.
+    {"precipitation", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f, {}, 54.0f, 0.03f, false, 0, true, 1.0f},
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 
@@ -109,7 +112,8 @@ constexpr Stops kDayStops[] = {
      {0.380f, 0.040f, 0.700f, 0.930f},
      {0.440f, 0.000f, 0.260f, 0.945f}},
 };
-static_assert(std::size(kDayStops) == SALT_LAYER_COUNT);
+// Rain from satellites has the colors of the model's rain.
+static_assert(std::size(kDayStops) == SALT_LAYER_OBSERVED_RAIN && SALT_LAYER_OBSERVED_RAIN + 1 == SALT_LAYER_COUNT);
 
 constexpr Stops kNeon[] = {
     {{0.000f, 0.100f, 0.700f, 0.000f},
@@ -212,7 +216,7 @@ constexpr Stops kSoft[] = {
      {0.560f, 0.870f, 0.900f, 0.900f},
      {1.000f, 0.960f, 0.560f, 0.930f}},
 };
-static_assert(std::size(kNeon) == SALT_LAYER_COUNT && std::size(kSoft) == SALT_LAYER_COUNT);
+static_assert(std::size(kNeon) == SALT_LAYER_OBSERVED_RAIN && std::size(kSoft) == SALT_LAYER_OBSERVED_RAIN);
 
 // Salt and dust by day in Soft. Run backwards, their ramps for the dark end near black, and mixed they turn gray.
 constexpr Stops kSoftDay[] = {
@@ -235,6 +239,7 @@ static_assert(SALT_LAYER_SEA_SALT == 0 && SALT_LAYER_DUST == 1);
 
 const Layer &layerInfo(SaltLayer layer) { return kLayers[layer]; }
 void rampStops(SaltStyle style, SaltLayer layer, float out[6][4]) {
+    if (layer == SALT_LAYER_OBSERVED_RAIN) layer = SALT_LAYER_RAIN;
     const bool day = style.look == SALT_LOOK_DAY, softDay = day && style.palette == SALT_PALETTE_SOFT && layer <= SALT_LAYER_DUST,
                own = softDay || style.palette == SALT_PALETTE_BY_LAYER;
     const Stops *from = softDay ? &kSoftDay[layer] : own ? (day ? &kDayStops[layer] : &layerInfo(layer).stops)

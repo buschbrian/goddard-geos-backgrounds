@@ -35,6 +35,13 @@ struct Lines {
     float color[4];
 };
 
+// The glass shader's Glass.
+struct alignas(16) Pane {
+    float origin[2], size[2], screen[2], lamp[2];
+    float corner, strength, isDay, pixels;
+    float page[4];
+};
+
 struct Slot {
     NS::SharedPtr<MTL::Texture> texture;
     int64_t id = INT64_MIN;
@@ -63,6 +70,8 @@ struct SaltRenderer {
     // The second layer has its own, made when first needed, so neither layer can push out the other's.
     std::array<Pool, 2> pools;
     uint64_t tick = 0;
+    NS::SharedPtr<MTL::RenderPipelineState> glassPipeline;   // made when glass is first drawn
+    NS::SharedPtr<MTL::Texture> behind;   // the picture the glass shows
 
     NS::SharedPtr<MTL::Texture> makeTexture(MTL::PixelFormat format, uint32_t w, uint32_t h, bool mips,
                                             MTL::TextureUsage usage = MTL::TextureUsageShaderRead) {
@@ -234,6 +243,53 @@ struct SaltRenderer {
         }
         encoder->endEncoding();
     }
+
+    bool prepareGlass(MTL::PixelFormat target, NS::UInteger width, NS::UInteger height) {
+        if (!behind || behind->width() != width || behind->height() != height) {
+            auto *d = MTL::TextureDescriptor::texture2DDescriptor(pixelFormat, width, height, true);
+            d->setStorageMode(MTL::StorageModePrivate);
+            d->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+            behind = NS::TransferPtr(device->newTexture(d));
+        }
+        if (glassPipeline) return bool(behind);
+        NS::Error *problem = nullptr;
+        auto library = NS::TransferPtr(device->newLibrary(NS::String::string(kGlassSource, NS::UTF8StringEncoding), nullptr, &problem));
+        if (!library) return false;
+        auto vertex = NS::TransferPtr(library->newFunction(MTLSTR("paneTriangle")));
+        auto fragment = NS::TransferPtr(library->newFunction(MTLSTR("pane")));
+        auto d = NS::TransferPtr(MTL::RenderPipelineDescriptor::alloc()->init());
+        d->setVertexFunction(vertex.get());
+        d->setFragmentFunction(fragment.get());
+        d->colorAttachments()->object(0)->setPixelFormat(target);
+        glassPipeline = NS::TransferPtr(device->newRenderPipelineState(d.get(), &problem));
+        return behind && glassPipeline;
+    }
+
+    void encodeGlass(MTL::CommandBuffer *buffer, MTL::Texture *target, const SaltFrame &f, const SaltGlass &g) {
+        const bool isReady = prepareGlass(target->pixelFormat(), NS::UInteger(std::max(g.screenWidth * g.detail, 1.0f)), NS::UInteger(std::max(g.screenHeight * g.detail, 1.0f)));
+        if (isReady) {
+            encode(buffer, behind.get(), f);
+            auto *blit = buffer->blitCommandEncoder();
+            blit->generateMipmaps(behind.get());
+            blit->endEncoding();
+        }
+        auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
+        auto *color = pass->colorAttachments()->object(0);
+        color->setTexture(target);
+        color->setLoadAction(MTL::LoadActionClear);
+        color->setClearColor(MTL::ClearColor(0, 0, 0, 0));
+        color->setStoreAction(MTL::StoreActionStore);
+        auto *encoder = buffer->renderCommandEncoder(pass);
+        // Glass the GPU refused is clear, not a crash.
+        if (!isReady) return encoder->endEncoding();
+        const Pane u{{g.x, g.y}, {g.width, g.height}, {g.screenWidth, g.screenHeight}, {g.lampX, g.lampY},
+                     g.corner, g.strength, f.style.look == SALT_LOOK_DAY ? 1.0f : 0.0f, float(target->width()) / g.width, {f.page[0], f.page[1], f.page[2], 1}};
+        encoder->setRenderPipelineState(glassPipeline.get());
+        encoder->setFragmentBytes(&u, sizeof u, 0);
+        encoder->setFragmentTexture(behind.get(), 0);
+        encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+        encoder->endEncoding();
+    }
 };
 
 SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *error, size_t errorLength) {
@@ -349,6 +405,23 @@ void salt_renderer_draw(SaltRenderer *r, void *texture, const SaltFrame *frame) 
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     auto *buffer = r->queue->commandBuffer();
     r->encode(buffer, static_cast<MTL::Texture *>(texture), *frame);
+    buffer->commit();
+    buffer->waitUntilCompleted();
+}
+
+void salt_renderer_present_glass(SaltRenderer *r, void *metalDrawable, const SaltFrame *frame, const SaltGlass *glass) {
+    auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    auto *drawable = static_cast<CA::MetalDrawable *>(metalDrawable);
+    auto *buffer = r->queue->commandBuffer();
+    r->encodeGlass(buffer, drawable->texture(), *frame, *glass);
+    buffer->presentDrawable(drawable);
+    buffer->commit();
+}
+
+void salt_renderer_draw_glass(SaltRenderer *r, void *texture, const SaltFrame *frame, const SaltGlass *glass) {
+    auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    auto *buffer = r->queue->commandBuffer();
+    r->encodeGlass(buffer, static_cast<MTL::Texture *>(texture), *frame, *glass);
     buffer->commit();
     buffer->waitUntilCompleted();
 }
