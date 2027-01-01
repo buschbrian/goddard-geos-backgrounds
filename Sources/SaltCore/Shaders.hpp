@@ -122,13 +122,6 @@ static float discFacing(float2 q) {
 }
 #endif
 
-// The second map has no dark forests taken for water, which are too small to notice on the whole globe.
-#if CLOSE
-static float landAt(float4 maps, constant Uniforms &u) { return mix(maps.r, maps.g, saturate(2.0 * u.zoom - 2.0)); }
-#else
-static float landAt(float4 maps, constant Uniforms &) { return maps.r; }
-#endif
-
 // A fixed half-step of noise hides banding in the dark gradients.
 static float4 encodeColor(float3 color, float noise, float colorStep) {
     float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
@@ -224,10 +217,10 @@ fragment float4 globe(Varying in [[stage_in]],
     surface = mix(float3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
 
     if (kIsDay) {
-        float ground = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
+        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
         surface = mix(float3(0.604, 0.767, 0.847), kIsDrawn ? float3(0.68, 0.81, 0.87) : float3(0.805, 0.800, 0.785), smoothstep(0.35, 0.65, ground));
     } else if (!kIsLit) {
-        float ground = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
+        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
         surface = mix(float3(0.0014, 0.0046, 0.0112), kIsDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
         surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
     }
@@ -261,7 +254,7 @@ fragment float4 globe(Varying in [[stage_in]],
         haze = cover;
         if (u.coast > 0.0 && !kIsDay && !kIsDrawn) {
             // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
-            float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
+            float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
             float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
             surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
         }
@@ -269,7 +262,7 @@ fragment float4 globe(Varying in [[stage_in]],
 
     if (kIsDay) {
         // No lamps by day. Thin shores everywhere, and a soft shade that rounds the globe.
-        float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
+        float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
         float line = 1.0 - smoothstep(0.5, 1.4, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
         surface = mix(surface, float3(0.010, 0.030, 0.090), (kIsDrawn ? 0.75 : 0.60) * line * smoothstep(0.1, 0.4, facing));
         surface *= mix(0.72, 1.0, smoothstep(0.0, 0.62, facing)) * (1.0 + 0.06 * dot(p, normalize(float2(-0.6, 0.8))));
@@ -279,7 +272,7 @@ fragment float4 globe(Varying in [[stage_in]],
 
     if (kIsDrawn) {
         // Shores drawn in light, over the data.
-        float shore = landAt(land.sample(es, uv, gradient2d(dx, dy)), u);
+        float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
         float line = 1.0 - smoothstep(0.5, 1.5, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
         surface += float3(0.16, 0.50, 0.72) * 0.85 * line * smoothstep(0.02, 0.35, facing);
     }

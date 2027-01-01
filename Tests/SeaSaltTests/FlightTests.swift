@@ -299,7 +299,9 @@ private let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size
     let image = try #require(NSImage(contentsOfFile: "Resources/black-marble-2016.jpg")?.cgImage(forProposedRect: nil, context: nil, hints: nil))
     let earth = CGContext(data: nil, width: 7344, height: 3672, bitsPerComponent: 8, bytesPerRow: 7344 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     earth.draw(image, in: CGRect(x: 0, y: 0, width: 7344, height: 3672))
-    #expect(salt_renderer_set_earth(renderer, earth.data!.assumingMemoryBound(to: UInt8.self), 7344, 3672))
+    #expect(salt_renderer_set_lights(renderer, earth.data!.assumingMemoryBound(to: UInt8.self), 7344, 3672))
+    let rings = [UInt8](try Data(contentsOf: URL(filePath: "Resources/land-50m.bin")))
+    #expect(salt_renderer_set_land(renderer, rings, rings.count, 3672, 1836))
     let lines = [UInt8](try Data(contentsOf: URL(filePath: "Resources/borders-50m.bin")))
     #expect(salt_renderer_set_borders(renderer, lines, lines.count))
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgr10a2Unorm, width: 3600, height: 2338, mipmapped: false)

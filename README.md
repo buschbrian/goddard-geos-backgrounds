@@ -26,7 +26,7 @@ To remove the app, quit it, then delete it and `~/Library/Application Support/Se
 ## What it shows
 
 - **Data:** `SSEXTTAU` (sea salt) or `DUEXTTAU` (dust) from `tavg3_2d_aer_Nx`, 240 three-hourly fields, each on its own fixed square-root color scale: 0 to 0.25 for salt, 0 to 1 for dust.
-- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view and in salt and dust together. They come from the Black Marble picture, without islands and lakes under about 4,000 square km.
+- **Water vapor:** `TQV` from `inst3_2d_asm_Nx`, every three hours, on a linear scale from 15 to 70 kg/m² that is clear below 15. Vapor hides the land, so coastlines are darkened in this view and in salt and dust together. Coastlines, and the land and water of Dark Land, Outlines and the Day theme, are from [Natural Earth](https://www.naturalearthdata.com/)'s 1:50 million land and lakes, version 5.1.2 (public domain), without islands and lakes under 100 square km.
 - **Carbon aerosols:** `OCEXTTAU` plus `BCEXTTAU` plus `BREXTTAU` from the same collection, organic, black and brown carbon optical depth, summed cell by cell, on a square-root scale from 0 to 1. In the model, brown carbon is mainly fire smoke, organic carbon is mostly from pollution and plants, and black carbon comes from both fires and fuel. Choose it in the menu. Its 30 days are about 2.4 GB.
 - **Sulfate and nitrate:** `SUEXTTAU` plus `NIEXTTAU` from the same collection, on a square-root scale from 0 to 0.75. Both come from people and from nature. Its 30 days are about 1.6 GB.
 - **All aerosols:** `TOTEXTTAU` from the same collection, the total of every kind, on a square-root scale from 0 to 1.5. Observations of this total are what the model takes in, so it is held closer to them than its parts are.
@@ -93,6 +93,7 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 |---|---|
 | Metal renderer and shader | `Sources/SaltCore/Renderer.cpp`, `Shaders.hpp` |
 | Country borders | `Resources/borders-50m.bin`, made by `tools/borders.py` |
+| Land and water | `Resources/land-50m.bin`, made by `tools/land.py` |
 | Cities beyond the standard ones | `Resources/cities.txt`, made by `tools/cities.py` |
 | Motion estimate (coarse-to-fine Lucas-Kanade) | `Sources/SaltCore/Motion.cpp` |
 | Data decoding and color scale | `Sources/SaltCore/Field.cpp` |
@@ -153,7 +154,7 @@ The window of 240 fields and the 40 forecast fields are this app's choice. The s
 - **Data:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.
 - **Lights:** NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. Resized to 8192 x 4096.
 - **Storms and wildfires:** NASA's Earth Observatory Natural Event Tracker ([EONET](https://eonet.gsfc.nasa.gov/)).
-- **City names and borders:** made with [Natural Earth](https://www.naturalearthdata.com/), public domain.
+- **City names, borders and coastlines:** made with [Natural Earth](https://www.naturalearthdata.com/), public domain.
 - **Code:** Brian Busch, built with Claude. [MIT License](LICENSE). Apple's metal-cpp 26.4 in `vendor/` keeps its own Apache License 2.0.
 
 The MIT License covers the code only. NASA's data and images are not this project's to license. NASA says its images [generally are not subject to copyright](https://www.nasa.gov/nasa-brand-center/images-and-media/) in the United States and asks to be acknowledged as the source, and GMAO asks users to [name the source of its data](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) in any publication. GMAO also says that, to follow NASA's Earth Science data policy, GEOS datasets are [shared for use](https://gmao.gsfc.nasa.gov/gmao-products/) by "the research and applications communities, private industry, academia, and the general public." As of December 31, 2026, neither NASA's [catalog entry for GEOS FP](https://cmr.earthdata.nasa.gov/search/concepts/C1634094157-NCCS.umm_json) nor the data server's own description names a license. Please keep these credits if you share a picture or a version of the app. [NOTICE](NOTICE) lists every part.
