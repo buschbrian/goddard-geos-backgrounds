@@ -4,7 +4,7 @@ import SaltCore
 /// One line of text, placed by what is seen: the baseline, and the edge of the first or last glyph.
 /// The frame of a text layer has empty space beside the glyphs, more for larger text, so frames in line do not look in line.
 final class TextLine: CATextLayer {
-    /// For the notes under the numbers and the timeline.
+    /// For the credit on the glass.
     static let quiet: CGFloat = 0.72
     private var face = NSFont.systemFont(ofSize: 11)
     private var x: CGFloat = 0, baseline: CGFloat = 0, edge = CATextLayerAlignmentMode.left
@@ -29,6 +29,13 @@ final class TextLine: CATextLayer {
 
     /// At the left or right edge of a block this wide.
     func put(at isLeft: Bool, of width: CGFloat, baseline: CGFloat) { put(x: isLeft ? 0 : width, baseline: baseline, edge: isLeft ? .left : .right) }
+
+    func resize(_ size: CGFloat) {
+        guard size != fontSize else { return }
+        face = NSFont(descriptor: face.fontDescriptor, size: size)!
+        (font, fontSize) = (face, size)
+        settle()
+    }
 
     func say(_ text: String) {
         guard string as? String != text else { return }
@@ -94,8 +101,8 @@ extension Species {
 
 /// The date timeline and the full credit, and the color scale where there is no legend beside the globe.
 final class LabelsLayer: CALayer {
-    /// The date is here only where no panel has it. With panels the line says how long the timeline is.
-    private var date, span, first, last, note, percent: TextLine!
+    /// The date is here only where no panel has it.
+    private var date, span, first, last, note, forecastNote, percent: TextLine!, honest: [TextLine] = []
     private let sources = CALayer()
     /// The timeline with its words, and the color scale where there is no legend beside the globe.
     private let dates = CALayer(), key = CALayer()
@@ -114,11 +121,14 @@ final class LabelsLayer: CALayer {
     private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String?, isWaiting: Bool, here: Int? }
     private var written: Words?
     private var drawnTo: CGFloat?
-    private var title, unit, scaleNote: TextLine!, barNames: [TextLine] = []
+    private var title, scaleNote: TextLine!, barNames: [TextLine] = []
     private let bars = [CAGradientLayer(), CAGradientLayer()]
     private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
     private var timeline = CGRect.zero
+    /// On an upright screen with nothing under the dates, they end level with the words under the color scale.
+    private var isLow: Bool { layout?.statistics != nil && !hasLegend && window?.run == nil && (note.string as? String ?? "").isEmpty }
+    private var wasLow = false
     private var layout: Layout?
     private var hasLegend: Bool { layout?.flanks != nil }
     private var species: [Species] = []
@@ -127,7 +137,6 @@ final class LabelsLayer: CALayer {
     private var theme: Theme { look.theme }
     /// Coastlines, borders and city places are Natural Earth's over the lights too.
     static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
-    private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style, _ species: Species = .salt) -> [String] { species.credit.lines + [
         earthCredit(look),
@@ -141,15 +150,19 @@ final class LabelsLayer: CALayer {
             TextLine(size: size, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: look.theme)
         }
         (date, span, percent, run) = (text(17, .medium, 1), text(14, .medium, 1), text(Layout.text, .medium, 1), text(Layout.text, .medium))
-        (first, last, markDate, note) = (text(), text(), text(), text())
+        (first, last, markDate, note) = (text(), text(), text(), text(12))
+        forecastNote = text()
+        forecastNote.string = Species.forecast
+        honest = (0..<3).map { _ in text() }
         banner = text(30, .medium)
-        (title, unit, scaleNote) = (text(14, .medium, 1), text(), text())
+        (title, scaleNote) = (text(14, .medium), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
-        (loadingName, loadingPercent) = (text(14, .medium), text(62, .light, 1))
+        (loadingName, loadingPercent) = (text(14, .medium), text(Layout.number, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
         [dates, key].forEach(addSublayer)
-        for t in [date, span, percent, run, first, last, markDate, note] { dates.addSublayer(t!) }
-        for t in [title, unit, scaleNote] + barNames { key.addSublayer(t!) }
+        for t in [date, span, percent, run, first, last, markDate] { dates.addSublayer(t!) }
+        for t in [note, forecastNote] + honest { addSublayer(t!) }
+        for t in [title, scaleNote] + barNames { key.addSublayer(t!) }
         addSublayer(banner)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
@@ -190,12 +203,8 @@ final class LabelsLayer: CALayer {
         self.species = species
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
-        // The unit stands apart, at the other end of the line.
-        let words = (isShared ? "Aerosol optical depth (dimensionless)" : first.title).split(separator: " (")
-        title.say(String(words[0]))
-        unit.say(words.count > 1 ? String(words[1].dropLast()) : "")
+        title.say(first.legend.measure)
         for (line, words) in zip((sources.sublayers ?? []).dropFirst(), Self.shownCredit(look, first)) { (line as? TextLine)?.say(words) }
-        scaleNote.say(isShared ? "One cube-root scale for both, at 550 nm" : first.scaleNote)
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
@@ -247,23 +256,34 @@ final class LabelsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.layout = layout
-        let l = layout.timeline, r = layout.scale(bars: max(species.count, 1))
-        timeline = l
+        let l = layout.timeline.offsetBy(dx: 0, dy: isLow ? Layout.noteLine - Layout.dateLine : 0), r = layout.scale(bars: max(species.count, 1))
+        (timeline, wasLow) = (l, isLow)
         // Under the chart the line of words above the timeline is empty. Elsewhere it starts at the edge of the screen.
         let isLeft = hasLegend || layout.isOnLeft(l), near = isLeft ? l.minX : l.maxX, far = isLeft ? l.maxX : l.minX
         let start = isLeft ? CATextLayerAlignmentMode.left : .right, end = isLeft ? CATextLayerAlignmentMode.right : .left
         date.put(x: near, baseline: l.minY + Layout.titleLine, edge: start)
         span.put(x: near, baseline: l.minY + Layout.titleLine, edge: start)
-        // Under the chart there is no room above the line, and the panel names the run.
+        // Under the chart the line has no heading of its own, and the date names the run. Without panels the run is under the large word Forecast.
         percent.put(x: hasLegend ? l.midX : far, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : end)
         run.isHidden = hasLegend
-        run.put(x: near, baseline: l.minY + Layout.titleLine + (layout.statistics == nil ? Layout.line : 0), edge: start)
+        if layout.statistics == nil { run.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 4, edge: layout.isOnLeft(r) ? .left : .right) } else { run.put(x: near, baseline: l.minY + Layout.titleLine, edge: start) }
+        // Beside the dashed part: between the chart and the line, or under the dates, or over the date.
+        if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }
+        else { forecastNote.put(x: near, baseline: l.minY + (layout.statistics == nil ? Layout.titleLine + Layout.line : Layout.noteLine), edge: start) }
         key.isHidden = hasLegend || !layout.shows(.legend)
         for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (i >= species.count, species.count < 2) }
         divide()
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
         note.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine, edge: layout.isOnLeft(l) ? .left : .right)
+        // Without How it is made its last lines stay where they were. The numbers need theirs only where there are numbers.
+        let lasting = species.first?.lasting(withNumbers: layout.shows(.numbers) || layout.shows(.chart)) ?? []
+        for (i, t) in honest.enumerated() {
+            t.say(i < lasting.count ? lasting[i] : "")
+            t.isHidden = layout.method == nil || layout.shows(.method) || !layout.showsAny
+            guard let block = layout.method else { continue }
+            t.put(x: layout.isOnLeft(block) ? block.minX : block.maxX, baseline: block.minY + Layout.lowerLine((hasLegend ? 4 : 3) - lasting.count + i), edge: layout.isOnLeft(block) ? .left : .right)
+        }
         sources.isHidden = !layout.hasFullCredit
         if let s = layout.sources {
             sources.frame = s.snapped(to: pixelsPerPoint)
@@ -283,7 +303,8 @@ final class LabelsLayer: CALayer {
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
         let isScaleLeft = layout.isOnLeft(r)
         title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
-        unit.put(x: isScaleLeft ? r.maxX : r.minX, baseline: titleLine, edge: isScaleLeft ? .right : .left)
+        // Where nothing else can say that faint satellite rain is a minimum, this does.
+        if !species.isEmpty { scaleNote.say(layout.data == nil && !species[0].isModel ? "\(theme.more), faint may be too low" : Species.words(species, theme).note) }
         scaleNote.put(x: isScaleLeft ? r.minX : r.maxX, baseline: r.minY + Layout.noteLine, edge: isScaleLeft ? .left : .right)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
@@ -312,7 +333,8 @@ final class LabelsLayer: CALayer {
         for dashed in [ahead, aheadFill] { dashed.frame = CGRect(x: l.minX + end, y: l.minY + Layout.track - 1, width: l.width - end, height: 2) }
         ahead.path = Self.dash(l.width - end)
         mark.frame = CGRect(x: l.minX + end - 0.75, y: l.minY + Layout.track - 6, width: 1.5, height: 12)
-        markDate.put(x: l.minX + end, baseline: l.minY + Layout.dateLine, edge: .right)
+        // Clear of the last date by more than the width of a letter.
+        markDate.put(x: min(l.minX + end, l.maxX - last.width(of: window!.last.dayLabel) - 16), baseline: l.minY + Layout.dateLine, edge: .right)
     }
 
     private static func dash(_ width: CGFloat) -> CGPath {
@@ -339,6 +361,8 @@ final class LabelsLayer: CALayer {
         // A first load says how far it is, whatever is turned off.
         let noDates = !(layout?.shows(.timeline) ?? true) && !moment.isWaiting && moment.loaded == nil
         if dates.isHidden != noDates { dates.isHidden = noDates }
+        let noNotes = noDates && !(layout?.showsAny ?? true)
+        if note.isHidden != noNotes { note.isHidden = noNotes }
         if opacity != Float(moment.captions) { opacity = Float(moment.captions) }
         if moment.loaded != drawnLoaded {
             drawnLoaded = moment.loaded
@@ -362,12 +386,18 @@ final class LabelsLayer: CALayer {
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
             span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
-            run.say(moment.run.map { "Forecast, run started \($0.label)" } ?? "")
+            run.say(moment.run?.words ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
             let isBeside = moment.isWaiting && layout?.flanks != nil
-            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: forecast ? Self.experimental : moment.species.estimate)
+            tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: hasPanels ? "" : moment.species.small)
+            // In an upright corner a first load needs the same line.
+            forecastNote.isHidden = moment.window?.run == nil || !(layout?.showsAny ?? true) || hasPanels && !hasLegend && !(note.string as? String ?? "").isEmpty
+            if let layout, isLow != wasLow {
+                place(layout)
+                drawnTo = nil
+            }
         }
         if drawnTo != snapped {
             drawnTo = snapped
@@ -389,7 +419,7 @@ final class LabelsLayer: CALayer {
         let share = here.map { "\($0 * 100 / FieldWindow.count)%" } ?? "", count = here.map { "\($0) of \(FieldWindow.count) fields" } ?? ""
         percent.say(beside || here == nil ? "" : share)
         note.say(beside || here == nil ? usual : problem ?? "Loading \(name.lowercased()), \(count)")
-        note.foregroundColor = theme.ink(beside || here == nil ? TextLine.quiet : 1)
+        note.foregroundColor = theme.ink(beside || here == nil ? 0.9 : 1)
         guard beside else { return }
         loadingName.say(problem == nil ? "Loading \(name.lowercased())" : "\(name) so far")
         loadingPercent.say(share)

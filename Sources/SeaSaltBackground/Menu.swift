@@ -207,7 +207,7 @@ struct MenuContents {
             + (engine.destination == nil ? [] : [item("Back to the Globe", #selector(App.flyBack))])
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
-            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
+            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: arrangement.shows($1), tag: $0) }
             // Only a home gives the chart a second thing to show.
             + (own.contains(where: \.isHome) ? [heading("Chart Shows")] + ChartSubject.allCases.enumerated().map {
                 item($1.name, showsPanels && !arrangement.hidden.contains(.chart) ? #selector(App.setChart) : nil, on: arrangement.chart == $1, tag: $0)

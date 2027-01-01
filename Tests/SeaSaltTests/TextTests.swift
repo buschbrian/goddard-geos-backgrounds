@@ -166,14 +166,14 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                     // Beside the globe there is one legend, and how it is made is above the sources, level with the chart's heading.
                     let isWide = layout.flanks != nil, other = isWide ? show.species[0].counted.chart : "SOURCES"
                     #expect(abs(baseline(all, other)! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
-                    #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && !all.contains { $0.text == "dimensionless" } || !isWide, "\(show) \(name)")
+                    #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && all.contains { $0.text == "30 days" } != isWide, "\(show) \(name)")
                     #expect(all.contains { $0.size == 28 && $0.text.wholeMatch(of: #/\d+ \w+ 2026/#) != nil } && all.contains { $0.text.hasSuffix(" UTC") }, "\(show) \(name)")
-                    if show != .together, !isWide {
-                        #expect(abs(baseline(all, "30 days")! - baseline(all, String(show.species[0].title.prefix(12)))!) < 0.6, "\(show) \(name)")
-                    }
                     // The right side is the left side mirrored: its headings and sentences end at the edge of the screen.
-                    let mirrored = (isWide ? ["Model output", "Satellite estimate", "Global mean"] : show.species[0].method + ["HOW IT IS MADE"]) + ["Average over", "Values at", "Numbers computed"]
+                    let mirrored = (isWide ? ["Global mean", "Mean 60°", "Share of", "Maximum"] : show.species[0].method + ["HOW IT IS MADE"])
                     for t in all where mirrored.contains(where: t.text.hasPrefix) { #expect(abs(t.ink.maxX - layout.scale.maxX) < 0.6, "\(show) \(name): \(t)") }
+                    // What the values are is on the line of the hours, across from them.
+                    let values = all.first { $0.text.hasPrefix("Average over") || $0.text.hasPrefix("Values at") }!, hours = all.first { $0.text.hasSuffix(" UTC") }!
+                    #expect(!isWide || abs(values.baseline - hours.baseline) < 0.6 && abs(values.ink.minX - layout.statistics!.minX) < 0.6, "\(show) \(name): \(values)")
                 }
             }
         }
@@ -209,7 +209,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(what), \(show) \(name):\n\(found.joined(separator: "\n"))")
                         for words in says { #expect(all.contains { $0.text.hasPrefix(words) }, "\(what), \(show) \(name): \(words)") }
                     }
-                    if show.species[0].hasForecast { check("forecast", written(forecast, layout, size: size), says: ["Forecast, ", layout.flanks == nil ? "Forecast, run started " : "Run started ", "Experimental"]) }
+                    if show.species[0].hasForecast { check("forecast", written(forecast, layout, size: size), says: ["Forecast, ", "Forecast from ", Species.forecast]) }
                     let error = "NASA's server sent no usable data. Trying again soon", of = show == .together ? "salt and dust" : show.name.lowercased()
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1)
@@ -338,28 +338,28 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
             engine.seek(0.95)
             for size in [screens[0], screens[3], CGSize(width: 1080, height: 1920)] {
                 for swapped in [[.top], [.middle], [.bottom], Set(Row.allCases)] as [Set<Row>] {
-                    for (name, layout) in layouts(size, Arrangement(swapped: swapped)) {
+                    for (name, layout) in layouts(size, Arrangement(swapped: swapped, showsDetails: true)) {
                         let all = written(engine, layout, size: size), found = problems(all, layout, size: size)
                         #expect(found.isEmpty, "\(show) \(name) \(swapped):\n\(found.joined(separator: "\n"))")
                         let middle = layout.center.x / layout.zoom
-                        #expect((all.first { $0.text.hasPrefix("GEOS Forward") }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
+                        #expect((all.first { $0.text == Species.honesty }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
                         #expect((all.first { $0.text == "SOURCES" }!.ink.midX > middle) == swapped.contains(.bottom), "\(name)")
                         // At the right edge the words end there, whatever their size.
-                        if swapped.contains(.top) { for start in ["GEOS Forward", "NASA Goddard Space", "0.3125°"] { #expect(abs(all.first { $0.text.hasPrefix(start) }!.ink.maxX - layout.data!.maxX) < 1, "\(name): \(start)") } }
+                        if swapped.contains(.top) { for start in [Species.honesty, Species.words(show.species, .night).plain, "0.3125°"] { #expect(abs(all.first { $0.text.hasPrefix(start) }!.ink.maxX - layout.data!.maxX) < 1, "\(name): \(start)") } }
                         if layout.flanks != nil {
                             #expect((all.first { $0.text == show.species[0].legend.measure }!.ink.midX > middle) == swapped.contains(.middle), "\(name)")
                         }
                     }
                 }
             }
-            let size = screens[3], marks: [(Panel, String)] = [(.dataset, "Collection"), (.date, "Maximum"), (.legend, "Optical depth at 550 nm"), (.chart, "GLOBAL MEAN"),
-                                                               (.timeline, "Experimental"), (.method, "HOW IT IS MADE"), (.sources, "SOURCES"), (.numbers, show == .together ? "Sea salt, global mean" : "Global mean")]
+            let size = screens[3], marks: [(Panel, String)] = [(.dataset, Species.words(show.species, .night).plain), (.date, "Forecast from"), (.numbers, show == .together ? "Maximum: " : "Maximum at"), (.legend, "Optical depth"), (.chart, "GLOBAL MEAN"),
+                                                               (.timeline, "30 Nov"), (.method, "HOW IT IS MADE"), (.sources, "SOURCES"), (.numbers, show == .together ? "Sea salt, global mean" : "Global mean")]
             for (panel, _) in marks {
                 let all = written(engine, layouts(size, Arrangement(hidden: [panel]))[0].layout, size: size, drawn: false).map(\.text)
                 for (other, words) in marks { #expect(all.contains { $0.hasPrefix(words) } == (other != panel), "\(show) without \(panel): \(words)") }
             }
             // Without room beside the globe the mean and the share stand with the maximum, and each still goes with its own panel.
-            let upright = CGSize(width: 1080, height: 1920), rows: [(Panel, String)] = [(.date, "Maximum"), (.date, "Where"), (.numbers, "Global mean"), (.numbers, "Area above"), (.chart, "GLOBAL MEAN")]
+            let upright = CGSize(width: 1080, height: 1920), rows: [(Panel, String)] = [(.date, "Forecast, 2 Jan"), (.numbers, "Maximum"), (.numbers, "Global mean"), (.numbers, "Share of globe"), (.chart, "GLOBAL MEAN")]
             for hidden in [[.date], [.numbers], [.date, .numbers]] as [Set<Panel>] {
                 let layout = layouts(upright, Arrangement(hidden: hidden))[0].layout, all = written(engine, layout, size: upright), found = problems(all, layout, size: upright)
                 for (panel, words) in rows { #expect(all.contains { $0.text.hasPrefix(words) } != hidden.contains(panel), "\(show) upright without \(hidden): \(words)") }
@@ -392,7 +392,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         let what = "\(show) \(name) without \(hidden), swapped \(swapped), panels \(showsPanels)"
                         // The line that always shows says what the data is, in plain words.
                         let isFull = showsPanels && layout.hasFullCredit
-                        let (own, other) = show != .observedRain ? ("GEOS-FP: NASA Goddard", "IMERG") : (isFull ? "IMERG: NASA Goddard" : "Satellite estimate: NASA IMERG, NASA GIBS · ", "GEOS-FP:")
+                        let (own, other) = show != .observedRain ? ("GEOS-FP: NASA Goddard", "IMERG") : (isFull ? "IMERG: NASA Goddard" : "Satellite estimate: NASA IMERG, NASA GIBS", "GEOS-FP:")
                         #expect(all.count { $0.text.hasPrefix(own) } == 1 && !all.contains { $0.text.contains(other) }, "\(what)")
                         #expect(all.contains { $0.text.contains("NASA GIBS") } == (show == .observedRain), "\(what)")
                         #expect(all.count { $0.text == (show == .allAerosols ? "Events: GDACS, IRWIN, JTWC via NASA EONET" : "Events: NASA EONET reports, approximate") } == 1, "\(what)")
@@ -400,6 +400,231 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
                     }
                 }
+            }
+        }
+    }
+}
+
+private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560, 1440), (1080, 1920)].map { CGSize(width: $0.0, height: $0.1) }
+
+/// The screen most people see: short, in plain words, and nothing said twice.
+@MainActor @Test func theUsualScreenIsShortAndPlain() throws {
+    try inFolder { folder in
+        for show in Show.allCases where show != .turns {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
+            engine.seek(0.5)
+            for size in asked {
+                let layout = layouts(size)[0].layout, all = written(engine, layout, size: size, drawn: false), text = all.map(\.text).joined(separator: "\n")
+                #expect(text.firstMatch(of: #/(tavg|inst)3_|[A-Z]{5,}TAU|TQV|PRECTOT|EnVar|GOCART|data assimilation|1152|550 nm|aerosol optical|area-weighted|between fields|square.root|logarithmic|ESDIS|averaged to|microwave/#.ignoresCase()) == nil, "\(show) \(size)")
+                for once in [show.species[0].honesty, "30 DAYS", Species.motion, Species.computed, show == .observedRain ? "IMERG" : "GEOS-FP", "SOURCES", "means more", show.species[0].legend.measure] {
+                    #expect(text.ranges(of: once).count == 1, "\(show) \(size): \(once)")
+                }
+                #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.contains("30 days") == (layout.flanks == nil) && !text.lowercased().contains("forecast"), "\(show) \(size)")
+                guard [.salt, .observedRain].contains(show), size.width == 1512 else { continue }
+                // Without the numbers beside the colors and the dates under the chart.
+                let counted = all.filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
+                let count = counted.map { $0.text.split(separator: " ").count }.reduce(0, +)
+                // A line is what shares a baseline on one side of the globe.
+                let middle = layout.center.x / layout.zoom, rows = Set(written(engine, layout, size: size).filter { t in counted.contains { $0.text == t.text && $0.size == t.size } }.map { [$0.ink.midX < middle ? 0 : 1, Int($0.baseline.rounded())] })
+                #expect(count <= (show == .salt ? 106 : 110) && rows.count <= 23, "\(show): \(count) words on \(rows.count) lines")
+            }
+        }
+    }
+}
+
+/// Whichever panels are off, while there is one it says that this is a model and that motion is an estimate, and with numbers who computed them.
+@MainActor @Test func theHonestWordsCannotBeHidden() throws {
+    try inFolder { folder in
+        for species in [Species.salt, .observedRain] { let engine = Engine(stores: [try store(species, in: folder)], show: Show(rawValue: species.rawValue)!)
+        engine.seek(0.5)
+        for size in [asked[1], asked[5]] {
+            for bits in 0..<(1 << 8) {
+                let panels = Panel.allCases.filter { $0 != .details }, hidden = Set(panels.indices.filter { bits & (1 << $0) != 0 }.map { panels[$0] })
+                let all = written(engine, layouts(size, Arrangement(hidden: hidden))[0].layout, size: size, drawn: false).map(\.text)
+                #expect(all.count { $0 == Species.motion } == (hidden.count == 8 ? 0 : 1), "\(size) \(hidden)")
+                #expect(all.count { $0 == species.honesty } == (hidden.count < 8 ? 1 : 0), "\(size) \(hidden)")
+                // Faint satellite rain is a minimum, and the screen gives one figure for where its colors start.
+                #expect(all.count { $0 == "Faint colors may understate the rain" } == (species.isModel || hidden.count == 8 ? 0 : 1), "\(size) \(hidden)")
+                #expect(species.isModel || !all.contains { $0.contains("0.1 is a minimum") || $0.contains("below 0.1") } && all.count { $0.contains("lear below 0.03") } == (hidden.contains(.legend) ? 0 : 1), "\(size) \(hidden)")
+                #expect(all.count { $0 == Species.computed } == (hidden.isSuperset(of: [.method, .numbers, .chart]) ? 0 : 1), "\(size) \(hidden)")
+            }
+        } }
+    }
+}
+
+/// Every layer on the screens people have, in every text size, with and without Dataset Details, a forecast and how it is made.
+@MainActor @Test func everyLayerFitsOnEveryScreen() throws {
+    try inFolder { folder in
+        for show in Show.allCases where show != .turns {
+            let hasForecast = show.species.allSatisfy(\.hasForecast)
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: hasForecast) }, show: show, includesForecast: hasForecast)
+            for size in asked {
+                for text in TextSize.allCases {
+                    for (hidden, showsDetails, phase, theme) in [([], false, 0.4, .night), ([], true, 0.95, .day), ([.method], false, 0.95, .night), ([.method], true, 0.4, .day)] as [(Set<Panel>, Bool, Double, Theme)] {
+                        engine.seek(phase)
+                        let layout = layouts(size, Arrangement(hidden: hidden, text: text, showsDetails: showsDetails))[0].layout
+                        let all = written(engine, layout, size: size, look: Style(theme: theme)), found = problems(all, layout, size: size)
+                        #expect(found.isEmpty, "\(show) \(size) \(text) \(hidden) \(showsDetails):\n\(found.joined(separator: "\n"))")
+                        #expect(Species.details(show.species, hasForecast: hasForecast).allSatisfy { fact in all.contains { $0.text == fact.value.replacing("  ", with: " ") } == showsDetails })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whichever of the three are off, with a forecast or without, each statement and the credit stand on the screen once. Beside the globe both sides end on one line, and the dates never crowd.
+@MainActor @Test func everyStatementIsSaidOnceAndBothSidesEndTogether() throws {
+    try inFolder { folder in
+        for show in [Show.salt, .together, .observedRain] {
+            let first = show.species[0], stores = try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: first.hasForecast) }
+            for (hasForecast, phase) in [(false, 0.5), (true, 0.5), (true, 0.95)] where first.hasForecast || !hasForecast {
+                let engine = Engine(stores: stores, show: show, includesForecast: hasForecast)
+                engine.seek(phase)
+                #expect((engine.window?.run != nil) == hasForecast)
+                for size in asked + [CGSize(width: 900, height: 1440), CGSize(width: 1024, height: 640)] {
+                    for bits in 0..<8 {
+                        let hidden = Set([Panel.dataset, .method, .sources].enumerated().filter { bits & (1 << $0.offset) != 0 }.map(\.element))
+                        for text in size == asked[1] ? TextSize.allCases : [.standard] {
+                            let layout = layouts(size, Arrangement(hidden: hidden, text: text))[0].layout, root = CALayer(), line = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                            root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                            line.frame = root.bounds
+                            root.addSublayer(line)
+                            line.update(engine.advance(to: 0), showsPanels: true)
+                            let all = written(engine, layout, size: size) + seen(in: root, drawn: true), what = "\(show) \(size) \(text) forecast \(hasForecast) \(phase) without \(hidden)"
+                            let credit = first.isModel ? "GEOS-FP: NASA Goddard" : hidden.contains(.sources) || layout.sources == nil ? first.credit.short : first.credit.lines[0]
+                            func count(_ words: String) -> Int { all.count { $0.text.contains(words) } }
+                            #expect(count(layout.data == nil && !first.isModel ? "An estimate, not a measurement" : first.honesty) == 1 && all.count { $0.text.hasPrefix(credit) } == 1, "\(what)")
+                            #expect(count(Species.forecast) == (hasForecast ? 1 : 0) && count("xperimental") == (hasForecast ? 1 : 0), "\(what)")
+                            if layout.data != nil { #expect(count(Species.motion) == 1 && count(Species.computed) == 1, "\(what)") }
+                            let found = problems(all, layout, size: size)
+                            #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+
+                            let window = engine.window!, dates = all.filter { [window.oldest.dayLabel, window.newest.dayLabel, window.last.dayLabel].contains($0.text) }.sorted { $0.ink.minX < $1.ink.minX }
+                            #expect(dates.count == (hasForecast ? 3 : 2) && zip(dates, dates.dropFirst()).allSatisfy { $1.ink.minX - $0.ink.maxX >= $0.size }, "\(what): \(dates)")
+                            guard let date = dates.last else { continue }
+                            guard layout.flanks != nil else {
+                                // Upright, the lowest words of each side.
+                                let middle = layout.center.x / layout.zoom, feet = [true, false].compactMap { left in all.filter { ($0.ink.midX < middle) == left }.map(\.baseline).min() }
+                                #expect(layout.data == nil || feet.count == 2 && abs(feet[0] - feet[1]) * layout.zoom < 1, "\(what): \(feet)")
+                                continue
+                            }
+                            let end = all.first { hidden.contains(.sources) ? $0.text.hasPrefix("Lights: ") : $0.text.hasPrefix("This app is not made") }
+                            #expect(end.map { abs($0.baseline - date.baseline) * layout.zoom < 1 } == true, "\(what): \(String(describing: end)) and \(date)")
+                            #expect(all.allSatisfy { $0.baseline > date.baseline - 1 }, "\(what)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How the colors read has one place: under the legend, for every layer, theme and screen, also without the title.
+@MainActor @Test func howTheColorsReadIsUnderTheLegend() throws {
+    try inFolder { folder in
+        for show in Show.allCases where show != .turns {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
+            engine.seek(0.5)
+            for size in asked + [CGSize(width: 1440, height: 2560), CGSize(width: 1024, height: 640)] {
+                for (theme, hidden, swapped) in [(.night, [], []), (.day, [.dataset], []), (.night, [.dataset], Set(Row.allCases))] as [(Theme, Set<Panel>, Set<Row>)] {
+                    let layout = layouts(size, Arrangement(hidden: hidden, swapped: swapped))[0].layout, all = written(engine, layout, size: size, look: Style(theme: theme)), what = "\(show) \(size) \(theme) \(hidden) \(swapped)"
+                    let found = all.filter { $0.text.contains("means more") }, measure = all.first { $0.text == show.species[0].legend.measure }!
+                    #expect(found.count == 1 && found[0].text.hasPrefix(theme == .day ? "Darker means more" : "Brighter means more"), "\(what)")
+                    let ticks = all.filter { $0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil }
+                    guard let note = found.first, let lowest = ticks.map(\.baseline).min() else { Issue.record("\(what)"); continue }
+                    #expect(note.baseline < lowest - 10 && note.baseline > lowest - 30, "\(what): \(note), ticks \(lowest)")
+                    #expect(min(abs(note.ink.minX - measure.ink.minX), abs(note.ink.maxX - measure.ink.maxX)) < 1, "\(what): \(note) under \(measure)")
+                    let wrong = problems(all, layout, size: size)
+                    #expect(wrong.isEmpty, "\(what):\n\(wrong.joined(separator: "\n"))")
+                }
+            }
+        }
+    }
+}
+
+/// On an upright screen two layers are a table: each maximum's place is under its own number, and the chart is set apart.
+@MainActor @Test func uprightPlacesStandInTheirOwnColumns() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: try Show.together.species.map { try store($0, in: folder, run: true) }, show: .together, includesForecast: true)
+        for size in [CGSize(width: 1080, height: 1920), CGSize(width: 1200, height: 1920), CGSize(width: 1440, height: 2560)] {
+            for (text, phase, swapped) in TextSize.allCases.flatMap({ text in [(text, 0.5, []), (text, 0.95, Set(Row.allCases))] as [(TextSize, Double, Set<Row>)] }) {
+                for (name, layout) in layouts(size, Arrangement(swapped: swapped, text: text)) {
+                    engine.seek(phase)
+                    let all = written(engine, layout, size: size), what = "\(name) \(text) \(phase)"
+                    #expect(layout.flanks == nil && layout.data != nil, "\(what)")
+                    let places = all.filter { $0.text.contains("°") }.sorted { $0.ink.minX < $1.ink.minX }, peaks = all.filter { $0.text == "8.89" }.sorted { $0.ink.minX < $1.ink.minX }
+                    #expect(places.count == 2 && peaks.count == 2 && places.allSatisfy { $0.text.wholeMatch(of: #/[\d.]+° [NS], [\d.]+° [EW]/#) != nil }, "\(what): \(places) \(peaks)")
+                    for (place, peak) in zip(places, peaks) { #expect(abs(place.ink.maxX - peak.ink.maxX) < 1 && place.baseline < peak.baseline - 10, "\(what): \(place) under \(peak)") }
+                    let gap = places.last!.baseline - baseline(all, "GLOBAL MEAN, ")!
+                    #expect(places.last!.ink.minX - places[0].ink.maxX >= 6 && gap >= 24, "\(what): \(gap)")
+                    let found = problems(all, layout, size: size)
+                    #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                }
+            }
+        }
+    }
+}
+
+/// With the date off, a forecast time has the word Forecast in its place, and the line by the timeline says once that it is experimental.
+@MainActor @Test func experimentalIsSaidOnceWithoutTheDate() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true)
+        for size in asked + [CGSize(width: 1024, height: 640)] {
+            for hidden in [[.date], [.date, .dataset], [.date, .timeline], Set(Panel.allCases)] as [Set<Panel>] {
+                engine.seek(0.95)
+                let layout = layouts(size, Arrangement(hidden: hidden))[0].layout, root = CALayer(), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                word.frame = root.bounds
+                root.addSublayer(word)
+                word.update(engine.advance(to: 0), showsPanels: true)
+                let all = written(engine, layout, size: size) + seen(in: root, drawn: true), what = "\(size) without \(hidden): \(all.map(\.text))"
+                // A small screen with every panel off has its large word Forecast alone.
+                if layout.data != nil || hidden.count < Panel.allCases.count { #expect(all.count { $0.text.contains("xperimental") } == 1, "\(what)") }
+                #expect(all.contains { $0.text.hasPrefix("Forecast") }, "\(what)")
+            }
+        }
+    }
+}
+
+/// The credit that stands in for Sources is either more than a line from every other word, or beside none of them.
+@MainActor @Test func theShortCreditStandsClear() throws {
+    try inFolder { folder in
+        for show in [Show.salt, .rain, .observedRain, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
+            engine.seek(0.5)
+            for size in [CGSize(width: 900, height: 1440), CGSize(width: 1080, height: 1920), CGSize(width: 1440, height: 2560)] {
+                for (hidden, swapped) in [([.sources], []), ([.sources, .method], []), ([.sources], [.bottom])] as [(Set<Panel>, Set<Row>)] {
+                    for (name, layout) in layouts(size, Arrangement(hidden: hidden, swapped: swapped)) {
+                        let root = CALayer(), line = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                        root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                        line.frame = root.bounds
+                        root.addSublayer(line)
+                        line.update(engine.advance(to: 0), showsPanels: true)
+                        let credit = seen(in: root, drawn: true), others = written(engine, layout, size: size), what = "\(show) \(name) \(hidden) \(swapped)"
+                        #expect(layout.flanks == nil && layout.data != nil && credit.count == 2 && credit[0].text == show.species[0].credit.short, "\(what): \(credit)")
+                        for (a, b) in credit.flatMap({ a in others.map { (a, $0) } }) {
+                            let shares = a.ink.minX < b.ink.maxX + 12 && b.ink.minX < a.ink.maxX + 12
+                            #expect(!shares || abs(a.baseline - b.baseline) > Layout.line * 1.5, "\(what): \(a) and \(b)")
+                        }
+                        let found = problems(credit + others, layout, size: size)
+                        #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The short credits separate their parts in one way, on the desktop and on the glass.
+@MainActor @Test func theShortCreditHasOneSeparator() {
+    for globe in Globe.allCases {
+        for theme in [Theme.night, .day] {
+            let look = Style(theme: theme, globe: globe)
+            for species in Species.allCases {
+                let words = CreditLine.words(look, species), few = CreditLine.fewWords(look, species)
+                #expect(words.components(separatedBy: " · ") == [species.credit.short] + (look.showsLights ? ["Lights: NASA Black Marble"] : []) + ["Map: Natural Earth"], "\(words)")
+                #expect(few.components(separatedBy: " · ").count == (look.showsLights ? 2 : 1) && !(words + few).contains(". "), "\(few)")
             }
         }
     }

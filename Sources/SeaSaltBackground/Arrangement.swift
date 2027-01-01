@@ -3,12 +3,13 @@ import CoreGraphics
 
 /// The parts of the words beside the globe that can be turned off one by one.
 enum Panel: String, CaseIterable {
-    case dataset, date, legend, numbers, chart, timeline, method, sources
+    case dataset, details, date, legend, numbers, chart, timeline, method, sources
 
     var name: String {
         switch self {
         case .dataset: "Dataset"
-        case .date: "Date and Maximum"
+        case .details: "Dataset Details"
+        case .date: "Date"
         case .legend: "Legend"
         case .numbers: "Global Numbers"
         case .chart: "30-Day Chart"
@@ -54,15 +55,20 @@ enum ChartSubject: String, CaseIterable {
 /// Which panels are shown, which rows have their sides the other way around, and how large everything is.
 struct Arrangement: Equatable {
     var hidden: Set<Panel> = [], swapped: Set<Row> = [], text = TextSize.standard, globe = GlobeSize.full, chart = ChartSubject.home
+    /// Dataset Details is off unless chosen, so it is kept apart from what people have hidden.
+    var showsDetails = false
+    func shows(_ panel: Panel) -> Bool { panel == .details ? showsDetails : !hidden.contains(panel) }
+    mutating func toggle(_ panel: Panel) { if panel == .details { showsDetails.toggle() } else { hidden.formSymmetricDifference([panel]) } }
 
-    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels", text: "textSize", globe: "globeSize", chart: "chartShows")
-    init(hidden: Set<Panel> = [], swapped: Set<Row> = [], text: TextSize = .standard, globe: GlobeSize = .full, chart: ChartSubject = .home) { (self.hidden, self.swapped, self.text, self.globe, self.chart) = (hidden, swapped, text, globe, chart) }
+    private static let keys = (hidden: "hiddenPanels", swapped: "swappedPanels", text: "textSize", globe: "globeSize", chart: "chartShows", details: "showsDatasetDetails")
+    init(hidden: Set<Panel> = [], swapped: Set<Row> = [], text: TextSize = .standard, globe: GlobeSize = .full, chart: ChartSubject = .home, showsDetails: Bool = false) { (self.hidden, self.swapped, self.text, self.globe, self.chart, self.showsDetails) = (hidden, swapped, text, globe, chart, showsDetails) }
     init(in settings: UserDefaults) {
         hidden = Set((settings.stringArray(forKey: Self.keys.hidden) ?? []).compactMap(Panel.init))
         swapped = Set((settings.stringArray(forKey: Self.keys.swapped) ?? []).compactMap(Row.init))
         text = settings.string(forKey: Self.keys.text).flatMap(TextSize.init) ?? .standard
         globe = settings.string(forKey: Self.keys.globe).flatMap(GlobeSize.init) ?? .full
         chart = settings.string(forKey: Self.keys.chart).flatMap(ChartSubject.init) ?? .home
+        showsDetails = settings.bool(forKey: Self.keys.details)
     }
     func save(in settings: UserDefaults) {
         settings.set(hidden.map(\.rawValue).sorted(), forKey: Self.keys.hidden)
@@ -70,5 +76,6 @@ struct Arrangement: Equatable {
         settings.set(text.rawValue, forKey: Self.keys.text)
         settings.set(globe.rawValue, forKey: Self.keys.globe)
         settings.set(chart.rawValue, forKey: Self.keys.chart)
+        settings.set(showsDetails, forKey: Self.keys.details)
     }
 }
