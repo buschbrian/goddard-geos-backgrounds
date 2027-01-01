@@ -26,12 +26,15 @@ final class KeptNumbers: @unchecked Sendable {
     /// How many fields had to be read.
     private(set) var reads = 0
 
-    private static let maker = [ProcessInfo.processInfo.operatingSystemVersionString,
-                                Bundle.main.executableURL.flatMap(FileStamp.init).map { "\($0)" } ?? UUID().uuidString]
+    /// This macOS and this build of the app.
+    static func maker(system: String = ProcessInfo.processInfo.operatingSystemVersionString, build: URL? = Bundle.main.executableURL) -> [String] {
+        [system, build.flatMap(FileStamp.init).map { "\($0)" } ?? UUID().uuidString]
+    }
+    private static let own = maker()
 
-    @MainActor init(_ name: String, about: [String] = [], in store: FieldStore) {
+    @MainActor init(_ name: String, about: [String] = [], in store: FieldStore, maker: [String]? = nil) {
         file = store.folder.appending(path: name)
-        self.about = Self.maker + [store.species.variable] + about
+        self.about = (maker ?? Self.own) + [store.species.variable] + about
         isReadOnly = store.isReadOnly
     }
 
@@ -51,10 +54,11 @@ final class KeptNumbers: @unchecked Sendable {
     }
 
     /// Of the plain file and the packed one.
-    private static func stamp(_ field: URL) -> [FileStamp?] { [field, FieldStore.packedFile(field)].map(FileStamp.init) }
+    static func stamp(_ field: URL) -> [FileStamp?] { [field, FieldStore.packedFile(field)].map(FileStamp.init) }
 
     private func load() -> [String: Entry] {
-        guard let data = try? Data(contentsOf: file), data.count > 4, Self.checksum(data.dropFirst(4)) == data.prefix(4),
+        // A whole book is some tens of kilobytes.
+        guard let size = FileStamp(file)?.size, size < 1_000_000, let data = try? Data(contentsOf: file), data.count > 4, Self.checksum(data.dropFirst(4)) == data.prefix(4),
               let book = try? PropertyListDecoder().decode(Book.self, from: data.dropFirst(4)), book.about == about else { return [:] }
         return book.entries
     }

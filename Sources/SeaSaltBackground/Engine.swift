@@ -232,22 +232,35 @@ final class Engine {
     /// Two layers show only days that both have: the newest both offer, else the one with the fewest fields to wait for.
     /// They show a forecast only from a run that both have and that meets those days.
     private func common(_ layers: [Species]) -> FieldWindow? {
-        let offers = layers.map { tracks[$0]!.offered }
+        guard let window = days(layers, of: layers.map { tracks[$0]!.offered }) else { return nil }
+        guard includesForecast else { return window }
+        let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
+        return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
+    }
+
+    /// The days of common, before any forecast.
+    private func days(_ layers: [Species], of offers: [[FieldWindow]]) -> FieldWindow? {
         let all = offers.joined().sorted { $0.newest > $1.newest }
-        func forecast(_ window: FieldWindow) -> FieldWindow {
-            guard includesForecast else { return window }
-            let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
-            return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
-        }
         // One may be a few fields ahead of the other, so this is not always a day that either offers.
         if let last = all.first?.newest {
             let here = layers.map { tracks[$0]!.store.available }, both = here.dropFirst().reduce(here[0]) { $0.intersection($1) }
             for window in both.filter({ $0 <= last }).sorted(by: >).prefix(FieldWindow.count).map({ FieldWindow(newest: $0) })
-            where layers.allSatisfy({ tracks[$0]!.isNearlyWhole(window) }) { return forecast(window) }
+            where layers.allSatisfy({ tracks[$0]!.isNearlyWhole(window) }) { return window }
         }
-        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
+        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return shared }
         func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
-        return all.min { holes($0) < holes($1) }.map(forecast)
+        return all.min { holes($0) < holes($1) }
+    }
+
+    /// Reads on another thread what offering these days asks of the forecasts on disk, so that the offer waits for no field.
+    func readJoins(offering next: [Species: FieldWindow]) async {
+        guard includesForecast else { return }
+        var asked = next.map { ($0.key, $0.value.newest) }
+        for both in [layers, choice.show == .together ? choice.species : []] where both.count > 1 {
+            let now = both.map { tracks[$0]!.offered }, then = both.map { [next[$0]].compactMap { $0 } + tracks[$0]!.offered }
+            for window in [days(both, of: now), days(both, of: then)] { if let window { asked += both.map { ($0, window.newest) } } }
+        }
+        for (species, newest) in asked { await tracks[species]?.store.readJoins(after: newest) }
     }
 
     /// Only while the layers on screen are invisible.

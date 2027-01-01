@@ -205,7 +205,7 @@ final class Updater {
 
     /// Gets these fields, a few at once, in this order. True if nothing is left to ask for now, and any problem for each layer.
     /// Stops when the choice of layers changes, a field cannot be saved, or six fail with none arriving between them.
-    private func download(_ steps: [(job: Job, step: ModelStep)], while goesOn: () -> Bool, each: () -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
+    private func download(_ steps: [(job: Job, step: ModelStep)], while goesOn: () -> Bool, each: () async -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
         guard let first = steps.first else { return (true, [:]) }
         let jobs = Dictionary(steps.map { ($0.job.species, $0.job) }) { a, _ in a }, feed = feed
         // Leave the Mac 1 GB, and never download what cannot be saved.
@@ -220,7 +220,7 @@ final class Updater {
                 group.addTask { await Download(step, of: species) { try await feed.field($0, of: species, in: catalog, at: address) } }
             }
             for _ in 0..<NASAFeed.atOnce(first.job.species) { addNext() }
-            each()
+            await each()
             for await download in group {
                 let job = jobs[download.species]!, track = job.track, id = FieldID(step: download.step, run: job.run)
                 switch download.result {
@@ -239,7 +239,7 @@ final class Updater {
                     inARow += 1
                     if id.run == nil { track.failed.insert(id.step) }
                 }
-                each()
+                await each()
                 if inARow < 6, !Task.isCancelled, goesOn() { addNext() }
             }
         }
@@ -273,6 +273,8 @@ final class Updater {
             let steps = track.queue(window.forecast.filter { !fields.available.contains($0.step) }, now: now()).map { (job: job, step: $0.step) }
             let (isWhole, problems) = await download(steps, while: { engine.includesForecast && engine.choice.species.contains(species) }) { say("Loading the forecast") }
             if Task.isCancelled { return false }
+            await engine.readJoins(offering: [species: window])
+            if Task.isCancelled { return false }
             engine.offer(FieldWindow(newest: newest), for: species)
             store.pruneForecasts(keeping: [track.window?.run, track.pending?.run].compactMap { $0 })
             if let problem = problems[species] { throw problem }
@@ -305,7 +307,11 @@ final class Updater {
                 track.store.ignore(after: window.newest)
                 track.load(window, from: catalog, now: now())
                 // With nothing worth showing yet, switch now and fill in as fields arrive.
-                if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }
+                if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true {
+                    await engine.readJoins(offering: [species: window])
+                    if Task.isCancelled { return false }
+                    engine.offer(window, for: species)
+                }
                 jobs.append(Job(species: species, track: track, catalog: catalog, window: window))
             } catch {
                 if Task.isCancelled { return false }
@@ -328,9 +334,13 @@ final class Updater {
         }
         let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { isShown ? layers.contains(where: engine.choice.species.contains) : now() < due }) {
             // Days that are no longer loaded give way to the new ones.
-            for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest { engine.offer(job.window, for: job.species) }
+            for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest {
+                await engine.readJoins(offering: [job.species: job.window])
+                engine.offer(job.window, for: job.species)
+            }
             onChange()
         }
+        await engine.readJoins(offering: Dictionary(jobs.map { ($0.species, $0.window) }) { a, _ in a })
         if Task.isCancelled { return false }
         for job in jobs {
             engine.offer(job.window, for: job.species)
