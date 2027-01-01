@@ -1,6 +1,8 @@
 // What is written on a screen, and where it is seen. Carried over from TextTests.swift.
 #include "FieldStore.h"
+#include "NameArt.h"
 #include "Panels.h"
+#include "PlacesItem.h"
 #include "StatsCache.h"
 #include "Track.h"
 #include <QPainterPath>
@@ -156,6 +158,28 @@ QStringList problems(const std::vector<Seen> &all, const Screen &screen) {
             const auto [least, most] = std::minmax_element(gaps.begin(), gaps.end());
             if (*most - *least > near) out << QStringLiteral("uneven lines under %1: %2 to %3").arg(heading).arg(*least).arg(*most);
         }
+    }
+    return out;
+}
+
+/// The events' credit and its heading, which the names' layer writes.
+std::vector<Seen> reported(Engine &engine, const Screen &screen, const std::vector<NaturalEvent> &events, bool showsPanels) {
+    PlacesItem item;
+    item.setEvents(events);
+    ScreenState s = state(engine, screen);
+    s.showsPanels = showsPanels;
+    s.showsPlaces = false;
+    s.isStill = true;
+    s.center = screen.layout.center;
+    s.radius = screen.layout.radius;
+    item.setState(s);
+    std::vector<Seen> out;
+    for (const auto &line : item.credit()) {
+        const bool isHeading = line.text == "EVENTS";
+        const int size = isHeading ? 12 : int(Layout::text);
+        const double width = NameArt(size, isHeading ? QFont::DemiBold : QFont::Normal).width(line.text);
+        const QRectF ink(line.isRight ? line.at.x() - width : line.at.x(), line.at.y() - size * 0.75, width, size);
+        out.push_back({line.text, size, ink, line.at.y(), s.look.ink(0.9)});
     }
     return out;
 }
@@ -325,7 +349,7 @@ private slots:
         QVERIFY(!update(panels, s));
         s.showsPanels = false;
         QVERIFY(update(panels, s));
-        QVERIFY(seen(panels).empty());
+        QVERIFY(seen(panels).size() == 1 && says(seen(panels), "GEOS-FP: NASA Goddard · "));
         QVERIFY(!update(panels, s));
 
         Engine waiting({std::make_shared<FieldStore>(Species::Rain, folder.filePath("none"))}, Show::Rain);
@@ -346,8 +370,8 @@ private slots:
         Panels panels;
         update(panels, s);
         const auto all = seen(panels);
-        QCOMPARE(all.size(), size_t(1));
-        QCOMPARE(all[0].text, "Forecast, experimental");
+        QCOMPARE(all.size(), size_t(2));
+        QVERIFY(exactly(all, "Forecast, experimental") && says(all, "GEOS-FP: NASA Goddard · "));
     }
 
     /// Also once the first fields are on screen and more are on their way.
@@ -461,6 +485,48 @@ private slots:
                 for (const QString &p : problems(all, upright)) failures << show::raw(show) + " upright: " + p;
                 for (const auto &[panel, words] : rows_)
                     if (says(all, words) == hidden.contains(panel)) failures << show::raw(show) + " upright without " + QString::number(hidden.size()) + ": " + words;
+            }
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));
+    }
+
+    /// Whatever is off, the data, the map and the events are credited once, and the words touch nothing.
+    void theCreditCannotBeHidden() {
+        QTemporaryDir folder;
+        const auto events = eventfeed::decode(
+            R"({"events": [{"id": "1", "title": "A fire", "categories": [{"id": "wildfires"}], "sources": [{"id": "GDACS"}, {"id": "IRWIN"}, {"id": "JTWC"}],
+                "geometry": [{"date": "2026-12-20T00:00:00Z", "type": "Point", "coordinates": [0, 0], "magnitudeValue": 9000, "magnitudeUnit": "hectare"}]}]})",
+            QDateTime(QDate(2026, 12, 31), QTime(20, 0), QTimeZone::UTC));
+        struct Case { std::set<Panel> hidden; std::set<Row> swapped; bool showsPanels; };
+        const std::vector<Case> cases{{{}, {}, true}, {{Panel::Sources}, {}, true}, {{Panel::Sources}, {Row::Bottom}, true}, {{}, {}, false}, {{}, {Row::Bottom}, false}};
+        QStringList failures;
+        for (Show show : {Show::AllAerosols, Show::Together}) {
+            Engine engine(stores(show, folder.filePath(show::raw(show)), 0, FieldWindow::count, true), show, true);
+            engine.seek(0.95);
+            engine.statistics(show::species(show)[0]).computeNow(*engine.window());
+            for (const QSizeF &size : {screens[0], screens[3], QSizeF(1080, 1920), QSizeF(900, 1440), QSizeF(1024, 640)}) {
+                for (const Case &c : cases) {
+                    for (const Screen &screen : layouts(size, {c.hidden, c.swapped})) {
+                        ScreenState s = state(engine, screen);
+                        s.showsPanels = c.showsPanels;
+                        Panels panels;
+                        update(panels, s);
+                        auto all = seen(panels);
+                        for (const Seen &t : reported(engine, screen, events, c.showsPanels)) all.push_back(t);
+                        const QString what = QStringLiteral("%1 %2, %3 hidden, %4 swapped, panels %5")
+                            .arg(show::raw(show), screen.name).arg(c.hidden.size()).arg(c.swapped.size()).arg(c.showsPanels);
+                        const auto credits = std::count_if(all.begin(), all.end(), [](const Seen &t) { return t.text.startsWith("GEOS-FP: NASA Goddard"); });
+                        if (credits != 1) failures << what + ": " + QString::number(credits) + " data credits";
+                        const QString expected = show == Show::Together ? "Events: NASA EONET reports, approximate" : "Events: GDACS, IRWIN, JTWC via NASA EONET";
+                        const auto named = std::count_if(all.begin(), all.end(), [&](const Seen &t) { return t.text == expected; });
+                        if (named != 1) {
+                            QStringList got;
+                            for (const Seen &t : all) if (t.text.startsWith("Events")) got << t.text;
+                            failures << what + ": events credit " + got.join(" | ");
+                        }
+                        for (const QString &p : problems(all, screen)) failures << what + ": " + p;
+                    }
+                }
             }
         }
         QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));

@@ -39,6 +39,8 @@ typedef enum {
 
 // Mm per hour for a color of NASA's pictures of IMERG: the geometric middle of its range. Below 0 if the color is not in the table.
 float salt_picture_rate(uint8_t red, uint8_t green, uint8_t blue);
+// Whether a PNG came whole: every part of it follows the one before, has the check sum it came with, and the last is the end.
+bool salt_png_is_whole(const uint8_t *bytes, size_t length);
 // Adds a picture of the whole globe, straight-alpha RGBA with 90N first, to SALT_CELLS sums. Each cell gets the mean of the pixels
 // it covers, those it covers in part by that part. Clear pixels count as 0.
 SaltPictureResult salt_picture_add(const uint8_t *rgba, size_t columns, size_t rows, size_t bytesPerRow, float *sum);

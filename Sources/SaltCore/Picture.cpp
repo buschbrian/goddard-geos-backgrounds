@@ -54,6 +54,32 @@ const std::unordered_map<uint32_t, float> &rates() {
 
 }  // namespace
 
+bool salt_png_is_whole(const uint8_t *bytes, size_t length) {
+    static const std::vector<uint32_t> table = [] {
+        std::vector<uint32_t> all(256);
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            all[i] = c;
+        }
+        return all;
+    }();
+    const auto number = [&](size_t at) { return uint32_t(bytes[at]) << 24 | uint32_t(bytes[at + 1]) << 16 | uint32_t(bytes[at + 2]) << 8 | bytes[at + 3]; };
+    if (length < 8 || std::memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
+    // Each part is its length, its name, its bytes and their check sum (CRC-32, the name included).
+    for (size_t at = 8; length - at >= 12;) {
+        const size_t size = number(at);
+        if (size > length - at - 12) return false;
+        uint32_t sum = ~0u;
+        for (size_t i = at + 4; i < at + 8 + size; ++i) sum = table[(sum ^ bytes[i]) & 0xFF] ^ (sum >> 8);
+        if (~sum != number(at + 8 + size)) return false;
+        const bool isEnd = std::memcmp(bytes + at + 4, "IEND", 4) == 0;
+        at += 12 + size;
+        if (isEnd) return at == length;
+    }
+    return false;
+}
+
 float salt_picture_rate(uint8_t red, uint8_t green, uint8_t blue) {
     const auto found = rates().find(uint32_t(red) << 16 | uint32_t(green) << 8 | blue);
     return found == rates().end() ? -1 : found->second;

@@ -2053,3 +2053,19 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         }
     }
 }
+
+/// A picture of a layer that is not here shows an empty globe and makes no folder.
+@MainActor @Test func aSnapshotMakesNoFolder() throws {
+    let place = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), missing = place.appending(path: "nothing/observed-rain"), out = place.appending(path: "out.png")
+    try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: place) }
+    for layer in ["observed-rain", "salt", "together"] {
+        try snapshot([out.path(percentEncoded: false), "640x400@1", "0.5", missing.path(percentEncoded: false), "--layer", layer])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path(percentEncoded: false)) == ["out.png"], "\(layer)")
+        try FileManager.default.removeItem(at: out)
+    }
+    let store = try FieldStore(species: .observedRain, folder: missing, isReadOnly: true)
+    _ = (store.lastShown, store.bestWindow, store.withForecast(FieldWindow(newest: ModelStep(index: 0))))
+    store.markShown()
+    #expect(store.available.isEmpty && !FileManager.default.fileExists(atPath: missing.deletingLastPathComponent().path(percentEncoded: false)))
+}

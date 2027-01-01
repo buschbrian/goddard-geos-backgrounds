@@ -6,12 +6,12 @@
 
 struct Report { QString date; double longitude, latitude; };
 /// One entry as EONET sends it.
-static QString entry(const QString &id, const QString &title, const QString &category, const std::vector<Report> &reports, double hectares = 6'000, const QString &source = u"https://example.org/"_s) {
+static QString entry(const QString &id, const QString &title, const QString &category, const std::vector<Report> &reports, double hectares = 6'000, const QString &source = u"https://example.org/"_s, const QString &from = u"x"_s) {
     QStringList geometry;
     for (const Report &r : reports) {
         geometry += uR"({"magnitudeValue": %1, "magnitudeUnit": "hectare", "date": "%2", "type": "Point", "coordinates": [%3, %4]})"_s.arg(hectares).arg(r.date).arg(r.longitude).arg(r.latitude);
     }
-    return uR"({"id": "%1", "title": "%2", "categories": [{"id": "%3", "title": "x"}], "sources": [{"id": "x", "url": "%4"}], "geometry": [%5]})"_s.arg(id, title, category, source, geometry.join(u','));
+    return uR"({"id": "%1", "title": "%2", "categories": [{"id": "%3", "title": "x"}], "sources": [{"id": "%6", "url": "%4"}], "geometry": [%5]})"_s.arg(id, title, category, source, geometry.join(u','), from);
 }
 static QByteArray list(const QStringList &entries) { return (u"{\"events\": ["_s + entries.join(u',') + u"]}"_s).toUtf8(); }
 static std::vector<NaturalEvent> read(const QStringList &entries) { return eventfeed::decode(list(entries), at(u"2026-12-31T20:00:00Z"_s)); }
@@ -74,6 +74,23 @@ private slots:
         QVERIFY(events[1].name.size() <= eventfeed::longestName && events[1].name.endsWith(u'…'));
         QCOMPARE(events[2].name, u"Wildfire in Côte d'Ivoire"_s);
         QCOMPARE(read({entry(u"two"_s, u"Wildfire in Central African Republic, Democratic Republic of the Congo"_s, fire, {{day, 0, 0}})})[0].name, u"Wildfire in Central African Republic…"_s);
+    }
+
+    void theCreditNamesWhoReported() {
+        const auto credit = [](const QStringList &sources, int room = 100) {
+            QStringList entries;
+            for (qsizetype i = 0; i < sources.size(); ++i)
+                entries += entry(QString::number(i), u"Fire"_s, u"wildfires"_s, {{u"2026-12-20T00:00:00Z"_s, 0, 0}}, 6'000, u"https://example.org/"_s, sources[i]);
+            const auto events = read(entries);
+            std::vector<const NaturalEvent *> all;
+            for (const NaturalEvent &e : events) all.push_back(&e);
+            return eventfeed::credit(all, [room](const QString &words) { return words.size() <= room; });
+        };
+        QCOMPARE(credit({u"IRWIN"_s, u"GDACS"_s, u"GDACS"_s}), u"Events: GDACS, IRWIN via NASA EONET, approximate"_s);
+        QCOMPARE(credit({u"IRWIN"_s, u"GDACS"_s, u"GDACS"_s}, 46), u"Events: GDACS, IRWIN, NASA EONET, approximate"_s);
+        QCOMPARE(credit({u"IRWIN"_s, u"GDACS"_s, u"JTWC"_s}, 46), u"Events: GDACS, IRWIN, JTWC via NASA EONET"_s);
+        QCOMPARE(credit({u"A"_s, u"B"_s, u"C"_s, u"D"_s, u"E"_s}), u"Events: A, B, C and 2 more via NASA EONET, approximate"_s);
+        QCOMPARE(credit({u"not an abbreviation"_s}), u"Events: NASA EONET reports, approximate"_s);
     }
 
     void theLastListIsKeptWhenNASADoesNotAnswer() {

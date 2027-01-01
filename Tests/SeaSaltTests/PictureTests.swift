@@ -89,6 +89,19 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
     }
 }
 
+/// Damage that leaves the beginning and the end as they were. Apple's reader opens the first with the rest blank.
+@Test func aPictureDamagedInTheMiddleIsRefused() throws {
+    let whole = try fixture("imerg-20261231T1500-720x360.png")
+    #expect(PictureFeed.pixels(whole.prefix(20_000) + whole.suffix(12)) != nil, "so it takes more than opening it")
+    var flipped = whole, longer = whole
+    flipped[whole.count / 2] ^= 1
+    longer.append(0)
+    for bad in [whole.prefix(20_000) + whole.suffix(12), whole.prefix(20_000) + whole.dropFirst(20_100), flipped, longer, whole.prefix(8), whole.prefix(30), Data()] {
+        #expect(throws: FeedError.self) { try PictureFeed.field([bad], columns: 720, rows: 360) }
+    }
+    _ = try PictureFeed.field([whole], columns: 720, rows: 360)
+}
+
 /// One pixel of 10° from 0° to 10° east and north, in some of six pictures.
 @Test func aFieldIsTheMeanOfWhatEachCellCovers() throws {
     let a = FakeGIBS.rate(FakeGIBS.light), snow = FakeGIBS.picture { x, y in (x, y) == (18, 8) ? FakeGIBS.light : FakeGIBS.clear }
@@ -215,10 +228,10 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
     #expect(NASAFeed.atOnce(.observedRain) * PictureFeed.perField <= 6 && NASAFeed.atOnce(.rain) == NASAFeed.atOnce)
 }
 
-/// The same amount of rain has the same color in the model's layer and in this one, from just above where this scale starts.
+/// The same amount of rain has the same place on the scale and the same color in the model's layer and in this one.
 @Test func satelliteRainHasTheColorsOfTheModelsRain() {
     let rain = Species.rain, seen = Species.observedRain
-    #expect(seen.bottom == 0.1 && seen.top == rain.top)
+    #expect(seen.bottom == rain.bottom && seen.top == rain.top && seen.ticks == rain.ticks)
     for theme in [Theme.night, .day] {
         for palette in Palette.allCases {
             let style = Style(theme: theme, palette: palette).core(layers: 1)
@@ -227,8 +240,8 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
                 salt_color(style, species.core, value, &c)
                 return c
             }
-            for value in stride(from: Float(0.14), to: 31, by: 0.1) { #expect(zip(color(rain, value), color(seen, value)).allSatisfy { abs($0 - $1) < 1e-4 }, "\(theme) \(palette) \(value)") }
-            #expect(color(seen, 0.1)[3] == 0 && color(seen, 0.05)[3] == 0 && color(rain, 0.1)[3] > 0.05)
+            for value in stride(from: Float(-1.7), to: 1.6, by: 0.01).map({ pow(10, $0) }) { #expect(color(rain, value) == color(seen, value) && salt_scale_position(rain.core, value) == salt_scale_position(seen.core, value), "\(theme) \(palette) \(value)") }
+            #expect(color(seen, 0.03)[3] == 0 && color(seen, 0.05)[3] > 0.05)
         }
     }
 }
@@ -249,11 +262,11 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
 
 @Test func satelliteRainIsNotCalledModelOutputOrAMeasurement() {
     let s = Species.observedRain
-    let said = ([s.name, s.title, s.scaleNote, s.legend.measure, s.legend.note, s.variableNote, s.measure.value, s.cadence, s.collection, s.maker.name, s.grid, s.credit.short, s.estimate,
+    let said = ([s.name, s.title, s.scaleNote, s.legend.measure, s.legend.note, s.legend.more, s.variableNote, s.measure.value, s.cadence, s.collection, s.maker.name, s.grid, s.credit.short, s.estimate,
                  s.counted.mean, s.counted.computed, s.counted.chart, s.counted.area, s.counted.largeArea, s.counted.peak] + s.method + s.credit.lines).joined(separator: " ").lowercased()
-    for word in ["geos", "assimilat", "global mean", "global area", "0.03", "optical", "forecast"] { #expect(!said.contains(word), "\(word)") }
+    for word in ["geos", "assimilat", "global mean", "global area", "optical", "forecast"] { #expect(!said.contains(word), "\(word)") }
     #expect(said.replacing("not a measurement or model output", with: "").firstMatch(of: #/model|measure/#) == nil)
-    for word in ["imerg", "gibs", "estimate", "clear below 0.1", "numbers computed by this app"] { #expect(said.contains(word), "\(word)") }
+    for word in ["imerg", "gibs", "estimate", "clear below 0.1 mm/h", "under 0.1 is a minimum", "complete 60° n–s", "numbers computed by this app"] { #expect(said.contains(word), "\(word)") }
     #expect(!s.hasForecast && !s.isModel && s.events == [.storm] && Species.allCases.filter { !$0.isModel } == [s])
 }
 

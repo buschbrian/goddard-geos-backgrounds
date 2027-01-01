@@ -28,7 +28,6 @@ struct Layer {
     float coast = 0;         // how much coastlines darken the color, for a field that hides the land
     bool logarithmic = false;   // needs scaleBottom above 0
     float factor = 1;           // from the server's units to the shown ones
-    float rampBottom = scaleBottom;   // logarithmic only: where the colors would start, if the scale did not start further along them
 };
 
 const Layer &layerInfo(SaltLayer layer);

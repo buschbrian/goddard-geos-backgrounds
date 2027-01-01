@@ -75,7 +75,7 @@ private func blank(at file: URL) throws {
         #expect(contents.items().first?.title == "Sea salt and dust" && contents.items().first?.action == nil)
         engine.paused = true
         #expect(contents.items().first?.title == "Paused" && contents.items().first?.accessibilityLabel()?.hasPrefix("Paused. Sea salt and dust") == true)
-        #expect(contents.items().filter(\.isSectionHeader).map(\.title) == ["Aerosols"])
+        #expect(contents.items()[2].title == "Subject: Aerosols" && contents.items()[2].hasSubmenu)
     }
 }
 
@@ -87,7 +87,7 @@ private func blank(at file: URL) throws {
             #expect(Set(keys.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }).count == keys.count)
             #expect(keys.allSatisfy { $0.keyEquivalentModifierMask == .command && $0.keyEquivalent == $0.keyEquivalent.lowercased() })
             let layers = items.filter { $0.action == #selector(App.setShow) && $0.keyEquivalent != "n" }
-            #expect(layers.map(\.keyEquivalent) == (1...subject.shows.count).map { $0 < 10 ? "\($0)" : "" } && layers.map { Show.allCases[$0.tag] } == subject.shows)
+            #expect(layers.map(\.keyEquivalent) == subject.shows.map(\.key) && layers.map { Show.allCases[$0.tag] } == subject.shows)
         }
     }
 }
@@ -224,7 +224,7 @@ private func blank(at file: URL) throws {
     for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
                  "clear below 15 kg/m²", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon",
-                 "Black Marble", "Natural Earth", "EONET", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
+                 "Black Marble", "Natural Earth", "EONET", "at least 53 mm/h", "no NASA page says", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
@@ -272,12 +272,25 @@ private func blank(at file: URL) throws {
     }
 }
 
+/// The lines of the menu before there were subjects, counted at commit 2f7ea16. All Layers never has more, and the others have fewer.
+@MainActor @Test func subjectsAddNoLines() throws {
+    let all = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0, 240) })
+    let states: [(here: [Species: Int], show: Show, before: Int)] = [(all, .salt, 22), (all, .rain, 22), (all, .turns, 22), ([.salt: 240, .rain: 45], .rain, 23), ([:], .dust, 23), ([:], .together, 24), ([:], .turns, 29)]
+    for (here, show, before) in states { try withLayers(here) { stores in
+        // A layer added since has its own line, and another while it loads in its turn.
+        let most = before + Show.allCases.count - 9 + (show == .turns && here.isEmpty ? Species.allCases.count - 7 : 0)
+        for subject in Subject.allCases where subject.shows.contains(show) {
+            let count = MenuContents(engine: Engine(stores: stores, choice: Choice(show, in: subject))).items().count
+            #expect(subject == .everything ? count <= most : count < most, "\(subject), \(show): \(count), before \(before)")
+        }
+    } }
+}
+
 /// Short enough to take in at once: one switch for everything beside the globe, one for the names on it, and no line twice.
 @MainActor @Test func theMenuIsShort() throws {
     for subject in Subject.allCases { try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores, choice: Choice(subject.shows[0], in: subject))).items(), all = every(items)
-        // All Layers has a line for every layer.
-        #expect(items.count <= (subject == .everything ? 24 : 23), "\(subject): \(items.count)")
+        #expect(items.count <= 23, "\(subject): \(items.count)")
         #expect(all.filter { $0.title == "Show Data Panels" }.count == 1 && all.contains { $0.title == "City Names" && $0.state == .on })
         #expect(!all.contains { $0.title.contains("Labels") })
         let actions = all.filter { $0.action != nil && !$0.hasSubmenu }

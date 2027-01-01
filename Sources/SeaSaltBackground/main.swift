@@ -170,6 +170,11 @@ MainActor.assumeIsolated {
         }
         exit(0)
     }
+    // A mistyped job must not start the app, which would make its folders and run beside the copy on the desktop.
+    if let unknown = arguments.first, unknown.hasPrefix("--") {
+        FileHandle.standardError.write(Data("\(unknown) is not one of \(jobs.keys.sorted().joined(separator: ", "))\n".utf8))
+        exit(1)
+    }
     if !App.others().isEmpty { exit(0) }
     let app = NSApplication.shared
     let delegate = App()

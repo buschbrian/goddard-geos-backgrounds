@@ -117,12 +117,7 @@ void salt_color(SaltStyle style, SaltLayer layer, float value, float rgbaOut[4])
     constexpr int last = 5;
     float stops[6][4];
     rampStops(style, layer, stops);
-    const Layer &info = layerInfo(layer);
-    const float along = salt_scale_position(layer, value);
-    // A scale that starts partway along its colors fades in over its first twentieth.
-    const bool isCut = info.rampBottom < info.scaleBottom;
-    const float skipped = isCut ? std::log(info.scaleBottom / info.rampBottom) / std::log(info.scaleTop / info.rampBottom) : 0;
-    const float t = (isCut ? skipped + (1 - skipped) * along : along) * last;
+    const float t = salt_scale_position(layer, value) * last;
     const int i = std::min(int(t), last - 1);
     const float f = t - float(i);
     // A curve through the evenly spaced stops. Straight segments show as contour lines in smooth fields.
@@ -132,5 +127,4 @@ void salt_color(SaltStyle style, SaltLayer layer, float value, float rgbaOut[4])
         const float value = q + 0.5f * f * (r - p + f * (2 * p - 5 * q + 4 * r - s + f * (3 * (q - r) + s - p)));
         rgbaOut[c] = std::clamp(value, 0.0f, 1.0f);
     }
-    if (isCut) rgbaOut[3] *= std::min(along * 20, 1.0f);
 }

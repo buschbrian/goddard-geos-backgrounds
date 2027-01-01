@@ -61,16 +61,18 @@ enum Species: String, CaseIterable, Sendable {
     var scaleNote: String {
         switch self {
         case .vapor: "Fixed linear scale, clear below \(String(format: "%g", bottom)) kg/m²"
-        case .rain, .observedRain: "Fixed logarithmic scale, clear below \(String(format: "%g", bottom)) mm/h"
+        case .rain: "Fixed logarithmic scale, clear below \(String(format: "%g", bottom)) mm/h"
+        case .observedRain: "Clear below \(String(format: "%g", bottom)) mm/h. Under 0.1 is a minimum"
         default: "Fixed square-root scale, optical depth at 550 nm"
         }
     }
-    /// What the legend beside the globe measures, and its kind of scale.
-    var legend: (measure: String, note: String) {
+    /// What the legend beside the globe measures, its kind of scale, and a line more where one is needed.
+    var legend: (measure: String, note: String, more: String) {
         switch self {
-        case .vapor: ("kg per m²", "Linear scale, clear below \(String(format: "%g", bottom))")
-        case .rain, .observedRain: ("mm per hour", "Log scale, clear below \(String(format: "%g", bottom))")
-        default: ("Optical depth at 550 nm", "Square-root scale")
+        case .vapor: ("kg per m²", "Linear scale, clear below \(String(format: "%g", bottom))", "")
+        // One picture is clear below 0.1, so a smaller mean had rain for part of the time or of the cell, and the rest counts as none.
+        case .rain, .observedRain: ("mm per hour", "Log scale, clear below \(String(format: "%g", bottom))", isModel ? "" : "Under 0.1 is a minimum")
+        default: ("Optical depth at 550 nm", "Square-root scale", "")
         }
     }
     /// The variable, wavelength or units, and cadence lines of the data panel.
@@ -97,12 +99,12 @@ enum Species: String, CaseIterable, Sendable {
     /// The short credit, beside the globe and where there is no room for that.
     var credit: (lines: [String], short: String) {
         isModel ? (["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"], "GEOS-FP: NASA Goddard")
-            : (["IMERG: NASA Goddard Space Flight Center", "Imagery: NASA GIBS, part of ESDIS"], "IMERG: NASA Goddard, NASA GIBS")
+            : (["IMERG: NASA Goddard Space Flight Center", "Imagery: NASA GIBS, part of ESDIS"], "Satellite estimate: NASA IMERG, NASA GIBS")
     }
     /// Under the timeline.
     var estimate: String { isModel ? "Model output. Between fields it is an estimate." : "Satellite estimate. Motion between is estimated too." }
     var method: [String] {
-        if self == .observedRain { return ["Merges microwave and infrared satellite data", "An estimate, not a measurement or model output", "Read from the colors of NASA's picture (GIBS)"] }
+        if self == .observedRain { return ["Microwave and infrared data, complete 60° N–S", "An estimate, not a measurement or model output", "From NASA GIBS pictures, clear below 0.1 mm/h"] }
         if self == .rain { return ["Weather: hybrid 4D-EnVar data assimilation", "Rain and snow are made by the model", "Model grid ~12.5 km"] }
         let assimilated = switch self {
         case .allAerosols: "Assimilates observations of this total"
@@ -128,6 +130,8 @@ enum Species: String, CaseIterable, Sendable {
     func peak(_ value: Float) -> String { String(format: self == .vapor || isRain ? (value < 100 ? "%.1f" : "%.0f") : value < 1 ? "%.3f" : "%.2f", value) }
     /// One place's value, often far below the strongest. What would round to nothing says so.
     func here(_ value: Float) -> String {
+        // Clear in all of NASA's pictures, which is any rate below 0.1, and clear in all but a little of them.
+        if self == .observedRain, value < 0.01 { return value > 0 ? "above 0" : "under 0.1" }
         let least: Float = isRain ? 0.01 : 0.001
         if self != .vapor, value > 0, value < least { return "<\(least)" }
         return isRain && value < 10 ? String(format: "%.2f", value) : peak(value)
@@ -148,8 +152,7 @@ enum Species: String, CaseIterable, Sendable {
         case .vapor: [15, 30, 40, 50, 60, 70]
         case .sulfateNitrate: [0, 0.05, 0.1, 0.2, 0.4, 0.75]
         case .allAerosols: [0, 0.1, 0.25, 0.5, 1, 1.5]
-        case .rain: [0.03, 0.1, 0.3, 1, 3, 10, 30]
-        case .observedRain: [0.1, 0.3, 1, 3, 10, 30]
+        case .rain, .observedRain: [0.03, 0.1, 0.3, 1, 3, 10, 30]
         }
     }
 
@@ -174,5 +177,20 @@ enum Show: String, CaseIterable {
     }
     var name: String {
         switch self { case .turns: "Take Turns"; case .together: "Salt and dust"; default: species[0].name }
+    }
+    /// With Command, in every subject that has it. A key never changes its meaning, so a new layer gets one that is free, or none.
+    var key: String {
+        switch self {
+        case .salt: "1"
+        case .dust: "2"
+        case .together: "3"
+        case .carbon: "4"
+        case .sulfateNitrate: "5"
+        case .allAerosols: "6"
+        case .vapor: "7"
+        case .rain: "8"
+        case .observedRain: ""
+        case .turns: "9"
+        }
     }
 }

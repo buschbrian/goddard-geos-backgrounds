@@ -173,13 +173,13 @@ struct MenuContents {
             return row
         }
         let subject = engine.choice.subject, nextSubject = nextSubject
-        all.append(submenu("Subject", Subject.allCases.enumerated().map { i, one in
+        // It names the subject in place of a heading, so that the menu is no longer than without subjects.
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().map { i, one in
             let choice = engine.choice(in: one)
             return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
         } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
-        all.append(heading(subject.name))
-        all += subject.shows.enumerated().map { i, show in
-            say(state(of: show), on: item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
+        all += subject.shows.map { show in
+            say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
         func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
@@ -252,9 +252,9 @@ struct MenuContents {
             return menu.items = items
         }
         for (old, new) in zip(menu.items, items) {
+            old.title = new.title
             // The menu of a submenu is an action of its own, set by AppKit.
             if let inner = old.submenu, let next = new.submenu { refresh(inner, with: next.items); continue }
-            old.title = new.title
             old.state = new.state
             old.tag = new.tag
             old.badge = new.badge

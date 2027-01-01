@@ -9,7 +9,8 @@ enum PictureFeed {
     static let layer = "IMERG_Precipitation_Rate_30min"
     /// A half-hour is named by its start.
     static let halfHour = 1_800, perField = ModelStep.seconds / halfHour
-    /// IMERG's own grid of 0.1°. In a picture twice as wide each value is a square of four equal pixels.
+    /// IMERG's own grid of 0.1°. A picture twice as wide shows no more. In this one NASA's resizing repeats the neighbor in 2 of the 3600
+    /// columns, which moved 0.1% of the colored pixels by 0.1°.
     static let size = (columns: 3600, rows: 1800)
 
     /// One picture: the mean of 48 for December 30 and 31, 2026, which were 710 to 775 KB.
@@ -48,8 +49,8 @@ enum PictureFeed {
 
     /// Adds one picture to the sums. Its bytes are used as they come, with no color management.
     static func add(_ png: Data, to sum: inout [Float], columns: Int = size.columns, rows: Int = size.rows) throws {
-        // A picture cut short still opens, with its end left blank.
-        guard png.suffix(8).elementsEqual([0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]), let (image, bytes) = pixels(png) else { throw FeedError.badReply("NASA's picture did not come whole") }
+        // A picture cut short or damaged still opens, with the rest left blank.
+        guard png.withUnsafeBytes({ salt_png_is_whole($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }), let (image, bytes) = pixels(png) else { throw FeedError.badReply("NASA's picture did not come whole") }
         guard image.width == columns, image.height == rows else { throw FeedError.badField("NASA's picture has another size") }
         let result = bytes.withUnsafeBytes { p in
             sum.withUnsafeMutableBufferPointer { salt_picture_add(p.bindMemory(to: UInt8.self).baseAddress, columns, rows, image.bytesPerRow, $0.baseAddress) }

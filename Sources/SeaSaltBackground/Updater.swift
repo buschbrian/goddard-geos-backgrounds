@@ -39,7 +39,7 @@ final class Updater {
     private var beside: [Species] = []
     private var choices = 0
     /// What this pass of downloads was begun for.
-    private var passChoice: Choice?
+    private var passSpecies: [Species] = []
     /// The layers on screen are done, and the others are loading.
     private var isBehind = false
     /// The others were left when the layer on screen was due for a check.
@@ -123,12 +123,17 @@ final class Updater {
         if let nap { nap.cancel() } else { isAskedAgain = true }
     }
 
-    /// Called when the choice of layers changes, or the forecast is turned on or off.
+    /// Called when another layer or subject is chosen. A pass under way goes on if the same has to be loaded, as for rain in another subject.
+    func choiceChanged() {
+        if nap != nil || passSpecies != engine.choice.species { checkNow() }
+    }
+
+    /// Called when what has to be loaded changes, the forecast is turned on or off, or someone asks.
     func checkNow() {
         choices += 1
         nap?.cancel()
         // A pass begun for another choice, or one that has come to the others, must not hold up what was just chosen. Its finished fields stay.
-        if isBehind || passChoice != engine.choice { work?.cancel() }
+        if isBehind || passSpecies != engine.choice.species { work?.cancel() }
     }
 
     /// Stops loading a layer that is not on screen, so that it can be removed.
@@ -164,7 +169,7 @@ final class Updater {
     // MARK: Downloads
 
     func update() async -> Bool {
-        passChoice = engine.choice
+        passSpecies = engine.choice.species
         isCutShort = false
         let choice = choices
         // The layer on screen comes first.

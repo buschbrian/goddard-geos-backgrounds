@@ -22,7 +22,7 @@ final class PanelsLayer: CALayer {
     private var large: [(name: TextLine, number: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
     private let colors = CALayer()
-    private var measureName, upName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
+    private var measureName, upName, legendNote, legendMore: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
     private var look = Style()
     private var theme: Theme { look.theme }
@@ -89,7 +89,7 @@ final class PanelsLayer: CALayer {
 
         large = (0..<2).map { _ in (text(in: right, size: 14, weight: .medium), text(in: right, size: 62, weight: .light, alpha: 1)) }
         (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left))
-        legendNote = text(in: left)
+        (legendNote, legendMore) = (text(in: left), text(in: left))
         colors.cornerRadius = 2
         colors.masksToBounds = true
         colors.borderWidth = 1
@@ -205,6 +205,7 @@ final class PanelsLayer: CALayer {
         upName.put(x: beside, baseline: Layout.sideLines[0].number, edge: edge)
         // Two layers have their ticks across under the square too.
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
+        legendMore.put(at: isLeft, of: Layout.side.width, baseline: foot - 23 - 16)
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -219,6 +220,7 @@ final class PanelsLayer: CALayer {
         measureName.say(first.legend.measure)
         upName.say(isShared ? "\(species[1].name) ↑" : "")
         legendNote.say(isShared ? "\(first.name) →" : first.legend.note)
+        legendMore.say(isShared ? "" : first.legend.more)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
@@ -366,10 +368,12 @@ final class PanelsLayer: CALayer {
         let known = all.joined().compactMap { $0 }
         guard let low = known.min(), let high = known.max() else {
             for column in columns { column.line.path = nil; column.marker.isHidden = true }
-            head("")
+            head(home.map { species[0].counts(GridCell($0)) } ?? true ? "" : "—")
             return
         }
-        head((isShared ? "Both " : "") + "\(number(low)) to \(number(high))" + (home == nil ? "" : species[0].shareUnit))
+        // A dry field at home reads "under 0.1" in the satellite layer, which leaves little room for the name.
+        let least = home != nil && !species[0].isModel && low == 0 ? "up to " : "\(number(low)) to "
+        head((isShared ? "Both " : "") + (number(low) == number(high) ? "" : least) + number(high) + (home == nil ? "" : species[0].shareUnit))
         // On the timeline each day of the chart is over its own date, so a forecast shortens it.
         let width = sparkline.width * (layout?.chart == nil ? 1 : window.boundary)
         func point(_ i: Int, _ v: Float) -> CGPoint {

@@ -112,6 +112,8 @@ public:
                 const std::optional<QRectF> &kept = {});
     /// The longest shown first.
     std::vector<Shown> shown() const;
+    /// The events of the kinds the layers show, as of the last update.
+    const std::vector<const NaturalEvent *> &ofTheLayers() const { return wanted; }
     /// No name is part way through fading in or out.
     bool isSettled() const;
 

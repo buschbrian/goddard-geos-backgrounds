@@ -375,7 +375,6 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
     try inFolder { folder in
         for show in [Show.allAerosols, .together, .rain, .observedRain] {
             let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: $0.hasForecast) }, show: show, includesForecast: true)
-            let (own, other) = show == .observedRain ? ("IMERG: NASA Goddard", "GEOS-FP") : ("GEOS-FP: NASA Goddard", "IMERG")
             engine.seek(0.95)
             let moment = engine.advance(to: 0)
             for size in [screens[0], screens[3], CGSize(width: 1080, height: 1920), CGSize(width: 900, height: 1440), CGSize(width: 1024, height: 640)] {
@@ -391,7 +390,10 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         events.update(moment, at: nil)
                         let all = seen(in: root, drawn: true) + (showsPanels ? written(engine, layout, size: size) : [])
                         let what = "\(show) \(name) without \(hidden), swapped \(swapped), panels \(showsPanels)"
-                        #expect(all.count { $0.text.hasPrefix(own) } == 1 && !all.contains { $0.text.hasPrefix("\(other): ") }, "\(what)")
+                        // The line that always shows says what the data is, in plain words.
+                        let isFull = showsPanels && layout.hasFullCredit
+                        let (own, other) = show != .observedRain ? ("GEOS-FP: NASA Goddard", "IMERG") : (isFull ? "IMERG: NASA Goddard" : "Satellite estimate: NASA IMERG, NASA GIBS · ", "GEOS-FP:")
+                        #expect(all.count { $0.text.hasPrefix(own) } == 1 && !all.contains { $0.text.contains(other) }, "\(what)")
                         #expect(all.contains { $0.text.contains("NASA GIBS") } == (show == .observedRain), "\(what)")
                         #expect(all.count { $0.text == (show == .allAerosols ? "Events: GDACS, IRWIN, JTWC via NASA EONET" : "Events: NASA EONET reports, approximate") } == 1, "\(what)")
                         let found = problems(all, layout, size: size)

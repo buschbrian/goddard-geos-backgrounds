@@ -98,8 +98,10 @@ QImage NameArt::line(const QString &text, const QColor &color, double pixelsPerP
 {
     QPainterPath letters;
     letters.addText(0, 0, font, text);
-    return picture(width(text) + 1, lineHeight + 1, pixelsPerPoint, [&](QPainter &p) {
-        p.fillPath(QTransform(1 / fine, 0, 0, 1 / fine, -letters.boundingRect().left() / fine, rise).map(letters), color);
+    const QRectF ink = letters.boundingRect();
+    // No wider than the ink, so that words at the right edge of the screen end there.
+    return picture(ink.width() / fine, lineHeight + 1, pixelsPerPoint, [&](QPainter &p) {
+        p.fillPath(QTransform(1 / fine, 0, 0, 1 / fine, -ink.left() / fine, rise).map(letters), color);
     });
 }
 
