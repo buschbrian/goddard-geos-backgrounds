@@ -30,6 +30,8 @@ struct Engine::Private {
     std::optional<Flight> flight;
     bool cutsFlights = false;
     SunPath sunPath;
+    /// The last time shown. The sun stays there while the loop waits for a field.
+    std::optional<QDateTime> lit;
     /// The date in words, made once for each field because it is asked for at every frame.
     std::optional<std::pair<ModelStep, QString>> dated;
 
@@ -287,7 +289,7 @@ struct Engine::Private {
 static double turn(double t) { return std::fmod(t, 1); }
 
 Engine::Engine(std::vector<std::shared_ptr<FieldStore>> stores, Show show, bool includesForecast, QObject *parent)
-    : QObject(parent), d(new Private{.q = this, .tracks = {}, .show = show, .includesForecast = includesForecast, .layers = {}, .lastTime = {}, .paths = {}, .shown = {}, .wanted = {}, .flight = {}, .sunPath = {}, .dated = {}, .loaded = {}}) {
+    : QObject(parent), d(new Private{.q = this, .tracks = {}, .show = show, .includesForecast = includesForecast, .layers = {}, .lastTime = {}, .paths = {}, .shown = {}, .wanted = {}, .flight = {}, .sunPath = {}, .lit = {}, .dated = {}, .loaded = {}}) {
     for (const auto &store : stores) d->add(store->species, store);
     const auto chosen = show::species(show);
     const auto ready = std::ranges::find_if(chosen, [this](Species s) { return d->isReady(s); });
@@ -553,7 +555,8 @@ Moment Engine::advance(double now) {
     if (at) m.run = at->run;
     m.captions = d->captions;
     m.isWaiting = isWaiting;
-    const auto time = daylightChoice::time(daylight, isDated ? std::optional(w->date(d->phase)) : std::nullopt, clock(), paused ? INFINITY : secondsPerDay, d->cutsFlights);
+    if (!isWaiting) d->lit = w ? std::optional(w->date(d->phase)) : std::nullopt;
+    const auto time = daylightChoice::time(daylight, d->lit, clock(), secondsPerDay, d->cutsFlights);
     m.sun = d->sunPath.follow(time ? std::optional(Sun::at(*time)) : std::nullopt, paused ? std::nullopt : std::optional(elapsed));
     m.loaded = d->loadedRanges();
     return m;

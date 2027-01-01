@@ -137,8 +137,11 @@ void App::apply() {
 }
 
 void App::matchPower() {
+    const bool isNewMotion = engine.cutsFlights() != power.reducedMotion;
     engine.turnsGlobe = settings.turnsGlobe.value_or(!power.reducedMotion);
     engine.setCutsFlights(power.reducedMotion);
+    // A paused picture draws no more frames of its own, and reduced motion takes the sun of the time shown away.
+    if (isNewMotion) wake();
     for (auto &wallpaper : wallpapers) wallpaper->setFrameRate(power.onBattery && !settings.fullRateOnBattery, power.savesPower);
 }
 
@@ -259,7 +262,7 @@ Reply App::run(const QStringList &words) {
         // Saved, and why it may not be seen.
         if (reply.ok && *one != Daylight::Off) {
             if (settings.look(qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Light).theme == Theme::Day) reply.text = "The Day theme is sunlit all round, so nothing changes there";
-            else if (*one == Daylight::Shown && !daylightChoice::time(*one, QDateTime::currentDateTimeUtc(), {}, engine.paused ? INFINITY : engine.secondsPerDay, engine.cutsFlights()))
+            else if (*one == Daylight::Shown && !daylightChoice::time(*one, QDateTime::currentDateTimeUtc(), {}, engine.secondsPerDay, engine.cutsFlights()))
                 reply.text = engine.cutsFlights() ? "Not drawn with reduced motion" : "Not drawn at the Fast speed";
         }
         return reply;

@@ -360,6 +360,8 @@ private slots:
         }
         engine.secondsPerDay = 2;
         engine.paused = true;
+        QVERIFY2(!engine.advance(0).sun, "a pause at the Fast speed does not turn the day on");
+        engine.secondsPerDay = 8;
         QVERIFY(engine.advance(0).sun);
         engine.setCutsFlights(true);
         QVERIFY(!engine.advance(0).sun);
@@ -388,6 +390,27 @@ private slots:
             end = Sun::at(window.date(moment.phase));
         }
         QVERIFY(engine.phase() < 0.1 && std::abs(std::remainder(last.longitude - end.longitude, 360.0)) < 0.1);
+    }
+
+    /// In a first download the loop waits for a field again and again. The globe does not go back to all night each time.
+    void theSunWaitsWithTheLoop() {
+        const QTemporaryDir folder;
+        const auto none = std::make_shared<FieldStore>(Species::Dust, folder.filePath("none"));
+        Engine engine({filled(Species::Salt, folder.path()), none});
+        engine.daylight = Daylight::Shown;
+        engine.seek(0.4);
+        QVERIFY(engine.advance(0).sun);
+        engine.setShow(Show::Dust);
+        Moment last = engine.advance(1.0 / 60);
+        std::optional<Sun> first;
+        for (int i = 2; i <= 180; ++i) {
+            const Moment moment = engine.advance(i / 60.0);
+            QVERIFY2(moment.sun && last.sun, qPrintable(QString("frame %1").arg(i)));
+            QVERIFY(std::abs(std::remainder(moment.sun->longitude - last.sun->longitude, 360.0)) < 6);
+            if (moment.isWaiting && !first) first = moment.sun;
+            last = moment;
+        }
+        QVERIFY(first && last.isWaiting && !last.label && std::abs(std::remainder(last.sun->longitude - first->longitude, 360.0)) < 1);
     }
 
     // Two layers

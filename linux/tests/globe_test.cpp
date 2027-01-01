@@ -257,6 +257,41 @@ private slots:
         }
     }
 
+    // The meridians meet at the poles and a pixel there spans many. There is only sea at one and land at the other, so no shore is drawn:
+    // within 20 logical pixels of a pole the picture with the map of the land is the picture without one.
+    void noShoreAtThePoles() {
+        const GlobePictures pictures = GlobePictures::read(GlobePictures::width(2400), true, true);
+        for (auto &still : stills) {
+            if (!still) continue;
+            GlobeRenderer mapped(still->rhi.get()), bare(still->rhi.get());
+            mapped.setLand(pictures.land, pictures.landSize);
+            for (GlobeRenderer *renderer : {&mapped, &bare}) renderer->setLights(pictures.lights);
+            for (SaltLayer kind : {SALT_LAYER_ALL_AEROSOLS, SALT_LAYER_SEA_SALT}) for (Tilt tilt : {Tilt::Arctic, Tilt::Antarctic})
+                for (const auto &[scale, longitude] : {std::pair{1, 0.0}, {1, 77.0}, {2, 0.0}, {2, 45.0}, {2, 163.3}}) {
+                    const auto s = screen({1200, 1200}, scale, {600, 600}, 520, Look{Theme::Night, Palette::ByLayer, Globe::Lights, tilt});
+                    GlobeFrame f = GlobeFrame::of(s);
+                    f.first.kind = kind;
+                    f.first.a = f.first.b = halves(SALT_CELLS, [&](int) { return salt_layer_top(kind); });
+                    f.first.idA = f.first.idB = 30 + kind;
+                    f.saltOpacity = 1;
+                    f.longitude = float(longitude);
+                    const QImage with = still->draw(mapped, f), without = still->draw(bare, f);
+                    // Where the pole stands, as the shader's onScreen in borders.vert puts it.
+                    const double north = tilt == Tilt::Arctic ? 1 : -1, l = s.look.latitude() * M_PI / 180;
+                    const double y = north * std::cos(l), z = north * std::sin(l);
+                    const QPoint pole(600 * scale, int((600 - 520 * y * std::sqrt(35.0) / (6 - z)) * scale));
+                    int most = 0;
+                    for (int dy = -20 * scale; dy <= 20 * scale; ++dy) for (int dx = -20 * scale; dx <= 20 * scale; ++dx) {
+                        const QRgb p = with.pixel(pole + QPoint(dx, dy)), q = without.pixel(pole + QPoint(dx, dy));
+                        most = std::max({most, std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q))});
+                    }
+                    QVERIFY2(most <= 2, qPrintable(QString("layer %1, pole %2, longitude %3, scale %4: %5").arg(kind).arg(north).arg(longitude).arg(scale).arg(most)));
+                    // The map is read: its coasts show elsewhere.
+                    QVERIFY(with != without);
+                }
+        }
+    }
+
     // At a field's own time the picture does not depend on the next field or on the movement.
     void fieldIsExact() {
         const auto s = screen({300, 300}, 1, {150, 150}, 130, Look{Theme::Night, Palette::ByLayer, Globe::Dark, Tilt::South});

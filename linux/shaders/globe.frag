@@ -297,7 +297,12 @@ void main() {
 #if !DAY && !IS_DRAWN
         // Only under color, and nearly whole from where that starts to hide the land. About two pixels wide on a 1200-pixel globe.
         float width = max(radius * 0.0016, 0.8);
-        float coast = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(uv, dx, dy));
+        // Meridians meet at the poles, where a pixel spans so many of them that the map would be read at a size that mixes in land or sea
+        // a long way off. Past 86 degrees there is no shore, only sea in the north and land in the south, so there it is read closer.
+        // Squared by hand: at the pole itself the cosine can round below zero, which pow leaves undefined.
+        float share = min(cos(lat) / 0.069756, 1.0);
+        vec2 nearPole = vec2(share * share, 1.0);
+        float coast = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(uv, dx * nearPole, dy * nearPole));
         surface *= 1.0 - 0.88 * (1.0 - exp(-40.0 * cover * cover)) * coast * smoothstep(0.1, 0.4, facing);
 #endif
     }

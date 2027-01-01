@@ -90,8 +90,10 @@ private slots:
         QVERIFY(run("theme night").ok && run("daylight shown").ok && now() == "shown" && Settings().daylight == Daylight::Shown);
         QCOMPARE(run("speed fast").text, "");
         QCOMPARE(run("daylight shown").text, "Not drawn at the Fast speed");
-        // Paused, the time shown stands still, and its sun is drawn at any speed.
-        QVERIFY(run("pause").ok && run("daylight shown").text.isEmpty() && run("resume").ok);
+        // A pause at the Fast speed does not turn the day on.
+        QVERIFY(run("pause").ok);
+        QCOMPARE(run("daylight shown").text, "Not drawn at the Fast speed");
+        QVERIFY(run("resume").ok);
         QVERIFY(run("daylight now").text.isEmpty() && now() == "now");
         QVERIFY(run("theme day").ok && run("daylight now").text.contains("Day theme"));
         QVERIFY(!run("daylight noon").ok && !run("daylight").ok && !run("daylight now please").ok && now() == "now");

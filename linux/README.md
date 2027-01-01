@@ -97,7 +97,7 @@ Every place is shown at night unless you turn this on, as in [the Mac app](../RE
 | `daylight shown` | lights the side of the Earth where the sun is up at the time on screen |
 | `daylight now` | lights the side where it is up at this moment, whatever day the data is from, also while paused |
 
-City lights show on the night side only, and the blue air around the globe is bright where it is day and nearly gone where it is night. The app works out the sun's place from the date and time and downloads nothing for it. `daylight shown` is not drawn at the Fast speed or with reduced motion, and the command says so. The Day theme is sunlit all round, so there neither changes anything. In the Omarchy menu, Day and Night is under On the Globe. The choice is kept as `daylight` in `settings.conf`, and `status --json` tells it.
+City lights show on the night side only, and the blue air around the globe is bright where it is day and nearly gone where it is night. The app works out the sun's place from the date and time and downloads nothing for it. `daylight shown` is not drawn at the Fast speed, paused or not, or with reduced motion, and the command says so. While the loop waits for a field the sun waits too. The Day theme is sunlit all round, so there neither changes anything. In the Omarchy menu, Day and Night is under On the Globe. The choice is kept as `daylight` in `settings.conf`, and `status --json` tells it.
 
 To draw a still without a desktop, which needs Vulkan, if only in software:
 
