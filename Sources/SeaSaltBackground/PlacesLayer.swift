@@ -11,6 +11,9 @@ struct Place {
         (point, isSouth) = (NaturalEvent.point(latitude: latitude, longitude: longitude), latitude < 0)
     }
 
+    /// The same city, home or not.
+    func isSame(_ other: Place?) -> Bool { name == other?.name && point == other?.point }
+
     /// Mostly capitals, spread so that every side of the globe has some. Where two come close, the first one stays.
     /// Places are from Natural Earth's populated places, 1:10 million.
     static let all = [
@@ -78,6 +81,8 @@ final class PlacesLayer: CALayer {
     private let isCrowded: Bool
     private var fades: [(value: Double, isOn: Bool, box: CGRect)], last: Double?
     private static let fadeTime = 0.35
+    /// Seconds after a visit in which names still take their time.
+    private var settling = 0.0
 
     /// A person's own cities come first, so a name too close to one gives way.
     init(pixelsPerPoint: CGFloat, look: Style = Style(), own: [Place] = [], cities: CityDensity = .standard) {
@@ -112,19 +117,32 @@ final class PlacesLayer: CALayer {
         radius = layout.radius / layout.zoom
     }
 
+    private func visited(_ view: Flight.View?) -> Int? { view.flatMap { view in view.isLeaving ? nil : marks.firstIndex { $0.place.isSame(view.place) } } }
+
+    /// Where the city visited has its name, in the middle of the globe, from shortly before it gets there.
+    func kept(for view: Flight.View?) -> CGRect? {
+        guard !isHidden, let view, view.showsPlace, let i = visited(view) else { return nil }
+        let place = marks[i].place, art = place.isHome ? homeArt : art, width = art.width(place.name), reach = art.dotRadius + 3
+        return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - art.height : center.y - 8, width: width, height: reach + art.height + 8)
+    }
+
     /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
     /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
-    func update(longitude: Double, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
+    /// During a visit names take turns as in a crowded list, and the city visited comes first.
+    func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(look.tilt.latitude))
+        let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: view?.zoom ?? 1)
         var held = events.map { (box: $0.box.union(CGRect(x: $0.anchor.x - 8, y: $0.anchor.y - 8, width: 16, height: 16)), strength: $0.opacity) }
         shown.removeAll(keepingCapacity: true)
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, step = passed < 0 || passed > 1 ? 1 : passed / Self.fadeTime
         last = time
-        for (i, (place, dot, text)) in marks.enumerated() {
+        settling = view != nil ? 1 : max(settling - passed, 0)
+        let takesTurns = isCrowded || view != nil, first = visited(view)
+        for n in marks.indices {
+            let i = first.map { n == 0 ? $0 : n <= $0 ? n - 1 : n } ?? n, (place, dot, text) = marks[i]
             guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null)); continue }
             let art = place.isHome ? homeArt : art, width = art.width(place.name), reach = art.dotRadius + 3
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
@@ -133,10 +151,10 @@ final class PlacesLayer: CALayer {
             let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
             let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
-            if isCrowded {
+            if takesTurns {
                 // A name needs more room to come than to stay, so it does not come and go at the edge of another.
                 let room: CGFloat = fades[i].isOn ? 6 : 12
-                fades[i].isOn = strength > 0 && !held.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
+                fades[i].isOn = strength > 0 && (view?.isMoving != true || i == first && view!.showsPlace) && !held.contains { $0.strength > 0 && whole.insetBy(dx: -room, dy: -room).intersects($0.box) }
                 fades[i].box = whole
                 // It waits for a name that is leaving the same spot.
                 let waits = step < 1 && fades[i].value < 1 && fades.indices.contains { $0 != i && fades[$0].value > 0 && fades[$0].box.intersects(whole) }
@@ -147,6 +165,10 @@ final class PlacesLayer: CALayer {
                 let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
+            if !takesTurns {
+                if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step) }
+                fades[i] = (max(strength, 0), strength > 0, whole)
+            }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }
             guard !hidden else { continue }
@@ -155,7 +177,7 @@ final class PlacesLayer: CALayer {
                 text.contents = picture
                 text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
             }
-            if !isCrowded { held.append((whole, strength)) }
+            if !takesTurns { held.append((whole, strength)) }
             shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: strength))
             (dot.opacity, text.opacity) = (Float(strength), Float(strength))
             dot.position = anchor

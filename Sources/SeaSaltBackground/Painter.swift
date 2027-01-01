@@ -91,7 +91,8 @@ final class Painter {
         f.centerY = Float((height - (layout.center.y - origin.y)) * scale)
         f.radius = Float(layout.radius * scale)
         f.centerLongitude = Float(moment.longitude.truncatingRemainder(dividingBy: 360))
-        f.centerLatitude = style.tilt.latitude
+        f.centerLatitude = moment.view.map { Float($0.latitude(from: style.tilt)) } ?? style.tilt.latitude
+        f.zoom = Float(moment.view?.zoom ?? 1)
         f.style = style.core(layers: second == nil ? 1 : 2)
         f.globe = style.globe.core
         f.page = style.theme.page

@@ -9,6 +9,8 @@ final class Engine {
         var window: FieldWindow?
         var label: String?
         var longitude: Double
+        /// During a visit to a city. The longitude is then that of the visit.
+        var view: Flight.View?
         var saltOpacity: Double
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
         var path: Path?
@@ -49,6 +51,11 @@ final class Engine {
     /// The analysis from its first field to its last, and one turn of the globe.
     var secondsPerTurn: Double { secondsPerDay * Double((FieldWindow.count - 1) * ModelStep.seconds) / 86_400 }
     var paused = false
+    var flight: Flight?
+    /// For Reduce Motion: a fade in place of a flight.
+    var cutsFlights = false
+    /// Nothing changes until something is chosen.
+    var isStill: Bool { paused && flight == nil }
     /// Off keeps the globe still while the data goes on.
     var turnsGlobe = true
     /// About what is on screen.
@@ -369,12 +376,18 @@ final class Engine {
         // While paused there is one picture and no later frame to finish a fade.
         opacity = paused ? target : opacity + (target - opacity) * (1 - exp(-max(elapsed, 0) * (wanted == nil ? 2.5 : 8)))
 
+        var longitude = -150 - 360 * (phase * span + turned)
+        if flight != nil {
+            longitude = flight!.advance(by: elapsed, longitude: longitude)
+            if flight!.isOver { flight = flight!.next.map { Flight(to: $0, isCut: cutsFlights) } }
+        }
+
         // The last field is 30 days or more from the first, so fade between them instead of blending them.
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
         return Moment(species: species, phase: phase, window: window,
                       label: isWaiting ? nil : window?.shown(at: phase).step.label,
-                      longitude: -150 - 360 * (phase * span + turned),
+                      longitude: longitude, view: flight?.view,
                       saltOpacity: opacity * loopFade * loopFade * (3 - 2 * loopFade),
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,

@@ -184,6 +184,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nonisolated static func turnsGlobe(chosen: Bool?, reduceMotion: Bool) -> Bool { chosen ?? !reduceMotion }
 
     @objc private func matchReduceMotion() {
+        engine.cutsFlights = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         engine.turnsGlobe = Self.turnsGlobe(chosen: settings.object(forKey: "turnsGlobe") as? Bool, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
@@ -322,12 +323,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func removeCity(_ item: NSMenuItem) {
         var own = Place.own(in: settings)
         guard own.indices.contains(item.tag) else { return }
+        if own[item.tag].isSame(engine.destination) { flyBack() }
         own.remove(at: item.tag)
         // Without any, Only Yours would leave the globe with no names and no way to see why.
         if own.isEmpty, cities == .own { settings.set(CityDensity.standard.rawValue, forKey: "cities") }
         Place.save(own, in: settings)
         build()
     }
+
+    /// To the city with that place in the list, or back if the globe is there or on its way.
+    @objc func flyToCity(_ item: NSMenuItem) {
+        let own = Place.own(in: settings)
+        guard own.indices.contains(item.tag) else { return }
+        engine.fly(to: own[item.tag])
+        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+    }
+    @objc func flyBack() { engine.flyBack() }
 
     @objc func toggleEvents() {
         settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
