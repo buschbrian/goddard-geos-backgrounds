@@ -4,8 +4,8 @@ import Foundation
 struct Flight {
     /// Seconds each way, and there. With Reduce Motion the globe fades out and in again at the other place instead.
     static let way = 4.0, stay = 20.0, cut = 1.0
-    /// A texel of Black Marble then covers about five pixels, on any screen up to 2600 pixels high. Closer, the lights turn to blots.
-    static let closest = 4.5
+    /// A texel of Black Marble then covers about four pixels, on any screen up to 2600 pixels high. Closer, the lights turn to blots.
+    static let closest = 3.5
 
     /// What the globe, the borders and the names are drawn with, beside the longitude.
     struct View {

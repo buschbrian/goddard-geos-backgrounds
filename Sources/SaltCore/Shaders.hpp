@@ -214,6 +214,10 @@ fragment float4 globe(Varying in [[stage_in]],
         texel = mix(bright * half3(0.55h, 0.95h, 1.90h), texel, max(lit, 0.08h));
         lights += 0.25h * (texel * mix(1.5h, 1.9h, lit) + half3(0.0008h, 0.0020h, 0.0056h));
     }
+#if CLOSE
+    // A large city fills many pixels here and would be one white patch, so its brightest parts are eased to keep their shape.
+    lights /= 1.0h + max3(lights.r, lights.g, lights.b) * half(1.0 - 1.0 / u.zoom);
+#endif
     float3 surface = float3(lights) * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
 
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
