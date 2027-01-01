@@ -39,23 +39,39 @@ constexpr double fine = 16;
 
 QString u(const char *s) { return QString::fromUtf8(s); }
 
-QFont face(int size, QFont::Weight weight) {
+QFont face(int size, QFont::Weight weight, bool isNumber = false) {
     QFont f(QStringLiteral("Inter"));
+    // As the Mac's typeface does, large words take the cut made for them, which is a little narrower.
+    if (size >= 28) f.setFamilies({QStringLiteral("Inter Display"), QStringLiteral("Inter")});
     f.setStyleHint(QFont::SansSerif);
     f.setPixelSize(int(size * fine));
     f.setWeight(weight);
     f.setHintingPreference(QFont::PreferNoHinting);
     // Digits of one width, so that a changing number does not jump.
-    f.setFeature(QFont::Tag("tnum"), 1);
+    if (isNumber) f.setFeature(QFont::Tag("tnum"), 1);
     return f;
+}
+
+/// Adds the line's outline, if asked, and returns its width. Only the digits are set that way: Inter would also widen
+/// hyphens and signs, which the Mac's digits of one width leave alone.
+double setLine(const QString &text, int size, QFont::Weight weight, QPainterPath *path) {
+    double x = 0;
+    for (qsizetype from = 0, to = 0; from < text.size(); from = to) {
+        const bool isNumber = text[from].isDigit();
+        while (to < text.size() && text[to].isDigit() == isNumber) ++to;
+        const QString run = text.mid(from, to - from);
+        const QFont font = face(size, weight, isNumber);
+        if (path) path->addText(x, 0, font, run);
+        x += QFontMetricsF(font).horizontalAdvance(run);
+    }
+    return x;
 }
 
 /// Breaks a text between words so that each line fits.
 QStringList broken(const QString &text, const Piece *like, double width) {
-    const QFontMetricsF metrics(face(like->size, like->weight));
     QStringList lines;
     for (const QString &word : text.split(u(" "), Qt::SkipEmptyParts)) {
-        if (!lines.isEmpty() && metrics.horizontalAdvance(lines.last() + u(" ") + word) <= width * fine) lines.last() += u(" ") + word;
+        if (!lines.isEmpty() && setLine(lines.last() + u(" ") + word, like->size, like->weight, nullptr) <= width * fine) lines.last() += u(" ") + word;
         else lines << word;
     }
     return lines;
@@ -138,6 +154,19 @@ void rounded(QImage &image, double radius, double pixel, const QColor &border, c
     p.drawRoundedRect(all.adjusted(pixel / 2, pixel / 2, -pixel / 2, -pixel / 2), radius - pixel / 2, radius - pixel / 2);
 }
 
+/// Dashes from a little past the mark.
+QImage dashes(QImage image, double width, double k, const QColor &color) {
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(k, k);
+    QPen pen(color, 2, Qt::CustomDashLine, Qt::FlatCap);
+    pen.setDashPattern({2, 1.5});
+    p.setPen(pen);
+    if (width > 3) p.drawLine(QPointF(3, 1), QPointF(width, 1));
+    p.end();
+    return image;
+}
+
 QString number(float value) { return QString::asprintf("%g", value); }
 QString earthCredit(const Look &look) { return u(look.showsLights() ? "Lights" : "Land"); }
 }
@@ -188,7 +217,7 @@ Panels::Panels(const Look &chosen) : look(chosen) {
     center = text(G::Data, u("NASA Goddard Space Flight Center"));
     const char *names[] = {"Collection", "Variable", "Units", "Grid", "Cadence", "Window"};
     for (int i = 0; i < 6; ++i) facts[i] = {text(G::Data, u(names[i])), text(G::Data)};
-    say(facts[3].second, u("0.3125° × 0.25°  (1152 × 721)"));
+    facts[3].second->text = u("0.3125° × 0.25°  (1152 × 721)");
     more = text(G::Data);
     method = {heads(G::Data, "HOW IT IS MADE"), nullptr, nullptr, nullptr};
     for (int i = 1; i < 4; ++i) method[i] = text(G::Data);
@@ -270,7 +299,7 @@ void Panels::settle(Piece *p, bool redraw) {
     }
     if (redraw || p->image.isNull()) {
         QPainterPath path;
-        path.addText(0, 0, face(p->size, p->weight), p->text);
+        setLine(p->text, p->size, p->weight, &path);
         const QRectF bounds = path.boundingRect();
         p->glyphs = QRectF(bounds.topLeft() / fine, bounds.size() / fine);
         const QRect pixels = QRectF(p->glyphs.topLeft() * k, p->glyphs.size() * k).toAlignedRect().adjusted(-1, -1, 1, 1);
@@ -347,7 +376,6 @@ bool Panels::update(const ScreenState &state, const Statistics &statistics) {
         arranged = layers;
         show(layers);
         showLabels(moment.top);
-        if (rebuilt) place();
         arrange(int(layers.size()));
         placeLabels();
     }
@@ -426,7 +454,7 @@ void Panels::arrange(int count) {
     hide(rightRule, !hasNumbers || isLarge);
     ruled(rightRule, stats, line);
     hide(computed, !hasNumbers || !isLarge);
-    put(computed, stats, width, upper(line + 1) - 8, E::Right);
+    put(computed, stats, width, upper(line + 1) + 8, E::Right);
     for (int i = 0; i < 4; ++i) {
         put(method[i], how, isLarge ? 0 : width, Layout::lowerLine(i), isLarge ? E::Left : E::Right);
         hide(method[i], !layout->method);
@@ -776,19 +804,6 @@ void Panels::placeLabels() {
     }
     written.reset();
     drawnTo.reset();
-}
-
-/// Dashes from a little past the mark.
-static QImage dashes(QImage image, double width, double k, const QColor &color) {
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(k, k);
-    QPen pen(color, 2, Qt::CustomDashLine, Qt::FlatCap);
-    pen.setDashPattern({2, 1.5});
-    p.setPen(pen);
-    if (width > 3) p.drawLine(QPointF(3, 1), QPointF(width, 1));
-    p.end();
-    return image;
 }
 
 /// Solid for the analysis, dashed for the forecast.

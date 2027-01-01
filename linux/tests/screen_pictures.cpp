@@ -14,6 +14,47 @@ const QString reference = qEnvironmentVariable("GEOS_REF", "/ref");
 class PictureTest : public QObject {
     Q_OBJECT
 private slots:
+    /// A screen that has changed looks as one made for that moment would.
+    void aChangedItemIsDrawnAgain() {
+        if (!QDir(reference + "/data").exists()) QSKIP("No reference fields");
+        Engine engine({std::make_shared<FieldStore>(Species::Salt, reference + "/data/fields")}, Show::Salt);
+        const QSizeF size(1440, 900);
+        ScreenState state;
+        state.engine = &engine;
+        state.size = size;
+        state.free = QRectF(QPointF(), size);
+        const auto at = [&](double phase, bool panels) {
+            engine.seek(phase);
+            state.moment = engine.advance(0);
+            state.showsPanels = panels;
+            engine.statistics(Species::Salt).computeNow(*engine.window());
+        };
+        QQuickWindow window;
+        window.setColor(state.look.pageColor());
+        window.resize(size.toSize());
+        PanelsItem item(window.contentItem());
+        item.setSize(size);
+        at(0.3, true);
+        item.setState(state);
+        window.show();
+        const QImage before = window.grabWindow();
+        at(0.3, false);
+        item.setState(state);
+        const QImage hidden = window.grabWindow();
+        QImage page(hidden.size(), hidden.format());
+        page.fill(state.look.pageColor());
+        QCOMPARE(hidden, page);
+        at(0.7, true);
+        item.setState(state);
+        const QImage after = window.grabWindow();
+        QVERIFY(after != before);
+        PanelsItem fresh(window.contentItem());
+        fresh.setSize(size);
+        fresh.setState(state);
+        item.setVisible(false);
+        QCOMPARE(window.grabWindow(), after);
+    }
+
     void pictures_data() {
         QTest::addColumn<QSizeF>("size");
         QTest::addColumn<double>("scale");

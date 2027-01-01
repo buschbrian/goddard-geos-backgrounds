@@ -70,7 +70,8 @@ Layout::Layout(QSizeF, QRectF free) {
     if (best) {
         data = c.data;
         statistics = c.statistics;
-        sources = flanks ? QRectF(c.timeline.topLeft(), c.sources.size()) : c.sources;
+        // In place of the timeline, standing on the same line.
+        sources = flanks ? QRectF(QPointF(c.timeline.left(), c.timeline.bottom() - c.sources.height()), c.sources.size()) : c.sources;
         method = flanks ? sources->translated(0, -106) : c.method;
         // Its heading is level with the heading across the globe. The lines reach down to the timeline.
         if (flanks) chart = QRectF(QPointF(c.scale.left(), method->top()), method->size());

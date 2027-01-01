@@ -8,6 +8,7 @@
 #include <QImage>
 #include <array>
 #include <deque>
+#include <functional>
 
 class StatsCache;
 
@@ -95,7 +96,6 @@ private:
     std::optional<std::vector<std::pair<int, int>>> drawnLoaded;
     bool changed = false;
 
-    void place();
     void arrange(int species);
     void show(const std::vector<Species> &);
     void showLabels(std::optional<float> sharedTop);
