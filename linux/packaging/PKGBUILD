@@ -12,6 +12,7 @@ optdepends=(
   'inter-font: the typeface it is designed with'
   'upower: fewer frames on battery'
   'power-profiles-daemon: fewer frames in the power-saver profile'
+  'networkmanager: no downloads on a metered network'
   'jq: the Omarchy plugin'
   'perl: the Omarchy plugin'
 )
