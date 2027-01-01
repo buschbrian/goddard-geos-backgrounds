@@ -96,15 +96,16 @@ static float saltDepth(texture2d<half> a, texture2d<half> b, texture2d<float> mo
     float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
+    // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
+    // Movement hardly changes over one pixel, so it is read once for all its taps.
+    float2 at = (float2((cell.x - 0.5) * 0.5, (cell.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
+    float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
+    float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
+    float2 moved = whole * full + leave * (last + full) + reach * (full + next);
+    // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+    float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
     for (int i = 0; i < taps; ++i) {
         float2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
-        // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
-        float2 at = (float2((c.x - 0.5) * 0.5, (c.y - 0.5) * 0.5) + 0.5) / float2(576.0, 361.0);
-        float2 full = hasMotion * motion.sample(ms, at, level(0)).rg;
-        float2 last = hasMotion * before.sample(ms, at, level(0)).rg, next = hasMotion * after.sample(ms, at, level(0)).rg;
-        float2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
-        float2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
         float2 from = c - moved, to = c + remain;
         sum += kScale == 1 || kIsLogarithmic
             ? mix(sampleField<float>(a, from, contrast, u.scaleBottom), sampleField<float>(b, to, contrast, u.scaleBottom), blend)

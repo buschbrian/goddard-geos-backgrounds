@@ -123,12 +123,18 @@ struct SaltRenderer {
         return NS::TransferPtr(device->newTexture(d));
     }
 
+    /// In the GPU's own compressed form, which a shared texture cannot have. Colors may lose a little where the GPU knows how to halve their memory.
     NS::SharedPtr<MTL::Texture> makeMipmapped(MTL::PixelFormat format, uint32_t w, uint32_t h, const uint8_t *data, size_t bytesPerTexel) {
-        auto texture = makeTexture(format, w, h, true, MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
-        if (!texture) return texture;
-        texture->replaceRegion(MTL::Region(0, 0, w, h), 0, data, w * bytesPerTexel);
+        auto *d = MTL::TextureDescriptor::texture2DDescriptor(format, w, h, true);
+        d->setStorageMode(MTL::StorageModePrivate);
+        d->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+        if (bytesPerTexel == 4 && device->supportsFamily(MTL::GPUFamilyApple8)) d->setCompressionType(MTL::TextureCompressionTypeLossy);
+        auto texture = NS::TransferPtr(device->newTexture(d));
+        auto from = NS::TransferPtr(device->newBuffer(data, size_t(w) * h * bytesPerTexel, MTL::ResourceStorageModeShared));
+        if (!texture || !from) return {};
         auto *buffer = queue->commandBuffer();
         auto *blit = buffer->blitCommandEncoder();
+        blit->copyFromBuffer(from.get(), 0, w * bytesPerTexel, size_t(w) * h * bytesPerTexel, MTL::Size(w, h, 1), texture.get(), 0, 0, MTL::Origin(0, 0, 0));
         blit->generateMipmaps(texture.get());
         blit->endEncoding();
         buffer->commit();

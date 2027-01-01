@@ -14,7 +14,7 @@ import struct
 import sys
 
 UNIT = 180       # to the degree, so that 180 degrees fits an int16
-SMALLEST = 100   # km², about two pixels across on the whole globe: smaller islands and lakes are left out
+ISLAND, LAKE = 300, 1000   # km²: smaller ones are left out, or they pepper the whole globe
 BREAK = struct.pack("<hh", -32768, -32768)
 
 
@@ -29,8 +29,8 @@ def size(ring):
     return abs(signed(flat)) / 2 * (40030 / 360) ** 2
 
 
-def rings(path, sign):
-    """The rings of a file, each turned so that its outside counts as sign and a hole as its opposite."""
+def rings(path, sign, smallest):
+    """The rings of a file, each turned so that its outside counts as sign and a hole as its opposite. Those under so many km² are left out."""
     with open(path, encoding="utf-8") as file:
         features = json.load(file)["features"]
     for feature in features:
@@ -38,7 +38,7 @@ def rings(path, sign):
         for polygon in [shape["coordinates"]] if shape["type"] == "Polygon" else shape["coordinates"]:
             for i, ring in enumerate(polygon):
                 ring = [p[:2] for p in ring]
-                if size(ring) < SMALLEST:
+                if size(ring) < smallest:
                     if i == 0:
                         break
                     continue
@@ -48,7 +48,7 @@ def rings(path, sign):
 
 def main(land, lakes, target):
     out, kept = BREAK, 0
-    for ring in [*rings(land, 1), *rings(lakes, -1)]:
+    for ring in [*rings(land, 1, ISLAND), *rings(lakes, -1, LAKE)]:
         points = [(round(x * UNIT), round(y * UNIT)) for x, y in ring]
         points = [p for i, p in enumerate(points) if i == 0 or p != points[i - 1]]
         if len(points) > 3:

@@ -1973,7 +1973,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let full = painter.device.currentAllocatedSize
         #expect(picture(plain) != before)
         #expect(!painter.hasLights)
-        #expect(painter.device.currentAllocatedSize < full - 30_000_000, "\(full) to \(painter.device.currentAllocatedSize)")
+        #expect(painter.device.currentAllocatedSize < full - 15_000_000, "\(full) to \(painter.device.currentAllocatedSize)")
         async let first = painter.prepareLights(), second = painter.prepareLights()
         #expect(await (first, second) == (true, true))
         #expect(picture(lit) == before)
