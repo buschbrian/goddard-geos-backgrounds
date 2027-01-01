@@ -23,7 +23,7 @@ std::optional<Freshness::Words> Freshness::summary(const std::vector<Freshness> 
     for (const Freshness &f : all) if (f.checked && (!checked || *f.checked < *checked)) checked = f.checked;
     QStringList times;
     if (checked) times += u"Checked at "_s + clock(*checked);
-    if (oldest.next) times += u"next check at "_s + clock(*oldest.next);
+    if (oldest.next) times += (checked ? u"next check at "_s : u"Next check at "_s) + clock(*oldest.next);
     return Words{u"Data: "_s + oldest.state, times.isEmpty() ? u"Checking now"_s : times.join(u", "_s)};
 }
 

@@ -78,6 +78,16 @@ until_true '[[ $(status ".screens | length") == 1 ]]' || fail "a removed output 
 before=$(status '.screens[0].frames')
 until_true '(( $(status ".screens[0].frames") > before + 5 ))' || fail "the first screen stopped"
 pass "an output came and went"
+# Gone again before anything was drawn for it, several times over. sway numbers its outputs on from the last.
+for n in 3 4 5 6 7 8; do swaymsg -q "create_output; output HEADLESS-$n unplug"; pause 0.02; done
+pause 1
+[[ $(status '[.screens[].name] | join(" ")') == HEADLESS-1 ]] || fail "a screen that came and went at once left a background behind"
+for n in 9 10 11 12; do swaymsg -q create_output; pause 0.03; swaymsg -q output HEADLESS-$n unplug; pause 0.03; done
+pause 1
+[[ $(status '[.screens[].name] | join(" ")') == HEADLESS-1 ]] || fail "a screen that came and went quickly left a background behind"
+pass "outputs that flicker leave one background each"
+if geos margins 600 1000 600 1000 2>"$work/margins.log"; then fail "bars wider than half the screen must be refused"; fi
+grep -q "no room" "$work/margins.log" || fail "the refusal must say why"
 swaymsg -q output HEADLESS-1 disable
 until_true '[[ $(status ".screens | length") == 0 ]]' || fail "screens without an output"
 until_true '[[ $(tail -n 1 "$work/watch.log") == gone ]]' || fail "with no screen it still says that it draws"

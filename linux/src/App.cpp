@@ -88,7 +88,10 @@ void App::start() {
 
 void App::showScreens() {
     for (Species s : engine.layers()) if (engine[s].motions.isPreparing()) return QTimer::singleShot(20, this, &App::showScreens);
-    connect(qGuiApp, &QGuiApplication::screenAdded, this, &App::add);
+    // A new screen has to stay a moment: taking down a window that was only just made has crashed inside Qt.
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *screen) {
+        QTimer::singleShot(200, this, [this, screen = QPointer(screen)] { if (screen && qGuiApp->screens().contains(screen)) add(screen); });
+    });
     for (QScreen *screen : qGuiApp->screens()) add(screen);
 }
 
@@ -188,6 +191,13 @@ Reply App::run(const QStringList &words) {
         return done([&] { settings.show = show; engine.setShow(show); updater.checkNow(); });
     };
 
+    // A word too many may be a mistake in what matters, so nothing is done.
+    static const QHash<QString, int> most{{"layer", 2}, {"next", 1}, {"layers", 1}, {"theme", 2}, {"colors", 2}, {"globe", 2}, {"from", 2}, {"places", 2}, {"borders", 2}, {"panels", 2},
+        {"events", 2}, {"forecast", 2}, {"panel", 3}, {"swap", 3}, {"text", 2}, {"globe-size", 2}, {"cities", 2}, {"pause", 2}, {"resume", 1}, {"speed", 2}, {"turn", 2},
+        {"full-rate", 2}, {"first-day", 1}, {"newest-day", 1}, {"check", 1}, {"remove", 2}, {"status", 2}, {"quit", 1}};
+    const bool isLong = command == "home" ? value != "set" && words.size() > 2 : command == "city" ? (value == "list" && words.size() > 2) || (value == "remove" && words.size() > 3)
+        : most.contains(command) && words.size() > most.value(command);
+    if (isLong) return refused("too many words");
     if (command == "layer") {
         const auto show = chosen(show::all(), [](Show s) { return show::raw(s); }, value);
         return show ? choose(*show) : refused(list(show::all(), [](Show s) { return show::raw(s); }));
@@ -353,7 +363,11 @@ Reply App::run(const QStringList &words) {
         std::vector<int> sides;
         for (const auto &word : words.mid(1)) { bool ok; if (int n = word.toInt(&ok); ok && n >= 0) sides.push_back(n); }
         if (value != "auto" && (sides.size() != 4 || words.size() != 5)) return refused("top, right, bottom and left, or auto");
-        return done([&] { settings.margins = value == "auto" ? std::nullopt : std::optional(QMargins(sides[3], sides[0], sides[1], sides[2])); matchScreens(); });
+        const auto margins = value == "auto" ? std::nullopt : std::optional(QMargins(sides[3], sides[0], sides[1], sides[2]));
+        // No bar is wider than this, and on a screen that is there the globe keeps its room.
+        if (margins && (std::ranges::max(sides) > 1000 || std::ranges::any_of(wallpapers, [&](auto &w) { return !Wallpaper::leavesRoom(w->size(), *margins); })))
+            return refused("that leaves no room for the globe. Bars may take up to half of a screen");
+        return done([&] { settings.margins = margins; matchScreens(); });
     }
     if (command == "remove") {
         const auto layer = chosen(species::all(), species::raw, value);

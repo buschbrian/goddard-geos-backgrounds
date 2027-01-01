@@ -413,6 +413,45 @@ private slots:
         QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69\n"));
     }
 
+    void wordsTooManyAndBarsTooWideAreRefused() {
+        App app;
+        const auto run = [&](const QString &line) { return app.run(line.split(' ', Qt::SkipEmptyParts)); };
+        for (const char *line : {"layer dust extra", "quit now", "layers all", "theme day now", "home off now", "city list all", "check now", "pause on now"})
+            QVERIFY2(!run(line).ok && run(line).text.contains("too many words"), line);
+        QVERIFY(!run("margins 99999 99999 99999 99999").ok && !run("margins 0 0 0 1001").ok && run("margins 30 0 10 5").ok && run("margins auto").ok);
+        QVERIFY(Wallpaper::leavesRoom({1920, 1080}, QMargins(0, 30, 0, 50)) && !Wallpaper::leavesRoom({1920, 1080}, QMargins(1000, 600, 1000, 600))
+                && !Wallpaper::leavesRoom({1920, 1080}, QMargins(0, 600, 0, 0)));
+    }
+
+    /// Run as a person would, to see what it says.
+    static std::pair<int, QString> started(const QStringList &words, const QProcessEnvironment &environment) {
+        QProcess program;
+        program.setProcessEnvironment(environment);
+        program.start(PROGRAM, words);
+        if (!program.waitForFinished()) return {-1, {}};
+        return {program.exitCode(), QString::fromUtf8(program.readAllStandardError())};
+    }
+
+    void whatStopsItIsNamed() {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.remove("WAYLAND_DISPLAY");
+        const auto unset = started({}, environment);
+        QVERIFY2(unset.first == 1 && unset.second.contains("WAYLAND_DISPLAY is not set") && !unset.second.contains("layer-shell"), qPrintable(unset.second));
+        environment.insert("WAYLAND_DISPLAY", "wayland-9");
+        environment.insert("XDG_RUNTIME_DIR", home.filePath("nowhere"));
+        const auto bad = started({}, environment);
+        QVERIFY2(bad.first == 1 && bad.second.contains("XDG_RUNTIME_DIR") && !bad.second.contains("GNOME"), qPrintable(bad.second));
+    }
+
+    void aStillRefusesWhatItDoesNotKnow() {
+        const auto environment = QProcessEnvironment::systemEnvironment();
+        const QStringList still{"--snapshot", home.filePath("still.png"), "64x64@1"};
+        for (const QStringList &more : {QStringList{"5"}, QStringList{"nan"}, QStringList{"-0.1"}, QStringList{"0.5", "--bogus"}}) {
+            const auto [code, said] = started(still + more, environment);
+            QVERIFY2(code == 1 && said.contains("WIDTHxHEIGHT"), qPrintable(more.join(' ') + ": " + said));
+        }
+    }
+
     void thePackageCanRunItsChecks() {
         QFile file(SOURCE "/packaging/PKGBUILD");
         QVERIFY(file.open(QFile::ReadOnly));

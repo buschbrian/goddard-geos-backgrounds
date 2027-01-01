@@ -11,7 +11,7 @@
 static double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 Wallpaper::Wallpaper(QScreen *screen, Engine &engine, QObject *parent)
-    : QObject(parent), engine(engine), globe(new GlobeItem(window.contentItem())), places(new PlacesItem(window.contentItem())), panels(new PanelsItem(window.contentItem())) {
+    : QObject(parent), engine(engine), output(screen), globe(new GlobeItem(window.contentItem())), places(new PlacesItem(window.contentItem())), panels(new PanelsItem(window.contentItem())) {
     window.setScreen(screen);
     window.setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
     window.setTitle("Goddard GEOS Backgrounds");

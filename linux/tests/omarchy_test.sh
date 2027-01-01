@@ -43,7 +43,7 @@ setup() { bash "$source/setup" "$@" >"$work/setup.log" 2>&1; }
 count=$(grep -c '"appearance' "$source/menu.jsonc")
 setup on || fail "on, without a menu file"
 [[ $(entries "$menu" length) == "$count" && -L $HOME/.config/omarchy/plugins/goddard-geos-backgrounds && -e $ENABLED ]] || fail "on, without a menu file"
-setup off && [[ $(entries "$menu" length) == 0 && ! -e $HOME/.config/omarchy/plugins/goddard-geos-backgrounds && ! -e $ENABLED ]] || fail "off"
+setup off && [[ ! -e $menu && ! -e $HOME/.config/omarchy/plugins/goddard-geos-backgrounds && ! -e $ENABLED ]] || fail "off"
 try() {
   local own
   printf "$2" >"$menu"
@@ -56,9 +56,22 @@ try "one line" '{"a": {"label": "A"}}'
 try "no comma at the end" '// Mine {\n{\n  // "x": {"label": "{"},\n  "a": {"label": "A // b"}\n}\n'
 try "comma at the end" '{\n  "a": {"label": "A"},\n  "b": {"label": "B"},\n}'
 try "only comments inside" '{\n  // "a": {"label": "A"},\n}\n'
-for text in '{"a": ' '[]' '{"items": {"a": {"label": "A"}}}'; do
+# What a shell pattern would read as something else.
+try "brackets" '{"a": {"label": "A", "aliases": ["notes"]}}'
+try "brackets in a word" '{\n  "a": {"label": "Notes [old]"}\n}\n'
+try "a backslash" '{\n  "a": {"label": "A", "action": "echo \\"q\\""}\n}\n'
+# Without an object of its own, every byte is as before afterwards.
+for text in '' '\n\n' '// mine\n// too\n' '// no end of line'; do
+  try "no object: $text" "$text"
+done
+rm -f "$menu"
+setup on && setup on && [[ $(entries "$menu" length) == "$count" ]] && setup off && [[ ! -e $menu ]] || fail "no file before, none after"
+printf '// mine\n' >"$menu"
+setup on && sed -i 's|^  // <<< goddard-geos-backgrounds$|&\n  "z": {"label": "Z"}|' "$menu"
+setup off && [[ $(entries "$menu" length) == 1 ]] || fail "an entry added after ours must stay"
+for text in '{"a": ' '[]' '{"items": {"a": {"label": "A"}}}' $'\xef\xbb\xbf{\n  "a": {"label": "A"}\n}'; do
   printf '%s' "$text" >"$menu"
-  setup on && [[ $(<"$menu") == "$text" ]] && grep -q "left alone" "$work/setup.log" || fail "a file it cannot read must be left alone: $text"
+  setup on && [[ $(<"$menu") == "$text" ]] && grep -q "left alone" "$work/setup.log" && ! grep -q "^On\." "$work/setup.log" || fail "a file it cannot read must be left alone, and said: $text"
   setup off && [[ $(<"$menu") == "$text" ]] || fail "off changed a file it cannot read: $text"
 done
 mkdir "$work/dotfiles"
@@ -69,7 +82,7 @@ setup off
 # A section that is not whole, or holds something of a person's own, is not cut out.
 start='  // >>> goddard-geos-backgrounds: added by "goddard-geos-backgrounds omarchy on", taken out by "omarchy off"'
 untouched() { cp "$menu" "$work/own"; setup "$1" && cmp "$menu" "$work/own" && grep -q "left alone" "$work/setup.log"; }
-rm "$menu"
+rm -f "$menu"
 printf '{\n%s\n  "a": {"label": "A"}\n}\n' "$start" >"$menu"
 untouched on && untouched off || fail "a damaged section"
 printf '{\n  "a": {"label": "A"}\n}\n' >"$menu"

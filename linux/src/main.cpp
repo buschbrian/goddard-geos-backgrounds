@@ -1,6 +1,7 @@
 #include "App.h"
 #include "Snapshot.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QSocketNotifier>
 #include <csignal>
@@ -28,10 +29,18 @@ static int fail(const char *why) {
     return 1;
 }
 
+/// Why none answers.
+static QByteArray noDesktop() {
+    const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"), display = qgetenv("WAYLAND_DISPLAY");
+    if (!display.startsWith('/') && !QFileInfo(QFile::decodeName(runtime)).isDir()) return "XDG_RUNTIME_DIR does not name a folder, and the Wayland desktop is looked for there";
+    if (display.isEmpty()) return "WAYLAND_DISPLAY is not set, so there is no Wayland desktop here";
+    return "no Wayland desktop answers at WAYLAND_DISPLAY=" + display;
+}
+
 static int runApp(int count, char **words) {
     qputenv("QT_QPA_PLATFORM", "wayland");
     const auto shell = hasLayerShell();
-    if (!shell) return fail("no Wayland desktop answers");
+    if (!shell) return fail(noDesktop().constData());
     // A code of its own, on which the systemd unit does not try again.
     if (!*shell) return fail("this desktop has no wlr-layer-shell, which a background needs. Hyprland and sway have it, and GNOME does not"), 69;
     // The usual ways a session, a terminal or systemd ends a program. Before Qt starts any thread.

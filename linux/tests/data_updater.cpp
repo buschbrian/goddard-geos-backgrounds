@@ -426,6 +426,9 @@ private slots:
         QCOMPARE(words->title, u"Data: NASA's next fields are late"_s);
         QCOMPARE(words->times, u"Checked at 12:00, next check at 12:15"_s);
         QVERIFY(!Freshness::summary({}) && !Freshness::summary(unchecked));
+        // Before NASA has answered once, it follows the period after the title.
+        const auto unanswered = Freshness::summary({Freshness{step, 240, {}, noon, u"No internet connection. Trying again soon"_s}}, QTimeZone::UTC);
+        QCOMPARE(unanswered->times, u"Next check at 12:00"_s);
     }
 
     /// Salt and dust together, both empty: a field missing from one hides both, so the same times come first for each.

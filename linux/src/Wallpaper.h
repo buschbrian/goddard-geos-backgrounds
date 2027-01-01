@@ -34,11 +34,20 @@ public:
     void wake();
 
     bool isRunning() const;
-    QScreen *screen() const { return window.screen(); }
+    /// The one it was made for. Its window has moved elsewhere by the time that one is gone.
+    QScreen *screen() const { return output; }
     const ScreenFacts &facts() const { return now; }
     QSize size() const { return window.size(); }
+    /// Whether bars this wide leave the globe its room: they may take up to half of each side.
+    static bool leavesRoom(QSizeF size, const QMargins &bars) {
+        return bars.left() + qint64(bars.right()) <= size.width() / 2 && bars.top() + qint64(bars.bottom()) <= size.height() / 2;
+    }
     /// Not covered by bars.
-    QRectF free() const { return QRectF(QPointF(), window.size()).marginsRemoved(now.reserved.value_or(QMargins())); }
+    QRectF free() const {
+        const QRectF all(QPointF(), window.size());
+        const QMargins bars = now.reserved.value_or(QMargins());
+        return leavesRoom(all.size(), bars) ? all.marginsRemoved(bars) : all;
+    }
     double scale() const { return window.effectiveDevicePixelRatio(); }
     double frameRate() const { return rate; }
     quint64 frames() const { return drawn; }
@@ -59,6 +68,7 @@ private:
     double refresh() const;
 
     Engine &engine;
+    QScreen *const output;
     QQuickWindow window;
     GlobeItem *globe;
     PlacesItem *places;

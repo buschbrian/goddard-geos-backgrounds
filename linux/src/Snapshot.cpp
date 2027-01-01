@@ -78,7 +78,8 @@ static void draw(QStringList arguments) {
     const auto size = QRegularExpression(R"(^(\d+)x(\d+)@[\d.]+$)").match(arguments.value(1));
     bool isNumber = false;
     const double phase = arguments.value(2).toDouble(&isNumber);
-    if (arguments.size() < 3 || arguments.size() > 4 || !size.hasMatch() || !isNumber) throw std::runtime_error(usage);
+    const bool isUnknown = std::ranges::any_of(arguments, [](const QString &word) { return word.startsWith("--"); });
+    if (arguments.size() < 3 || arguments.size() > 4 || !size.hasMatch() || !isNumber || !(phase >= 0 && phase <= 1) || isUnknown) throw std::runtime_error(usage);
 
     std::vector<std::shared_ptr<FieldStore>> stores;
     for (Species s : show::species(show)) {
