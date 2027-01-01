@@ -23,12 +23,12 @@ QSGNode *PanelsItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     QSGNode *root = old;
     if (!root) {
         root = new QSGNode;
-        std::array<QSGNode *, 4> groups;
+        std::array<QSGNode *, Piece::GroupCount> groups;
         for (auto &group : groups) root->appendChildNode(group = new QSGOpacityNode);
         for (const Piece &p : pieces) groups[p.group]->appendChildNode(new PieceNode);
     }
-    std::array<QSGNode *, 4> next;
-    for (int i = 0; i < 4; ++i) {
+    std::array<QSGNode *, Piece::GroupCount> next;
+    for (int i = 0; i < Piece::GroupCount; ++i) {
         auto *group = static_cast<QSGOpacityNode *>(root->childAtIndex(i));
         group->setOpacity(content.opacity(Piece::Group(i)));
         next[i] = group->firstChild();
