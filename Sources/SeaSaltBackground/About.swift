@@ -48,6 +48,13 @@ enum About {
                 "A storm moves in a straight line between reports at most a day apart. A fire shows only on the day of its report, and not at the Fast speed, where a day is too short to read.",
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
+            ("Satellites", [
+                "Satellites are shown where they are now, by the real clock, not on the date of the globe. At the Normal speed of the loop they would circle it about twice a second. The words “Satellites now” and the time in UTC are always on screen with them.",
+                "They are satellites that NASA names, by name, series or constellation, among the sources of observations for GEOS-FP, in its list for version 5.43.0. The words under each name say what the model takes in from it or its series: infrared and microwave radiances for NOAA-20, NOAA-21 and MetOp-B, ozone profiles from NOAA-21, and for the six COSMIC-2 satellites how far radio signals bend on their way through the air, which is called radio occultation. NASA's [notice of the version after it](https://gmao.gsfc.nasa.gov/geos-system-news/aerosol-updates-in-the-geos-fp-upgrade-to-geos-5445/) adds aerosols from NOAA-20.",
+                "A satellite seen near something in a field does not mean that it observed it, or that the model used it there.",
+                "Positions are from [NASA's Satellite Situation Center](https://sscweb.gsfc.nasa.gov/), one a minute, asked for once a day and a day and a half ahead. The center [marks those ahead as predictive](https://sscweb.gsfc.nasa.gov/sscweb_data_provenance.html). Between two points the app places a satellite on the arc between them, and never past the end of NASA's list. Each is at its true height over the globe, with a trail of its last five minutes, and is hidden while it is behind the Earth.",
+                "Not every satellite the model uses is here. Geostationary satellites are left out, because at true scale they are too far from the globe to fit.",
+            ]),
             ("The globe", [
                 "City Lights is a fixed picture from 2016, so with it every place is shown at night all the time. There the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
                 "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",

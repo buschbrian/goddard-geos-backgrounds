@@ -222,7 +222,7 @@ private func blank(at file: URL) throws {
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
-    #expect(links.count == 5 && links.allSatisfy { $0.scheme == "https" && ($0.host()!.hasSuffix("nasa.gov") || $0.host() == "www.naturalearthdata.com") })
+    #expect(links.count == 8 && links.allSatisfy { $0.scheme == "https" && ($0.host()!.hasSuffix("nasa.gov") || $0.host() == "www.naturalearthdata.com") })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }

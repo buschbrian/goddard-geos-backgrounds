@@ -16,14 +16,23 @@ struct Sight {
         self.latitude = (cos(a), sin(a))
     }
 
-    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
-    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+    private func project(_ p: SIMD3<Double>) -> (point: CGPoint, z: Double) {
         let x = p.x * longitude.cos - p.z * longitude.sin, east = p.z * longitude.cos + p.x * longitude.sin
         let y = p.y * latitude.cos - east * latitude.sin, z = east * latitude.cos + p.y * latitude.sin
-        let edge = 1 / Self.distance
-        guard z > edge else { return nil }
         let k = radius * (Self.distance * Self.distance - 1).squareRoot() / (Self.distance - z)
-        return (CGPoint(x: center.x + x * k, y: center.y + y * k), (z - edge) / (1 - edge))
+        return (CGPoint(x: center.x + x * k, y: center.y + y * k), z)
+    }
+
+    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
+    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+        let edge = 1 / Self.distance, (point, z) = project(p)
+        return z > edge ? (point, (z - edge) / (1 - edge)) : nil
+    }
+
+    /// For a point above the ground. Beyond the globe's edge it shows only outside the globe's outline, by clear points. Nil behind the Earth.
+    func seeAbove(_ p: SIMD3<Double>) -> (point: CGPoint, clear: Double)? {
+        let (point, z) = project(p), clear = z > 1 / Self.distance ? .infinity : hypot(point.x - center.x, point.y - center.y) - radius
+        return clear > 0 ? (point, clear) : nil
     }
 }
 

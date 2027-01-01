@@ -31,6 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
     private let events = EventStore()
+    private let satellites = SatelliteStore()
     private var wallpapers: [Wallpaper] = []
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
@@ -101,6 +102,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.start()
         events.onChange = { [weak self] in self?.showEvents() }
         events.run(settings.bool(forKey: "showEvents"))
+        satellites.onChange = { [weak self] in self?.showSatellites() }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -177,6 +179,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
         showEvents()
+        showSatellites()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
@@ -359,6 +362,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
         events.run(settings.bool(forKey: "showEvents"))
         showEvents()
+    }
+
+    /// Off unless showSatellites is set. Call it after a change there.
+    private func showSatellites() {
+        let isOn = settings.bool(forKey: "showSatellites")
+        satellites.run(isOn)
+        wallpapers.forEach { $0.setSatellites(isOn ? satellites.tracks : nil) }
     }
 
     private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }

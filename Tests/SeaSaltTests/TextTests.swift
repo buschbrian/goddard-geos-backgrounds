@@ -368,3 +368,41 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
         }
     }
 }
+
+/// The words about satellites touch no other words, with every panel, with none, and where there is no room for panels.
+@MainActor @Test func satelliteWordsTouchNothing() throws {
+    try inFolder { folder in
+        let now = Date(timeIntervalSince1970: 1_798_818_000)
+        let tracks = [SatelliteTrack(id: "noaa20", times: [-600, 0, 60].map { now.timeIntervalSince1970 + $0 }, places: Array(repeating: SIMD3(0, 0, 1.13), count: 3))]
+        for (show, phase) in [(Show.carbon, 0.5), (.together, 0.95)] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }, show: show, includesForecast: true)
+            engine.seek(phase)
+            let moment = engine.advance(to: 0)
+            for size in [screens[0], screens[3], screens[6]] + [(1080, 1920), (800, 1280), (1024, 640)].map({ CGSize(width: $0.0, height: $0.1) }) {
+                for arrangement in [Arrangement(), Arrangement(hidden: Set(Panel.allCases)), Arrangement(hidden: [.date]), Arrangement(hidden: [.method, .legend]), Arrangement(swapped: Set(Row.allCases)), Arrangement(text: .large), Arrangement(text: .small)] {
+                    for (name, layout) in layouts(size, arrangement) {
+                        for showsWords in [true, false] {
+                            let root = CALayer(), names = SatellitesLayer(pixelsPerPoint: 2 * layout.zoom), events = EventsLayer(pixelsPerPoint: 2 * layout.zoom), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                            root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+                            for layer in [names, events, word] { layer.frame = root.bounds; root.addSublayer(layer) }
+                            names.place(layout)
+                            names.setTracks(tracks)
+                            names.update(moment, now: now, at: nil, showsWords: showsWords)
+                            events.place(layout)
+                            events.showsCredit = showsWords && layout.shows(.sources)
+                            word.update(moment, showsPanels: showsWords)
+                            let mine = seen(in: names, drawn: true), others = seen(in: events, drawn: true) + seen(in: word, drawn: true) + (showsWords ? written(engine, layout, size: size) : [])
+                            #expect(mine.count == 2, "\(name)")
+                            for a in mine {
+                                for b in others where a.ink.insetBy(dx: -4, dy: -1).intersects(b.ink) { Issue.record("\(show) \(phase) \(name) \(arrangement) \(showsWords): \(a) and \(b)") }
+                                let r = layout.onScreen(a.ink), x = min(max(layout.center.x, r.minX), r.maxX), y = min(max(layout.center.y, r.minY), r.maxY)
+                                #expect(hypot(x - layout.center.x, y - layout.center.y) > layout.radius + 6, "\(name) \(arrangement): \(a) over the globe")
+                                #expect(CGRect(origin: .zero, size: size).contains(r), "\(name): \(a)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

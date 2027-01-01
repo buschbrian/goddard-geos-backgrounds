@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--satellites reply.json] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -30,6 +30,17 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     if let i = arguments.firstIndex(of: "--events") {
         guard i + 1 < arguments.count else { throw SetupError(description: "--events needs a saved reply") }
         events = try EventFeed.decode(Data(contentsOf: URL(filePath: arguments[i + 1])))
+        arguments.removeSubrange(i...(i + 1))
+    }
+    var satellites: [SatelliteTrack]?, now = Date.now
+    if let i = arguments.firstIndex(of: "--satellites") {
+        guard i + 1 < arguments.count else { throw SetupError(description: "--satellites needs a saved reply") }
+        satellites = try SatelliteFeed.decode(Data(contentsOf: URL(filePath: arguments[i + 1])))
+        arguments.removeSubrange(i...(i + 1))
+    }
+    if let i = arguments.firstIndex(of: "--now") {
+        guard i + 1 < arguments.count, let time = try? Date(arguments[i + 1], strategy: .iso8601) else { throw SetupError(description: "--now needs a time such as 2027-01-01T15:00:00Z") }
+        now = time
         arguments.removeSubrange(i...(i + 1))
     }
     let showsPlaces = !arguments.contains("--no-places")
@@ -66,7 +77,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--satellites FILE] [--now 2027-01-01T15:00:00Z] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -117,6 +128,14 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         reported = names.shown
     }
     cities.update(longitude: moment.longitude, view: moment.view, events: reported)
+    if let satellites {
+        let marks = SatellitesLayer(pixelsPerPoint: scale * layout.zoom, look: style)
+        marks.setTracks(satellites)
+        layout.cover(marks, size: size)
+        marks.place(layout)
+        marks.update(moment, now: now, at: nil, names: cities.shown + reported, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
+        overlay.insertSublayer(marks, at: 0)
+    }
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
