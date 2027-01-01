@@ -246,7 +246,7 @@ struct SaltRenderer {
         if (borders && f.borderWidth > 0) {
             const Lines lines = f.style.look == SALT_LOOK_DAY
                 ? Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.07f, 0.13f, 0.27f, 0.24f}}
-                : Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.70f, 0.85f, 1.00f, 0.20f}};
+                : Lines{{float(target->width()), float(target->height())}, f.borderWidth, 0, {0.70f, 0.85f, 1.00f, 0.28f}};
             encoder->setRenderPipelineState(borderPipeline.get());
             encoder->setVertexBytes(&u, sizeof u, 0);
             encoder->setVertexBytes(&lines, sizeof lines, 1);
