@@ -294,9 +294,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    @objc func addCity() {
-        CityDialog.run { [self] city in
-            Place.save(Place.own(in: settings).filter { $0.name != city.name } + [city], in: settings)
+    @objc func changeHome(_ item: NSMenuItem) {
+        Place.save(Place.changingHome(item.tag, in: Place.own(in: settings)), in: settings)
+        settings.set(true, forKey: "showPlaces")
+        build()
+    }
+
+    @objc func setHome() { add(isHome: true) }
+    @objc func addCity() { add(isHome: false) }
+    private func add(isHome: Bool) {
+        CityDialog.run(isHome: isHome) { [self] city in
+            Place.save(Place.adding(city, to: Place.own(in: settings)), in: settings)
             settings.set(true, forKey: "showPlaces")
             build()
         }

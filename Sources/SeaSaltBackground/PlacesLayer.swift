@@ -4,8 +4,10 @@ import simd
 /// A city on the globe, to find your way by.
 struct Place {
     let name: String, latitude: Double, longitude: Double, point: SIMD3<Double>, isSouth: Bool
-    init(_ name: String, _ latitude: Double, _ longitude: Double) {
-        (self.name, self.latitude, self.longitude) = (name, latitude, longitude)
+    /// At most one of a person's own cities. Its name has its own color and comes before every other.
+    var isHome = false
+    init(_ name: String, _ latitude: Double, _ longitude: Double, isHome: Bool = false) {
+        (self.name, self.latitude, self.longitude, self.isHome) = (name, latitude, longitude, isHome)
         (point, isSouth) = (NaturalEvent.point(latitude: latitude, longitude: longitude), latitude < 0)
     }
 
@@ -27,10 +29,11 @@ struct Place {
 
 /// How many cities there are to show. Each choice adds to the one before it, and names still give way where they would meet.
 enum CityDensity: String, CaseIterable {
-    case few, standard, many, most
+    case own, few, standard, many, most
 
     var name: String {
         switch self {
+        case .own: "Only Yours"
         case .few: "Fewer"
         case .standard: "Standard"
         case .many: "More"
@@ -55,6 +58,7 @@ enum CityDensity: String, CaseIterable {
 
     var places: [Place] {
         switch self {
+        case .own: []
         case .few: Array(Place.all.prefix(16))
         case .standard: Place.all
         case .many: Place.all + Self.others.prefix(1).joined()
@@ -66,8 +70,7 @@ enum CityDensity: String, CaseIterable {
 /// Names of cities at their places on the globe. They belong to the globe, so they stay while the data changes.
 final class PlacesLayer: CALayer {
     static let textSize: CGFloat = 13
-    private static let dot: CGFloat = 2.5
-    private let art: NameArt, look: Style
+    private let art: NameArt, homeArt: NameArt, look: Style
     private var center = CGPoint.zero, radius = 0.0
     private let marks: [(place: Place, dot: CALayer, text: CALayer)], pixelsPerPoint: CGFloat
     private(set) var shown: [EventsLayer.Shown] = []
@@ -81,11 +84,14 @@ final class PlacesLayer: CALayer {
         (self.look, self.pixelsPerPoint) = (look, pixelsPerPoint)
         let art = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize, weight: .medium))
         self.art = art
-        let spot = art.dot(radius: Self.dot), side = 2 * (Self.dot + NameArt.halo)
+        homeArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: Self.textSize + 2, weight: .semibold), ink: look.theme.home, dotRadius: 4)
+        let own = own.filter(\.isHome) + own.filter { !$0.isHome }
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
         (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
         super.init()
-        for (_, dot, text) in marks {
+        let spots = [art, homeArt].map { ($0.dot(), 2 * ($0.dotRadius + NameArt.halo)) }
+        for (place, dot, text) in marks {
+            let (spot, side) = spots[place.isHome ? 1 : 0]
             dot.contents = spot
             dot.bounds = CGRect(x: 0, y: 0, width: side, height: side)
             for part in [dot, text] {
@@ -96,7 +102,7 @@ final class PlacesLayer: CALayer {
     }
     override init(layer: Any) {
         let other = layer as! PlacesLayer
-        (art, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
+        (art, homeArt, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.homeArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -120,7 +126,7 @@ final class PlacesLayer: CALayer {
         last = time
         for (i, (place, dot, text)) in marks.enumerated() {
             guard let (anchor, facing) = sight.see(place.point) else { (dot.isHidden, text.isHidden, fades[i]) = (true, true, (0, false, .null)); continue }
-            let width = art.width(place.name), reach = Self.dot + 3
+            let art = place.isHome ? homeArt : art, width = art.width(place.name), reach = art.dotRadius + 3
             // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
             let along = (anchor.x - center.x) / radius
             let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - art.height : anchor.y + reach, width: width, height: art.height)
@@ -161,11 +167,11 @@ final class PlacesLayer: CALayer {
 /// Pictures of words for the globe. Each is drawn once, and then only moved.
 final class NameArt {
     static let halo: CGFloat = 2
-    let theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, height: CGFloat
+    let theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, height: CGFloat, ink: CGColor, dotRadius: CGFloat
     private var widths: [String: CGFloat] = [:]
 
-    init(theme: Theme, pixelsPerPoint: CGFloat, font: NSFont) {
-        (self.theme, self.pixelsPerPoint, self.font) = (theme, pixelsPerPoint, font)
+    init(theme: Theme, pixelsPerPoint: CGFloat, font: NSFont, ink: CGColor? = nil, dotRadius: CGFloat = 2.5) {
+        (self.theme, self.pixelsPerPoint, self.font, self.ink, self.dotRadius) = (theme, pixelsPerPoint, font, ink ?? theme.ink(1), dotRadius)
         height = ceil(font.ascender - font.descender)
     }
 
@@ -201,20 +207,20 @@ final class NameArt {
             c.setTextDrawingMode(.stroke)
             c.textPosition = start
             CTLineDraw(line, c)
-            c.setFillColor(theme.ink(1))
+            c.setFillColor(ink)
             c.setTextDrawingMode(.fill)
             c.textPosition = start
             CTLineDraw(line, c)
         }
     }
 
-    func dot(radius: CGFloat) -> CGImage? {
-        let side = 2 * (radius + Self.halo)
+    func dot() -> CGImage? {
+        let side = 2 * (dotRadius + Self.halo)
         return picture(CGSize(width: side, height: side)) { c in
             let box = CGRect(x: 0, y: 0, width: side, height: side)
             c.setFillColor(theme.pageColor.copy(alpha: 0.8)!)
             c.fillEllipse(in: box.insetBy(dx: 0.5, dy: 0.5))
-            c.setFillColor(theme.ink(1))
+            c.setFillColor(ink)
             c.fillEllipse(in: box.insetBy(dx: Self.halo, dy: Self.halo))
         }
     }

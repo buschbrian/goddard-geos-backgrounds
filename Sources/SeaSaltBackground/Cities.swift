@@ -9,12 +9,21 @@ extension Place {
         (settings.array(forKey: key) as? [[String: Any]] ?? []).compactMap { saved in
             guard let name = saved["name"] as? String, let latitude = saved["latitude"] as? Double, let longitude = saved["longitude"] as? Double,
                   !name.isEmpty, abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
-            return Place(name, latitude, longitude)
+            return Place(name, latitude, longitude, isHome: saved["home"] as? Bool ?? false)
         }
     }
 
     static func save(_ places: [Place], in settings: UserDefaults) {
-        settings.set(places.map { ["name": $0.name, "latitude": $0.latitude, "longitude": $0.longitude] as [String: Any] }, forKey: key)
+        settings.set(places.map { ["name": $0.name, "latitude": $0.latitude, "longitude": $0.longitude, "home": $0.isHome] as [String: Any] }, forKey: key)
+    }
+
+    /// One more city, in place of another of the same name. A new home takes over from the old one, which stays as a city.
+    static func adding(_ place: Place, to own: [Place]) -> [Place] {
+        own.filter { $0.name != place.name }.map { Place($0.name, $0.latitude, $0.longitude, isHome: $0.isHome && !place.isHome) } + [place]
+    }
+    /// The city there becomes the home, or stops being it.
+    static func changingHome(_ i: Int, in own: [Place]) -> [Place] {
+        own.enumerated().map { Place($1.name, $1.latitude, $1.longitude, isHome: $0 == i && !$1.isHome) }
     }
 
     /// A latitude and longitude as people write them: 40.69, -111.88 or 40.69° N, 111.88° W or 40°41′ N 111°53′ W. Nil for anything else.
@@ -60,8 +69,9 @@ extension Place {
 @MainActor
 enum CityDialog {
     /// The questions hold up whatever started them, so none is asked from a task: the rest of the app's tasks would wait for the answer.
-    static func run(_ add: @escaping @MainActor (Place) -> Void) {
-        guard let text = ask("Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
+    static func run(isHome: Bool = false, _ done: @escaping @MainActor (Place) -> Void) {
+        let add: @MainActor (Place) -> Void = { done(Place($0.name, $0.latitude, $0.longitude, isHome: isHome)) }
+        guard let text = ask(isHome ? "Set your home city" : "Add a city", "Type a city, such as Millcreek, Utah, or a latitude and longitude, such as 40.69, -111.88. Apple's map service looks up the name.", button: "Find") else { return }
         if let at = Place.coordinates(text) { return confirm(Place("", at.latitude, at.longitude), "", add) }
         guard Place.isName(text) else {
             return tell("“\(text)” could not be read", "Type a latitude and longitude like 40.69, -111.88 or 40.69° N, 111.88° W, or the name of a city. Nothing was sent.")

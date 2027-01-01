@@ -54,7 +54,7 @@ enum About {
             ]),
             ("City names", [
                 "Capitals and other cities, to find your way by. How Many Cities in the menu shows fewer or more, and where two names would meet only one shows. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",
-                "Add a City in the menu puts your own on the globe. The name you type goes to Apple's map service to find the place. A latitude and longitude are not sent, nor is any text with more than one number, and the list of your cities stays on this Mac.",
+                "Add a City in the menu puts your own on the globe, and Set Home City does so in a color of its own. Only Yours leaves out all the others. The name you type goes to Apple's map service to find the place. A latitude and longitude are not sent, nor is any text with more than one number, and the list of your cities stays on this Mac.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",

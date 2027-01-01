@@ -286,7 +286,7 @@ private func blank(at file: URL) throws {
         // Every reason the app gives for a download that waits, and a plain download, for layers with data and without.
         let errors: [Error] = [FeedError.badReply(""), CocoaError(.fileWriteOutOfSpace), CocoaError(.fileWriteUnknown), URLError(.notConnectedToInternet), URLError(.secureConnectionFailed), URLError(.timedOut)]
         let problems = errors.map { Updater.reason(for: $0) as String? } + ["Waiting for Wi-Fi to load NASA data", nil]
-        let long = Place("San Fernando del Valle de Catamarca, Arg", -28.47, -65.78)
+        let long = Place("San Fernando del Valle de Catamarca, Arg", -28.47, -65.78, isHome: true)
         for (show, problem) in Show.allCases.flatMap({ show in problems.map { (show, $0) } }) {
             let engine = Engine(stores: again, show: show, includesForecast: true)
             for species in show.species { engine[species].problem = problem }
@@ -350,5 +350,14 @@ private func blank(at file: URL) throws {
     try withLayers([.salt: 240]) { stores in
         let items = every(MenuContents(engine: Engine(stores: stores), own: own).items())
         #expect(items.contains { $0.title == "Remove Millcreek" && $0.tag == 0 } && items.contains { $0.action == #selector(App.addCity) })
+        #expect(items.contains { $0.title == "Set Home City…" } && items.contains { $0.action == #selector(App.changeHome) && $0.state == .off })
+        let home = Place.adding(Place("Murray", 40.67, -111.89, isHome: true), to: own), moved = Place.adding(Place("Sandy", 40.56, -111.86, isHome: true), to: home)
+        #expect(moved.map(\.name) == ["Millcreek", "Murray", "Sandy"] && moved.map(\.isHome) == [false, false, true], "one home at most")
+        #expect(Place.changingHome(0, in: moved).map(\.isHome) == [true, false, false] && Place.changingHome(2, in: moved).allSatisfy { !$0.isHome })
+        Place.save(moved, in: settings)
+        #expect(Place.own(in: settings).map(\.isHome) == [false, false, true])
+        #expect(every(MenuContents(engine: Engine(stores: stores), own: moved).items()).contains { $0.title == "Sandy (Home)" })
+        // Nothing of one's own to show yet.
+        #expect(!every(MenuContents(engine: Engine(stores: stores)).items()).contains { $0.title == "Only Yours" && $0.action != nil })
     }
 }

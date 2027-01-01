@@ -24,6 +24,8 @@ enum Theme: String, CaseIterable, Sendable {
     func ink(_ alpha: CGFloat) -> CGColor {
         self == .day ? CGColor(srgbRed: 0.07, green: 0.13, blue: 0.27, alpha: min(alpha + 0.08, 1)) : CGColor(srgbRed: 0.90, green: 0.95, blue: 1, alpha: alpha)
     }
+    /// The name of a person's home city: warm and light at night, warm and deep by day, so it reads over any layer's color.
+    var home: CGColor { self == .day ? CGColor(srgbRed: 0.72, green: 0.16, blue: 0.04, alpha: 1) : CGColor(srgbRed: 1, green: 0.80, blue: 0.28, alpha: 1) }
     /// Thin rules, tracks and borders.
     func rule(_ alpha: CGFloat) -> CGColor {
         self == .day ? CGColor(srgbRed: 0.10, green: 0.20, blue: 0.38, alpha: alpha) : CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: alpha)

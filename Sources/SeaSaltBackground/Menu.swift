@@ -170,8 +170,13 @@ struct MenuContents {
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
                      item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
-            + group("How Many Cities", cities, #selector(App.setCities), name: \.name) + [heading("Your Cities")]
-            + own.enumerated().map { item("Remove \($1.name.count > 24 ? $1.name.prefix(23) + "…" : $1.name)", #selector(App.removeCity), tag: $0) } + [item("Add a City…", #selector(App.addCity), key: "a")]
+            + [heading("How Many Cities")]
+            + CityDensity.allCases.enumerated().map { item($1.name, $1 == .own && own.isEmpty ? nil : #selector(App.setCities), on: cities == $1, tag: $0) } + [heading("Your Cities")]
+            + own.enumerated().map { i, place in
+                let name = place.name.count > 24 ? place.name.prefix(23) + "…" : place.name
+                return submenu(place.isHome ? "\(name) (Home)" : name, [item("Home City", #selector(App.changeHome), on: place.isHome, tag: i), item("Remove \(name)", #selector(App.removeCity), tag: i)])
+            }
+            + [item(own.contains(where: \.isHome) ? "Change Home City…" : "Set Home City…", #selector(App.setHome), key: "h"), item("Add a City…", #selector(App.addCity), key: "a")]
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
             + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
