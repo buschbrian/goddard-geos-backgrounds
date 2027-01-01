@@ -70,6 +70,7 @@ enum About {
             ]),
             ("On this Mac", [
                 "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate, \(LayerState.size(Species.carbon.downloadBytes)) for carbon and \(LayerState.size(Species.observedRain.downloadBytes)) for satellite rain and snow. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
+                "Compress Stored Data in the menu keeps the fields in about half that space. It is lossless: every value comes back exactly, and each compressed field is read back and compared before it replaces the original. Turned off, it leaves what is compressed as it is. An older version of this app cannot read compressed fields and would download them again.",
                 "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",
             ]),
             ("Credit and sources", [

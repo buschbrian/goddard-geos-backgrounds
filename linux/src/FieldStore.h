@@ -54,7 +54,7 @@ public:
     qint64 bytesOnDisk() const;                  // forecasts included
 
     static std::optional<ModelStep> step(const QString &fileName, int offset = ModelStep::seconds / 2);
-    /// Memory-mapped. Null unless it is a whole field with values the layer can have. Any thread may call it.
+    /// From the packed file beside this one, or this one, memory-mapped. Null unless it is a whole field with values the layer can have. Any thread may call it.
     static Halves read(const QString &path, Species);
 
 private:

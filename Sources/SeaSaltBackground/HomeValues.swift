@@ -19,7 +19,7 @@ extension Species {
     func counts(_ cell: GridCell) -> Bool { abs(Float(cell.row) * 0.25 - 90) <= countedLatitude }
 }
 
-/// The value of one cell in each stored field of a layer, read once in the background.
+/// The value of one cell in each stored field of a layer, read once in the background and kept for the next start.
 @MainActor
 final class HomeCache {
     /// Posted when values have arrived, for a picture that nothing else would draw again.
@@ -27,6 +27,7 @@ final class HomeCache {
     private let store: FieldStore
     private let queue = DispatchQueue(label: "sea-salt.home", qos: .utility)
     private var cell: GridCell?
+    private(set) var kept: KeptNumbers?
     private var asked: Set<FieldID> = []
     private var last: (window: FieldWindow, stored: Int)?
     /// Analysis only. Forecast fields are kept apart, so they cannot reach the 30-day line.
@@ -45,7 +46,7 @@ final class HomeCache {
     }
 
     nonisolated static func value(in file: URL, of species: Species, at cell: GridCell) -> Float? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
+        guard let data = FieldStore.read(file, of: species) else { return nil }
         return Float(data.bytes.loadUnaligned(fromByteOffset: (cell.row * Int(SALT_COLUMNS) + cell.column) * 2, as: Float16.self))
     }
 
@@ -57,6 +58,7 @@ final class HomeCache {
     private func turn(to cell: GridCell) {
         guard cell != self.cell else { return }
         (self.cell, asked, last, values, forecasts) = (cell, [], nil, [:], [:])
+        kept = KeptNumbers("home.kept", about: ["\(cell.column) \(cell.row)"], in: store)
         revision += 1
     }
 
@@ -69,10 +71,13 @@ final class HomeCache {
         let files = fields(in: window).compactMap { id in store.has(id) && !asked.contains(id) ? store.file(id).map { (id: id, url: $0) } : nil }
         guard !files.isEmpty else { return }
         asked.formUnion(files.map(\.id))
-        let species = store.species
+        let species = store.species, kept = kept!
         queue.async {
-            let read = files.map { file in (file.id, autoreleasepool { Self.value(in: file.url, of: species, at: cell) }) }
+            let read = files.map { file in
+                (file.id, autoreleasepool { kept.numbers(of: file.url) { Self.value(in: file.url, of: species, at: cell).map { [$0.bitPattern] } } }.map { Float(bitPattern: $0[0]) })
+            }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(read, at: cell) } }
+            kept.save()
         }
     }
 

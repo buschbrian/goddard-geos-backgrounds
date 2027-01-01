@@ -51,6 +51,14 @@ void salt_picture_mean(const float *sum, int count, uint16_t *halfOut);
 // Whether a stored field holds only what salt_decode can write: nothing negative, missing or beyond the layer's limit.
 bool salt_field_is_valid(SaltLayer layer, const uint16_t *field);
 
+// A field in less room, every bit kept. Returns the length, or 0 if it does not fit in capacity bytes.
+enum { SALT_PACKED_HEADER = 16 };
+size_t salt_pack(const uint16_t *field, uint8_t *out, size_t capacity);
+// False unless the bytes are one whole packed field that matches its checksum. What is in out is then of no use.
+bool salt_unpack(const uint8_t *bytes, size_t length, uint16_t *out);
+// The CRC-32 of zlib.
+uint32_t salt_checksum(const void *bytes, size_t length);
+
 // By night the globe is dark and more is lighter. By day it is pale and more is darker, like ink.
 typedef enum { SALT_LOOK_NIGHT = 0, SALT_LOOK_DAY, SALT_LOOK_COUNT } SaltLook;
 // Aurora and Ember are one ramp for every layer, so they cannot tell two layers apart.

@@ -116,6 +116,44 @@ private slots:
         QVERIFY(stats.values().size() == store->available().size() && !store->available().contains(step.advanced(-12)));
     }
 
+    /// The Mac app may have packed it. Damaged, it is given up like any other, and a new one takes its place.
+    void aPackedFieldReadsTheSame() {
+        const QTemporaryDir folder;
+        std::vector<uint16_t> cells(SALT_CELLS), again(SALT_CELLS);
+        for (size_t i = 0; i < cells.size(); ++i) cells[i] = uint16_t(i);
+        QByteArray packed(FieldStore::fileSize, Qt::Uninitialized);
+        const auto pack = [&](const uint16_t *from) { return qsizetype(salt_pack(from, reinterpret_cast<uint8_t *>(packed.data()), size_t(packed.size()))); };
+        // Every pattern of bits there is.
+        const qsizetype length = pack(cells.data());
+        QVERIFY(length > SALT_PACKED_HEADER && salt_unpack(reinterpret_cast<const uint8_t *>(packed.constData()), size_t(length), again.data()) && cells == again);
+
+        const QByteArray field = NASAFeed::decode(sent(Species::Salt), Species::Salt, step);
+        const QByteArray bytes = packed.first(pack(reinterpret_cast<const uint16_t *>(field.constData())));
+        const QString plain = folder.filePath(step.fileName()), small = plain + u'z';
+        const auto write = [&](const QByteArray &data) { QFile file(small); QVERIFY(file.open(QIODevice::WriteOnly) && file.write(data) == data.size()); };
+        write(bytes);
+        FieldStore store(Species::Salt, folder.path());
+        const Halves read = store.field({step, {}});
+        QVERIFY(store.available().size() == 1 && read && memcmp(read.get(), field.constData(), size_t(field.size())) == 0);
+        for (const qsizetype at : {0, 5, 9, 13, 5000}) {
+            QByteArray bad = bytes;
+            bad[at] = char(bad[at] ^ 0xFF);
+            write(bad);
+            QVERIFY(!FieldStore::read(plain, Species::Salt));
+        }
+        for (const QByteArray &bad : {bytes.chopped(1), bytes + 'x', field}) {
+            write(bad);
+            QVERIFY(!FieldStore::read(plain, Species::Salt));
+        }
+        store.recheck({step, {}});
+        QVERIFY(store.available().isEmpty());
+        store.save(field, step);
+        QVERIFY(!QFile::exists(small) && store.field({step, {}}));
+        write(bytes);
+        store.prune(step.advanced(1));
+        QVERIFY(!QFile::exists(small) && !QFile::exists(plain));
+    }
+
     /// A saved picture of someone's own folder leaves the folder as it was.
     void aReadOnlyFolderIsLeftAlone() {
         const QTemporaryDir folder;

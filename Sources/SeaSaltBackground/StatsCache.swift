@@ -1,7 +1,7 @@
 import Foundation
 import SaltCore
 
-/// Statistics for each stored field, computed once in the background.
+/// Statistics for each stored field, computed once in the background and kept for the next start.
 @MainActor
 final class StatsCache {
     private let store: FieldStore
@@ -16,7 +16,12 @@ final class StatsCache {
     var onFinish: () -> Void = {}
     private var waiting = 0
 
-    init(store: FieldStore) { self.store = store }
+    let kept: KeptNumbers
+
+    init(store: FieldStore) {
+        self.store = store
+        kept = KeptNumbers("statistics.kept", in: store)
+    }
 
     /// The field is no longer here. What comes in its place is read again.
     func forget(_ id: FieldID) {
@@ -27,7 +32,7 @@ final class StatsCache {
     }
 
     nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
-        guard let data = try? NSData(contentsOf: file, options: .alwaysMapped), data.length == FieldStore.fileSize, FieldStore.isValid(data, of: species) else { return nil }
+        guard let data = FieldStore.read(file, of: species) else { return nil }
         var stats = SaltStats()
         salt_stats_within(data.bytes.assumingMemoryBound(to: UInt16.self), species.shareLevel, species.countedLatitude, &stats)
         return stats
@@ -46,12 +51,15 @@ final class StatsCache {
             asked.insert(id)
             waiting += 1
             let species = store.species
-            queue.async {
-                let stats = autoreleasepool { Self.compute(file, of: species) }
+            queue.async { [kept] in
+                let stats = autoreleasepool { kept.numbers(of: file) { Self.compute(file, of: species)?.bits } }.map(SaltStats.init(bits:))
                 DispatchQueue.main.async { MainActor.assumeIsolated {
                     self.keep(stats, for: id)
                     self.waiting -= 1
-                    if self.waiting == 0 { self.onFinish() }
+                    if self.waiting == 0 {
+                        self.queue.async { self.kept.save() }
+                        self.onFinish()
+                    }
                 } }
             }
         }
@@ -77,5 +85,13 @@ final class StatsCache {
         }
         if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
         revision += 1
+    }
+}
+
+extension SaltStats {
+    var bits: [UInt32] { [mean, max, maxLatitude, maxLongitude, shareAbove].map(\.bitPattern) }
+    init(bits: [UInt32]) {
+        let all = bits.map(Float.init(bitPattern:))
+        self.init(mean: all[0], max: all[1], maxLatitude: all[2], maxLongitude: all[3], shareAbove: all[4])
     }
 }

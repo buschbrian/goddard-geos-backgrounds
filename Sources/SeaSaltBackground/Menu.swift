@@ -88,6 +88,8 @@ struct MenuContents {
     var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
     /// Nil on a Mac without Visual Studio Code.
     var glass: GlassStrength?, glassFades = true
+    /// Whether stored fields are packed, what that saves now, and how far it is with those from before.
+    var compresses = false, saved = 0, compressing: (done: Int, all: Int)?
 
     func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
@@ -126,6 +128,11 @@ struct MenuContents {
             if let last = lines.last, last.count + word.count < 24 { lines[lines.count - 1] += " \(word)" } else { lines.append(String(word)) }
         }
         return (isShort ? parts[0] : "Download waiting", lines.isEmpty ? nil : lines.joined(separator: "\n"))
+    }
+
+    private var compressionWords: String? {
+        if let compressing { return "Working, \(compressing.done * 100 / max(compressing.all, 1))% done" }
+        return saved > 0 ? "Saves \(LayerState.size(saved))" : nil
     }
 
     /// After the dates of the analysis.
@@ -234,6 +241,8 @@ struct MenuContents {
         let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)
         for (item, palette) in zip(colors.dropFirst(), Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
         let next = next
+        let compress = item("Compress Stored Data", #selector(App.toggleCompression), on: compresses, under: compressionWords)
+        compress.toolTip = "Stores each field in about half the space, with every value kept exactly. An older version of this app cannot read those files."
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
@@ -253,6 +262,7 @@ struct MenuContents {
                     heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
                 submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
+                                 compress,
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),
                 line(),
                 item("Open at Login", #selector(App.toggleLogin), on: opensAtLogin),

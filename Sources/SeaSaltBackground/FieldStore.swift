@@ -1,7 +1,27 @@
 import Foundation
 import SaltCore
 
-/// Checked fields on disk, one half-float file per step.
+/// A field on its way from disk, read and checked on another thread.
+final class Opening: @unchecked Sendable {
+    private let done = DispatchGroup()
+    private var data: NSData?
+
+    init(_ file: URL, of species: Species) {
+        DispatchQueue.global(qos: .userInitiated).async(group: done) { [self] in data = autoreleasepool { FieldStore.read(file, of: species) } }
+    }
+    /// One that is open already.
+    init(_ data: NSData) { self.data = data }
+
+    var isDone: Bool { done.wait(timeout: .now()) == .success }
+    /// Nil if it is gone or damaged.
+    func wait() -> NSData? {
+        done.wait()
+        return data
+    }
+}
+
+/// Checked fields on disk, one file per step: half floats as they are, or the same packed by salt_pack in a file whose name ends in z.
+/// A field is always named by its plain file, whichever of the two is there.
 @MainActor
 final class FieldStore {
     nonisolated static let fileSize = Int(SALT_CELLS) * 2
@@ -10,10 +30,11 @@ final class FieldStore {
     private(set) var available: Set<ModelStep> = []
     private var forecasts: [ForecastRun: FieldStore] = [:]
     private var open: [(step: ModelStep, data: NSData)] = []
+    private var opening: [ModelStep: Opening] = [:]
     /// Told of a field that was here and is gone or damaged, so that nothing worked out from it stays.
     var onLoss: (FieldID) -> Void = { _ in }
     /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
-    private let isReadOnly: Bool
+    let isReadOnly: Bool
 
     init(species: Species = .salt, folder: URL, isReadOnly: Bool = false) throws {
         self.species = species
@@ -24,13 +45,15 @@ final class FieldStore {
         if isReadOnly, !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) { return }
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
             // What was being saved when the app was stopped. Another copy of the app may be saving one from just now.
-            if !isReadOnly, url.lastPathComponent.contains(/^\d{8}_\d{4}\.f16\.sb-/),
+            if !isReadOnly, url.lastPathComponent.contains(/^\d{8}_\d{4}\.f16z?\.sb-/),
                let about = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)), about[.type] as? FileAttributeType == .typeRegular,
                let date = about[.modificationDate] as? Date, date.timeIntervalSinceNow < -3600 {
                 try? FileManager.default.removeItem(at: url)
             }
-            guard let step = Self.step(for: url, offset: species.timeOffset),
-                  try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == Self.fileSize else { continue }
+            let isPacked = url.pathExtension == "f16z"
+            guard let step = Self.step(for: isPacked ? url.deletingPathExtension().appendingPathExtension("f16") : url, offset: species.timeOffset),
+                  let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  isPacked ? (Int(SALT_PACKED_HEADER) + 1..<Self.fileSize).contains(size) : size == Self.fileSize else { continue }
             available.insert(step)
         }
     }
@@ -97,7 +120,7 @@ final class FieldStore {
         }
     }
 
-    static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
+    nonisolated static func step(for url: URL, offset: Int = ModelStep.seconds / 2) -> ModelStep? {
         // Not with DateFormatter, which takes most of the app's start for the names of every field.
         let name = url.lastPathComponent
         var time = tm()
@@ -106,32 +129,92 @@ final class FieldStore {
         return step?.fileName == name ? step : nil
     }
 
-    func save(_ field: Data, for step: ModelStep) throws {
+    /// With packed, from pack, that is what is written.
+    func save(_ field: Data, for step: ModelStep, packed: Data? = nil) throws {
         precondition(field.count == Self.fileSize)
-        try field.write(to: folder.appending(path: step.fileName), options: .atomic)
+        let file = folder.appending(path: step.fileName), small = Self.packedFile(file)
+        if let packed {
+            try packed.write(to: small, options: .atomic)
+            try? FileManager.default.removeItem(at: file)
+        } else {
+            // First, because a packed file is read before a plain one.
+            try? FileManager.default.removeItem(at: small)
+            try field.write(to: file, options: .atomic)
+        }
         available.insert(step)
         open.removeAll { $0.step == step }
+        opening[step] = nil
     }
 
-    /// Memory-mapped, and kept open while it is one of the last few used. One that is gone or damaged is given up here, so that it is downloaded again.
+    /// Kept open while it is one of the last few used. One that is gone or damaged is given up here, so that it is downloaded again.
+    /// Read on another thread. It waits for that only if nothing asked for the field in time.
     func field(_ step: ModelStep) -> NSData? {
         if let known = open.first(where: { $0.step == step }) { return known.data }
         guard available.contains(step) else { return nil }
-        guard let data = try? NSData(contentsOf: folder.appending(path: step.fileName), options: .alwaysMapped),
-              data.length == Self.fileSize, Self.isValid(data, of: species) else {
+        guard let data = (opening.removeValue(forKey: step) ?? Opening(folder.appending(path: step.fileName), of: species)).wait() else {
             available.remove(step)
             onLoss(FieldID(step: step))
             return nil
         }
         open.append((step, data))
-        if open.count > 6 { open.removeFirst() }
+        // Around one place in the loop, and the start of the next loop.
+        if open.count > 10 { open.removeFirst() }
         return data
+    }
+
+    /// Begins to read a field before it is needed. Say settle once it is done.
+    func prepare(_ id: FieldID) -> Opening? {
+        guard let store = holder(of: id), store.available.contains(id.step) else { return nil }
+        if let known = store.open.first(where: { $0.step == id.step }) { return Opening(known.data) }
+        let reading = store.opening[id.step] ?? Opening(store.folder.appending(path: id.step.fileName), of: species)
+        store.opening[id.step] = reading
+        return reading
+    }
+    /// Keeps a field open that has been read, or gives it up if it could not be.
+    func settle(_ id: FieldID) {
+        guard let store = holder(of: id), store.opening[id.step]?.isDone == true else { return }
+        _ = store.field(id.step)
+    }
+
+    /// Lets go of every open field but these. A packed one takes its full size in memory.
+    func keepOpen(_ ids: Set<FieldID>) {
+        open.removeAll { !ids.contains(FieldID(step: $0.step)) }
+        opening = opening.filter { ids.contains(FieldID(step: $0.key)) }
+        for (run, store) in forecasts { store.keepOpen(Set(ids.filter { $0.run == run }.map { FieldID(step: $0.step) })) }
+    }
+
+    nonisolated static func packedFile(_ file: URL) -> URL { file.deletingLastPathComponent().appending(path: file.lastPathComponent + "z") }
+
+    /// A whole field with values the layer can have, from the packed file or the plain one. Nil if neither is there and sound. Any thread may call it.
+    nonisolated static func read(_ file: URL, of species: Species) -> NSData? {
+        func packed() -> NSData? { (try? Data(contentsOf: packedFile(file))).flatMap(unpack) }
+        func plain() -> NSData? { (try? NSData(contentsOf: file, options: .alwaysMapped)).flatMap { $0.length == fileSize ? $0 : nil } }
+        // While a field is being compressed the packed file comes before the plain one goes, so the last look cannot miss both.
+        for look in [packed, plain, packed] { if let data = look(), isValid(data, of: species) { return data } }
+        return nil
+    }
+
+    nonisolated static func unpack(_ packed: Data) -> NSData? {
+        let out = NSMutableData(length: fileSize)!
+        return packed.withUnsafeBytes { salt_unpack($0.bindMemory(to: UInt8.self).baseAddress, $0.count, out.mutableBytes.assumingMemoryBound(to: UInt16.self)) } ? out : nil
+    }
+
+    /// The same field in less room, unpacked again and compared with this one. Nil if that is no smaller. Any thread may call it.
+    nonisolated static func pack(_ field: Data) -> Data? {
+        precondition(field.count == fileSize)
+        var packed = Data(count: fileSize - 1)
+        let length = packed.withUnsafeMutableBytes { out in
+            field.withUnsafeBytes { salt_pack($0.bindMemory(to: UInt16.self).baseAddress, out.bindMemory(to: UInt8.self).baseAddress, out.count) }
+        }
+        packed.count = length
+        return length > 0 && unpack(packed)?.isEqual(to: field) == true ? packed : nil
     }
 
     /// Looks at the file again after something else could not read it, and gives the field up if it is gone or damaged, though it may still be open here.
     func recheck(_ id: FieldID) {
         guard let store = holder(of: id) else { return }
         store.open.removeAll { $0.step == id.step }
+        store.opening[id.step] = nil
         _ = store.field(id.step)
     }
 
@@ -159,7 +242,8 @@ final class FieldStore {
     func prune(before step: ModelStep, except shown: FieldWindow? = nil) {
         guard !isReadOnly else { return }
         for old in available where old < step && !(shown.map { ($0.oldest...$0.newest).contains(old) } ?? false) {
-            try? FileManager.default.removeItem(at: folder.appending(path: old.fileName))
+            let file = folder.appending(path: old.fileName)
+            for one in [file, Self.packedFile(file)] { try? FileManager.default.removeItem(at: one) }
             available.remove(old)
         }
     }

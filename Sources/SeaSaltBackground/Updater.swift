@@ -51,6 +51,8 @@ final class Updater {
     var onChange: () -> Void = {}
     /// Layers already here stay current while another is on screen, until nobody has looked at them for 30 days.
     var keepsOtherLayers = true
+    /// New fields are stored packed.
+    var compresses = false
 
     private let feed: NASAFeed
     // Tests replace these three.
@@ -223,7 +225,8 @@ final class Updater {
                 let job = jobs[download.species]!, track = job.track, id = FieldID(step: download.step, run: job.run)
                 switch download.result {
                 case .success(let field):
-                    do { try (id.run.map(track.store.forecast) ?? track.store)?.save(field, for: id.step) } catch {
+                    let packed = compresses ? await Task.detached(priority: .utility) { FieldStore.pack(field) }.value : nil
+                    do { try (id.run.map(track.store.forecast) ?? track.store)?.save(field, for: id.step, packed: packed) } catch {
                         unsaved = error
                         group.cancelAll()
                         return

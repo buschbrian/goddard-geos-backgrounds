@@ -705,3 +705,23 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         #expect(zip(rests, rests.dropFirst()).allSatisfy { $0.dust < $1.dust || $1.dust == 240 }, "each pass gets somewhere")
     }
 }
+
+/// Without compression the files are the decoded fields as they are. With it, they hold the same and no plain file is left.
+@MainActor @Test func newFieldsAreStoredAsChosen() async throws {
+    try await inFolder { folder in
+        for compresses in [false, true] {
+            let nasa = FakeNASA(), store = try stored(.salt, in: folder.appending(path: "\(compresses)"), Array(-239 ... -2))
+            let updater = Updater(engine: Engine(stores: [store]), feed: nasa.feed)
+            #expect(!updater.compresses)
+            updater.compresses = compresses
+            #expect(await updater.update() && nasa.asked.sorted() == [-1, 0])
+            for k in [-1, 0] {
+                let step = base.advanced(by: k), file = store.folder.appending(path: step.fileName), small = FieldStore.packedFile(file)
+                let decoded = try NASAFeed.decode(FakeNASA.field(["ssexttau"], at: step), of: .salt, expecting: step)
+                #expect((try? Data(contentsOf: file)) == (compresses ? nil : decoded))
+                #expect((try? Data(contentsOf: small)).flatMap(FieldStore.unpack)?.isEqual(to: decoded) == (compresses ? true : nil))
+                #expect(store.field(step)?.isEqual(to: decoded) == true)
+            }
+        }
+    }
+}
