@@ -97,6 +97,13 @@ public:
     Wait operator co_await() const { return Wait(state); }
 };
 
+/// Goes on from the event loop.
+inline Task<void> nextTurn() {
+    Gate next;
+    QMetaObject::invokeMethod(qApp, [next] { next.open(); }, Qt::QueuedConnection);
+    co_await next;
+}
+
 /// Runs work on another thread. If nobody waits any more, its result is dropped.
 template <class F> Task<std::invoke_result_t<F>> inBackground(F work) {
     struct Job {
@@ -144,9 +151,7 @@ public:
 private:
     Task<void> task;
     Task<void> carry(std::function<Task<bool>()> work) {
-        Gate next;
-        next.open();
-        co_await next;
+        co_await nextTurn();
         try { result = co_await work(); } catch (const std::exception &error) {
             qWarning("%s", error.what());
             result = false;

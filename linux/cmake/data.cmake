@@ -4,7 +4,7 @@ add_library(geosdata STATIC
 target_include_directories(geosdata PUBLIC src)
 target_link_libraries(geosdata PUBLIC saltcore Qt6::Core Qt6::Gui Qt6::Network)
 
-foreach(name steps fields engine)
+foreach(name steps fields engine updater events)
   add_executable(data_${name} tests/data_${name}.cpp tests/data_help.h)
   target_link_libraries(data_${name} PRIVATE geosdata Qt6::Test)
   add_test(NAME data_${name} COMMAND data_${name})
