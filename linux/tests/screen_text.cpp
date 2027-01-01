@@ -21,10 +21,10 @@ struct Screen {
     Layout layout;
 };
 
-std::vector<Screen> layouts(QSizeF size) {
+std::vector<Screen> layouts(QSizeF size, const Arrangement &arrangement = {}) {
     const QByteArray s = QByteArray::number(size.width()) + "x" + QByteArray::number(size.height());
     const QRectF bottom(0, 34, size.width(), size.height() - 104), side(70, 34, size.width() - 70, size.height() - 34);
-    return {{s + " bottom Dock", size, bottom, Layout(size, bottom)}, {s + " side Dock", size, side, Layout(size, side)}};
+    return {{s + " bottom Dock", size, bottom, Layout(size, bottom, arrangement)}, {s + " side Dock", size, side, Layout(size, side, arrangement)}};
 }
 
 /// Fields whose strongest place needs the longest words, and which fill the globe with wide numbers.
@@ -59,6 +59,7 @@ ScreenState state(Engine &engine, const Screen &screen, Look look = {}, std::opt
     s.look = look;
     s.size = screen.size;
     s.free = screen.free;
+    s.arrangement = screen.layout.arrangement;
     s.scale = 2;
     s.status = status ? status : engine.status();
     return s;
@@ -105,8 +106,11 @@ bool matches(const QString &text, const char *pattern) {
 QStringList problems(const std::vector<Seen> &all, const Screen &screen) {
     QStringList out;
     const Layout &layout = screen.layout;
-    const double left = (layout.sources ? *layout.sources : layout.timeline).left(), right = layout.scale.right(), near = 0.6;
-    const double middle = layout.center.x() / layout.zoom, column = layout.scale.left();
+    QRectF blocks = layout.timeline.united(layout.scale);
+    for (const auto &r : {layout.sources, layout.data, layout.statistics})
+        if (r) blocks = blocks.united(*r);
+    const double left = blocks.left(), right = blocks.right(), near = 0.6;
+    const double middle = layout.center.x() / layout.zoom, column = right - Layout::labelWidth;
     for (const Seen &t : all) {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
         // Words that only happen to end near the end of a column are ragged, not out of line.
@@ -341,6 +345,59 @@ private slots:
         const auto all = seen(panels);
         QCOMPARE(all.size(), size_t(1));
         QCOMPARE(all[0].text, "Forecast, experimental");
+    }
+
+    /// Each row can have its sides the other way around, and every panel can go, without anything touching or leaving its edge.
+    void panelsCanChangePlacesAndGo() {
+        QTemporaryDir folder;
+        QStringList failures;
+        for (Show show : {Show::Carbon, Show::Together}) {
+            Engine engine(stores(show, folder.filePath(show::raw(show)), 0, FieldWindow::count, true), show, true);
+            engine.seek(0.95);
+            const Species species = show::species(show)[0];
+            const std::set<Row> rows[] = {{Row::Top}, {Row::Middle}, {Row::Bottom}, {Row::Top, Row::Middle, Row::Bottom}};
+            for (const QSizeF &size : {screens[0], screens[3], QSizeF(1080, 1920)}) {
+                for (const auto &swapped : rows) {
+                    for (const Screen &screen : layouts(size, {{}, swapped})) {
+                        const auto all = written(engine, screen);
+                        QString what = show::raw(show) + " " + screen.name + " swapped";
+                        for (Row r : swapped) what += " " + row::raw(r);
+                        for (const QString &p : problems(all, screen)) failures << what + ": " + p;
+                        const double middle = screen.layout.center.x() / screen.layout.zoom;
+                        const auto side = [&](const QString &start, Row row) {
+                            const auto t = std::find_if(all.begin(), all.end(), [&](const Seen &t) { return t.text.startsWith(start); });
+                            if (t == all.end() || (t->ink.center().x() > middle) != swapped.contains(row)) failures << what + ": wrong side: " + start;
+                        };
+                        side("GEOS Forward", Row::Top);
+                        if (!screen.layout.flanks) continue;
+                        side("SOURCES", Row::Bottom);
+                        side(species::legend(species).first, Row::Middle);
+                    }
+                }
+            }
+            // Nor does anything of the chart stay behind, such as the dot on its line.
+            const Screen bare = layouts(screens[3], {{Panel::Chart}, {}})[0];
+            Panels panels;
+            update(panels, state(engine, bare));
+            const QRectF area = QRectF(panels.sparkline().topLeft() * 2 * bare.layout.zoom, panels.sparkline().size() * 2 * bare.layout.zoom);
+            for (const Piece &p : panels.pieces())
+                if (p.group == Piece::Statistics && p.kind == Piece::Picture && !p.hidden && !p.image.isNull() && p.rect.intersects(area))
+                    failures << show::raw(show) + " keeps a picture of a hidden chart";
+            const std::vector<std::pair<Panel, QString>> marks{
+                {Panel::Dataset, "Collection"}, {Panel::Date, "Maximum"}, {Panel::Legend, "Optical depth at 550 nm"}, {Panel::Chart, "GLOBAL MEAN"},
+                {Panel::Timeline, "Experimental"}, {Panel::Method, "HOW IT IS MADE"}, {Panel::Sources, "SOURCES"},
+                {Panel::Numbers, show == Show::Together ? "Sea salt, global mean" : "Global mean"}};
+            for (const auto &[gone, unused] : marks) {
+                const Screen without = layouts(screens[3], {{gone}, {}})[0];
+                const auto all = written(engine, without);
+                for (const QString &p : problems(all, without)) failures << show::raw(show) + " without " + panel::raw(gone) + ": " + p;
+                for (const auto &[other, words] : marks)
+                    if (says(all, words) != (other != gone)) failures << show::raw(show) + " without " + panel::raw(gone) + ": " + words;
+                // The word is there whenever the date panel does not say it.
+                if (exactly(all, "Forecast, experimental") != (gone == Panel::Date)) failures << show::raw(show) + " without " + panel::raw(gone) + ": the word";
+            }
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));
     }
 
     void everyWordCanBeReadOnItsPage() {

@@ -15,8 +15,8 @@ class StatsCache;
 struct Piece {
     enum Kind { Text, Picture, Box };
     enum Edge { Left, Center, Right };
-    /// Each group shows and fades as one.
-    enum Group { Labels, Data, Statistics, Forecast };
+    /// Each group shows and fades as one. Dates is the timeline with its words.
+    enum Group { Labels, Dates, Data, Statistics, Forecast, GroupCount };
 
     Kind kind = Box;
     Group group = Labels;
@@ -58,7 +58,7 @@ private:
     struct Mark { Piece *across, *up; };
 
     std::deque<Piece> all;
-    std::array<double, 4> groups{};
+    std::array<double, Piece::GroupCount> groups{};
 
     Piece *subject, *source, *center, *more, *day, *time, *average, *computed, *computedBelow, *spans, *range, *leftRule, *headRule, *rightRule;
     std::array<std::pair<Piece *, Piece *>, 6> facts;
@@ -79,6 +79,7 @@ private:
 
     std::optional<Layout> layout;
     Look look;
+    Arrangement arrangement;
     QSizeF screen;
     QRectF free;
     double scale = 1, k = 1, zoom = 1;     // k: device pixels to a text point

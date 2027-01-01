@@ -63,10 +63,14 @@ private slots:
         QTest::addColumn<QString>("theme");
         QTest::addColumn<QString>("globe");
         QTest::addColumn<bool>("forecast");
+        QTest::addColumn<QString>("hidden");
+        QTest::addColumn<QString>("swapped");
         const QSizeF wide(1800, 1169);
         const auto row = [&](const char *name, QSizeF size, double phase, const char *shown = "salt", const char *theme = "night",
-                             const char *globe = "lights", double scale = 1, bool forecast = false) {
-            QTest::newRow(name) << size << scale << phase << QString(shown) << QString(theme) << QString(globe) << forecast;
+                             const char *globe = "lights", double scale = 1, bool forecast = false,
+                             const char *hidden = "", const char *swapped = "") {
+            QTest::newRow(name) << size << scale << phase << QString(shown) << QString(theme) << QString(globe) << forecast
+                                << QString(hidden) << QString(swapped);
         };
         row("salt-lights-south", wide, 0.4);
         row("salt-dark-north", wide, 0.6, "salt", "night", "dark");
@@ -79,6 +83,8 @@ private slots:
         row("salt-forecast", wide, 0.95, "salt", "night", "lights", 1, true);
         row("salt-lights-noborders", wide, 0.4);
         row("dust-2x", {1512, 982}, 0.5, "dust", "night", "lights", 2);
+        row("salt-swapped", wide, 0.6, "salt", "night", "lights", 1, false, "", "top,middle,bottom");
+        row("salt-hidden", wide, 0.6, "salt", "night", "lights", 1, false, "legend,chart", "");
     }
 
     void pictures() {
@@ -90,6 +96,8 @@ private slots:
         QFETCH(bool, forecast);
         QFETCH(QString, theme);
         QFETCH(QString, globe);
+        QFETCH(QString, hidden);
+        QFETCH(QString, swapped);
         const Show show = *show::named(shown);
         std::vector<std::shared_ptr<FieldStore>> stores;
         for (Species s : show::species(show))
@@ -102,6 +110,8 @@ private slots:
         state.moment = engine.advance(0);
         state.look.theme = *look::theme(theme);
         state.look.globe = *look::globe(globe);
+        for (const QString &name : hidden.split(',', Qt::SkipEmptyParts)) state.arrangement.hidden.insert(*panel::named(name));
+        for (const QString &name : swapped.split(',', Qt::SkipEmptyParts)) state.arrangement.swapped.insert(*row::named(name));
         state.size = size;
         state.free = QRectF(0, 34, size.width(), size.height() - 104);
         state.scale = scale;
@@ -123,7 +133,9 @@ private slots:
         QVERIFY(out.save(path + ".png"));
 
         // The Mac still with this one's words over it in red, to see how far apart they are.
-        QImage mac(reference + "/mac/" + QTest::currentDataTag() + ".png");
+        // Stills made since /ref was frozen are put beside the pictures.
+        QImage mac(QStringLiteral(COMPARE) + "/mac/" + QTest::currentDataTag() + ".png");
+        if (mac.isNull()) mac.load(reference + "/mac/" + QTest::currentDataTag() + ".png");
         if (mac.size() != out.size()) return;
         mac = mac.convertToFormat(QImage::Format_RGB32);
         const QRgb page = state.look.pageColor().rgb();
