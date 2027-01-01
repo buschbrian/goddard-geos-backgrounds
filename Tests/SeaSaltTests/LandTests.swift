@@ -150,8 +150,8 @@ private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> In
     }
     for species in Species.allCases {
         let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
-        let full = ModelStep(index: 10_000, offset: species.timeOffset), clear = full.advanced(by: 1)
-        for (time, value) in [(full, species.top), (clear, species.bottom)] {
+        let full = ModelStep(index: 10_000, offset: species.timeOffset), clear = full.advanced(by: 1), faint = full.advanced(by: 2)
+        for (time, value) in [(full, species.top), (clear, species.bottom), (faint, salt_scale_value(species.core, 0.25))] {
             try store.save([Float16](repeating: Float16(value), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
         }
         func picture(_ painter: Painter, _ time: ModelStep) throws -> [UInt8] {
@@ -170,6 +170,16 @@ private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> In
             for (latitude, longitude) in [(23.0, 10.0), (-20.0, -10.0)] { #expect(greens(with, latitude, longitude, reach: 12) == greens(without, latitude, longitude, reach: 12)) }
             #expect(zip(with, without).allSatisfy { $0 <= $1 })
             #expect(try picture(painter, clear) == picture(bare, clear), "\(theme) \(species): a line where no color hides the land")
+            // A quarter of the way up the scale too the line stands 10 steps of lightness below the color, where there are 10 to take.
+            let thin = try picture(painter, faint), thinBare = try picture(bare, faint)
+            for (latitude, longitude) in [(14.7, -17.5), (5.1, -4.0), (-12.5, 13.5), (-34.0, 18.4)] {
+                let at = sight.see(NaturalEvent.point(latitude: latitude, longitude: longitude))!.point
+                let lines = (-6...6).flatMap { y in (-6...6).map { x in ((Int(size.height - at.y) + y) * 1200 + Int(at.x) + x) * 4 } }.map { i in
+                    (color: lab((0..<3).map { Double(thinBare[i + $0]) })[0], line: lab((0..<3).map { Double(thin[i + $0]) })[0])
+                }
+                let gap = lines.map { $0.color - $0.line }.max()!, color = lines.map(\.color).max()!
+                #expect(gap > min(10, 0.5 * color), "\(theme) \(species) \(latitude): \(gap) below \(color)")
+            }
         }
     }
 }

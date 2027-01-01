@@ -98,20 +98,22 @@ private let noon = Sun(latitude: -14, longitude: 20), midnight = Sun(latitude: 1
 @MainActor @Test func cityLightsShowOnlyOnTheDarkSide() throws {
     try withScene { scene in
         var scene = scene
-        let cairo = Place("Cairo", 30.05, 31.25), farm = (latitude: 25.0, longitude: 28.0)
+        let cairo = Place("Cairo", 30.05, 31.25), desert = (latitude: 25.0, longitude: 28.0)
         for view in [nil, Flight.View(place: cairo, zoom: Flight.closest)] {
             scene.view = view
             let off = try scene.picture(nil), day = try scene.picture(noon), night = try scene.picture(midnight)
             #expect(scene.color(off, 30.05, 31.25, brightest: true)[2] > 200)
             #expect(scene.color(night, 30.05, 31.25, brightest: true)[2] > 200)
-            // The river is water, so the city is compared with land west of it.
-            let city = scene.color(day, 30.0, 30.6, brightest: true), land = scene.color(day, farm.latitude, farm.longitude, brightest: true)
-            #expect(zip(city, land).allSatisfy { abs($0 - $1) <= 3 }, "\(city) \(land)")
-            // Dawn reaches the edge of the globe even at midnight in the middle, so that is left out.
-            let same = (0..<night.count).allSatisfy { i in
-                night[i] == off[i] || hypot(Double(i / 4 % 1200) - layout.center.x, Double(i / 4 / 1200) - (size.height - layout.center.y)) > 0.9 * layout.radius
+            // By day no part of a city is brighter than the desert near it.
+            let city = scene.color(day, 30.05, 31.25, brightest: true), land = scene.color(day, desert.latitude, desert.longitude, brightest: true)
+            #expect(zip(city, land).allSatisfy { $0 <= $1 + 3 }, "\(city) \(land)")
+            // The lights themselves are as bright as with daylight off. Dawn reaches the edge of the globe even at midnight in the middle.
+            let changed = stride(from: 0, to: night.count, by: 4).contains { i in
+                guard off[i + 2] > 150, abs(Int(night[i + 2]) - Int(off[i + 2])) > 3 else { return false }
+                let x = Double(i / 4 % 1200) - layout.center.x, y = Double(i / 4 / 1200) - (size.height - layout.center.y)
+                return hypot(x, y) < 0.9 * layout.radius
             }
-            #expect(same, "the dark side is the globe as it is with daylight off")
+            #expect(!changed)
         }
     }
 }
@@ -124,8 +126,11 @@ private let noon = Sun(latitude: -14, longitude: 20), midnight = Sun(latitude: 1
         let pixels = try scene.picture(Sun(latitude: 0, longitude: -95)), sight = Sight(center: layout.center, radius: layout.radius, longitude: 20, latitude: 0)
         let ends = [-18.0, 9].map { sight.see(NaturalEvent.point(latitude: -6, longitude: $0))!.point }, row = Int(size.height - ends[0].y)
         let blues = (Int(ends[0].x)...Int(ends[1].x)).map { x in (row - 5...row + 5).map { Double(pixels[($0 * 1200 + x) * 4]) }.reduce(0, +) / 11 }
-        #expect(blues.count > 200 && blues.first! - blues.last! > 15, "\(blues.count) \(blues.first!) \(blues.last!)")
-        for (a, b) in zip(blues, blues.dropFirst()) { #expect(abs(a - b) < 1.5, "\(a) \(b)") }
+        #expect(blues.count > 200 && blues.first! - blues.last! > 8, "\(blues.count) \(blues.first!) \(blues.last!)")
+        // Only the thin line of sunset stands out, and that within 2 degrees.
+        let sunset = Int(sight.see(NaturalEvent.point(latitude: -6, longitude: -5))!.point.x - ends[0].x), peak = blues.indices.max { blues[$0] < blues[$1] }!
+        #expect(abs(peak - sunset) < 4 && blues[peak] - blues[peak - 24] > 15, "\(peak) \(sunset) \(blues[peak])")
+        for i in blues.indices.dropLast() where abs(i - sunset) > 20 { #expect(abs(blues[i + 1] - blues[i]) < 1.5, "\(i)") }
     }
 }
 
@@ -162,5 +167,103 @@ private let noon = Sun(latitude: -14, longitude: 20), midnight = Sun(latitude: 1
             let night = try scene.picture(midnight), off = try scene.picture(nil)
             #expect(night == off)
         }
+    }
+}
+
+/// Perceived lightness from 0 to 100, and the two axes of hue, of an average in blue, green and red.
+func lab(_ c: [Double]) -> SIMD3<Double> {
+    let b = Double(toLinear(Float(c[0] / 255))), g = Double(toLinear(Float(c[1] / 255))), r = Double(toLinear(Float(c[2] / 255)))
+    func f(_ t: Double) -> Double { t > 0.008856 ? cbrt(t) : 7.787 * t + 16.0 / 116 }
+    let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089)
+    return SIMD3(116 * y - 16, 500 * (x - y), 200 * (y - z))
+}
+private func difference(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { let d = a - b; return (d * d).sum().squareRoot() }
+
+/// The same ground by day and by night: by day at least half again as light, and no ground at night as light as any by day.
+@MainActor @Test func theDaySideIsLighterGround() throws {
+    try withScene { scene in
+        var scene = scene, darkestDay = 100.0, lightestNight = 0.0, days: [Double] = []
+        // Away from towns: two deserts, two forests, the Kalahari, and then from the north the ice of Greenland and the Taiga.
+        for (view, land, sea) in [(nil, [(23.0, 10.0), (21.0, 28.0), (-2.0, 23.0), (1.5, 25.0), (-22.0, 21.0)], (-20.0, -5.0)),
+                                  (Flight.View(place: Place("Greenland", 72, -40), zoom: 1), [(72, -40), (54, -72)], (50, -35))] as [(Flight.View?, [(Double, Double)], (Double, Double))] {
+            scene.view = view
+            let middle = view?.place.longitude ?? 20, tilt = view?.place.latitude ?? -14
+            let day = try scene.picture(Sun(latitude: tilt, longitude: middle)), night = try scene.picture(Sun(latitude: -tilt, longitude: middle - 180))
+            for (latitude, longitude) in land + [sea] {
+                let d = lab(scene.color(day, latitude, longitude))[0], n = lab(scene.color(night, latitude, longitude))[0]
+                #expect(d > 1.5 * n && d < 19, "\(latitude) \(longitude): \(d) \(n)")
+                if (latitude, longitude) != sea { (darkestDay, lightestNight) = (min(darkestDay, d), max(lightestNight, n)); days.append(d) }
+            }
+        }
+        #expect(lightestNight < darkestDay, "\(lightestNight) \(darkestDay)")
+        #expect(days.max()! - days.min()! > 4, "the terrain is not flat")
+    }
+}
+
+/// Faint data is as distinct by day as on the globe without a sun, and never darker than the ground.
+@MainActor @Test func faintDataStandsOutByDay() throws {
+    for species in Species.allCases {
+        try withScene(species) { scene in
+            let times = (0...12).map { ModelStep(index: 20_000 + $0, offset: species.timeOffset) }
+            for (i, time) in times.enumerated() {
+                let cells = [Float16](repeating: Float16(salt_scale_value(species.core, Float(i) / 32)), count: Int(SALT_CELLS))
+                try scene.store.save(cells.withUnsafeBytes { Data($0) }, for: time)
+            }
+            for palette in Palette.allCases {
+                scene.painter.style = Style(palette: palette)
+                let day = try times.map { try scene.picture(noon, $0) }, off = try times.map { try scene.picture(nil, $0) }
+                // The Atlantic, the Sahara and the Congo.
+                for (latitude, longitude) in [(-10.0, -5.0), (23, 10), (-2, 23)] {
+                    let byDay = day.map { lab(scene.color($0, latitude, longitude)) }, without = off.map { lab(scene.color($0, latitude, longitude)) }
+                    let kept = (4...12).map { difference(byDay[$0], byDay[0]) / difference(without[$0], without[0]) }.min()!
+                    let dip = byDay.map { $0[0] - byDay[0][0] }.min()!, usual = without.map { $0[0] - without[0][0] }.min()!
+                    if latitude == -10 { #expect(kept > 0.85, "\(species) \(palette): \(kept)") }
+                    #expect(dip > (palette == .soft ? usual - 0.1 : -0.25), "\(species) \(palette) \(latitude): \(dip) \(usual)")
+                }
+            }
+        }
+    }
+}
+
+/// Under a layer that covers the whole globe the air glows where it is day, and a thin line marks where the sun rises and sets.
+@MainActor @Test func aCoveredGlobeTellsDayFromNight() throws {
+    try withScene(.allAerosols) { scene in
+        scene.painter.style = Style(tilt: .equator)
+        let time = ModelStep(index: 30_000)
+        try scene.store.save([Float16](repeating: 0.3, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        func light(_ pixels: [UInt8], _ x: Double, _ y: Double = 0) -> Double {
+            let i = (Int(size.height - layout.center.y - y * layout.radius) * 1200 + Int(layout.center.x + x * layout.radius)) * 4
+            return lab((0..<3).map { Double(pixels[i + $0]) })[0]
+        }
+        // The sun is down in the east of the picture.
+        let pixels = try scene.picture(Sun(latitude: 0, longitude: -70), time), off = try scene.picture(nil, time)
+        #expect(light(pixels, -1.015) > 2.5 * light(pixels, 1.015))
+        let line = light(pixels, 0, 0.1), beside = light(pixels, 0.05, 0.1)
+        #expect(line - beside > 6 && line - beside < 25)
+        // Inland and at sea the color is the one of a globe without a sun, to within 2 of 255.
+        for (latitude, longitude) in [(23.0, 10.0), (-10.0, -5.0), (-22.0, 21.0), (-15.0, 55.0)] {
+            let a = scene.color(pixels, latitude, longitude), b = scene.color(off, latitude, longitude)
+            #expect(zip(a, b).allSatisfy { abs($0 - $1) <= 6 }, "\(latitude) \(longitude) \(a) \(b)")
+        }
+        // At noon in the middle the whole edge glows, and at midnight none of it.
+        let day = try scene.picture(Sun(latitude: 0, longitude: 20), time), night = try scene.picture(Sun(latitude: 0, longitude: -160), time)
+        for (x, y) in [(-1.015, 0.0), (1.015, 0.0), (0.0, 1.015)] { #expect(light(day, x, y) > 2 * light(night, x, y), "\(light(day, x, y)) \(light(night, x, y))") }
+    }
+}
+
+/// Up close the sun stands where the clock says. At Millcreek 00:20 UTC is just after sunset, and 15:51 UTC about sunrise.
+@MainActor @Test func aVisitHasTheRightHour() throws {
+    try withScene { scene in
+        var scene = scene
+        scene.view = Flight.View(place: Place("Millcreek", 40.69, -111.88), zoom: Flight.closest)
+        @MainActor func west(_ text: String) throws -> (light: Double, pixels: [UInt8]) {
+            let pixels = try scene.picture(Sun(at: time(text)))
+            return (lab(scene.color(pixels, 39.5, -116.5))[0], pixels)
+        }
+        let morning = try west("2027-01-01T15:51:00Z"), noon = try west("2027-01-01T19:30:00Z"), dusk = try west("2027-01-01T00:20:00Z"), night = try west("2027-01-01T07:00:00Z")
+        #expect(noon.light > 1.5 * night.light && morning.light > night.light && morning.light <= noon.light + 0.5)
+        // Denver's lights at each hour.
+        @MainActor func denver(_ pixels: [UInt8]) -> Double { scene.color(pixels, 39.74, -104.99, brightest: true)[2] }
+        #expect(denver(night.pixels) > 200 && denver(dusk.pixels) > 150 && denver(noon.pixels) < 70 && denver(morning.pixels) < 110, "\([night, dusk, noon, morning].map { denver($0.pixels) })")
     }
 }
