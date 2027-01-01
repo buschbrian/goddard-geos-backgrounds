@@ -4,6 +4,12 @@
 #include <QDateTime>
 #include <QDir>
 #include <QSet>
+#include <stdexcept>
+
+struct SaveError : std::runtime_error {
+    bool isFull;
+    SaveError(const std::string &what, bool isFull) : std::runtime_error(what), isFull(isFull) {}
+};
 
 class FieldStore {
 public:
@@ -23,6 +29,7 @@ public:
     FieldStore *forecast(const ForecastRun &) const;
     FieldWindow withForecast(const FieldWindow &) const;
     std::vector<ForecastRun> runs(const ModelStep &after) const;
+    /// Atomic. Throws SaveError.
     void save(const QByteArray &field, const ModelStep &);
     std::vector<ModelStep> missing(const FieldWindow &) const;
     std::optional<FieldWindow> bestWindow() const;
@@ -32,6 +39,11 @@ public:
     QDateTime lastShown() const;
     bool wasShown() const;
     void markShown();
+    qint64 bytesOnDisk() const;                  // forecasts included
+
+    static std::optional<ModelStep> step(const QString &fileName, int offset = ModelStep::seconds / 2);
+    /// Memory-mapped. Null unless it is a whole field. Any thread may call it.
+    static Halves read(const QString &path);
 
 private:
     struct Private;

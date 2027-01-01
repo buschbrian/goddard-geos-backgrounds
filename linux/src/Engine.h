@@ -48,7 +48,8 @@ public:
 
     double secondsPerDay = 8;
     bool paused = false;
-    bool turnsGlobe = true;
+    bool turnsGlobe = true;             // off keeps the globe still while the data goes on
+    double secondsPerTurn() const;      // the analysis from its first field to its last, and one turn of the globe
 
     Show show() const;
     void setShow(Show);
@@ -72,6 +73,8 @@ public:
     std::vector<Species> others() const;
     std::optional<ForecastRun> nextRun() const;
     Track &operator[](Species);
+    /// Keeps a layer's data alive across a wait, even if the layer is removed meanwhile.
+    std::shared_ptr<Track> track(Species);
 
     FieldStore &store(Species);
     StatsCache &statistics(Species);

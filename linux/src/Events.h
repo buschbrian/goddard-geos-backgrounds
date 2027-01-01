@@ -71,6 +71,7 @@ public:
     static QString defaultFile();
 
     const std::vector<NaturalEvent> &events() const;
+    /// Not from a slot of changed().
     void run(bool on);
     /// Whether there is anything to show. Unknown, so true, until a first list is here.
     bool has(const std::vector<Species> &, const std::optional<FieldWindow> &, double secondsPerDay = 8) const;
