@@ -83,6 +83,8 @@ struct MenuContents {
     var style = Style(), theme = ThemeChoice.night
     var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
     var showsHomeValue = true
+    /// Nil on a Mac without Visual Studio Code.
+    var glass: GlassStrength?
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -206,7 +208,9 @@ struct MenuContents {
                 submenu("On the Globe", globe),
                 submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
-                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
+                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name))]
+            + (glass.map { now in [submenu("Glass over VS Code", GlassStrength.allCases.enumerated().map { item($1.name, #selector(App.setGlass), on: $1 == now, tag: $0) })] } ?? [])
+            + [
                 submenu("Playback", [
                     item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
                     item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),

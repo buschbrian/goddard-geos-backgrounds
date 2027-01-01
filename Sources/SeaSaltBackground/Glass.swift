@@ -1,0 +1,190 @@
+import AppKit
+import QuartzCore
+
+/// How much of the globe shows through the glass.
+enum GlassStrength: String, CaseIterable, Sendable {
+    case off, faint, medium, strong
+
+    var name: String { rawValue.capitalized }
+    /// Ink takes more from words than light does, so a light window gets less of it.
+    func amount(isLight: Bool) -> Float {
+        let light: Float = switch self {
+        case .off: 0
+        case .faint: 0.3
+        case .medium: 0.5
+        case .strong: 0.75
+        }
+        return isLight ? light * 0.7 : light
+    }
+}
+
+/// A sheet of glass over the front window of Visual Studio Code, through which the globe behind it shows.
+///
+/// Nothing in that program is changed. The sheet is this app's own window: it lets every click through, follows the other
+/// window about and lies just above it, so whatever covers that window covers the glass too. macOS tells any app where
+/// windows are, and this asks for nothing more: not their titles, and not what is in them.
+@MainActor
+final class Glass: NSObject, CAMetalDisplayLinkDelegate {
+    static let program = "com.microsoft.VSCode"
+
+    private let engine: Engine
+    var painter: Painter
+    /// Each screen's frame, and where its globe is.
+    var screens: [(frame: CGRect, layout: Layout)] = [] { didSet { redraw() } }
+    var strength = GlassStrength.off { didSet { redraw() } }
+    /// The processes whose front window gets the glass.
+    var owners: () -> Set<Int> = { Set(NSRunningApplication.runningApplications(withBundleIdentifier: program).map { Int($0.processIdentifier) }) }
+
+    let window: NSPanel
+    private let view = NSView(), metal = CAMetalLayer()
+    private var link: CAMetalDisplayLink?, timer: Timer?
+    private(set) var over: CGWindowID = 0
+    var isMoving: Bool { link != nil }
+    private var movedAt = Date.distantPast, lamp: CGPoint?
+    /// What a still glass shows now, to draw it again only when that changes.
+    private var drawn: Painter.Pane?
+
+    init(engine: Engine, painter: Painter) {
+        (self.engine, self.painter) = (engine, painter)
+        window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = false
+        window.level = .normal
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
+        window.setAccessibilityElement(false)
+        metal.device = painter.device
+        metal.pixelFormat = .bgra8Unorm
+        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        metal.isOpaque = false
+        view.wantsLayer = true
+        view.layer?.addSublayer(metal)
+        window.contentView = view
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(follow), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(pace), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+
+    /// The front window of these processes in macOS's list, which runs from front to back, and whether the glass already lies right on it.
+    nonisolated static func find(in rows: [[String: Any]], owners: Set<Int>, glass: CGWindowID) -> (id: CGWindowID, box: CGRect, isCovered: Bool)? {
+        let rows = rows.filter { $0[kCGWindowLayer as String] as? Int == 0 }
+        func id(_ row: [String: Any]) -> CGWindowID { row[kCGWindowNumber as String] as? CGWindowID ?? 0 }
+        for (i, row) in rows.enumerated() where owners.contains(row[kCGWindowOwnerPID as String] as? Int ?? -1) && id(row) != glass {
+            // Small ones are menus and notes.
+            guard let bounds = row[kCGWindowBounds as String] as? NSDictionary, let box = CGRect(dictionaryRepresentation: bounds), box.width > 380, box.height > 260 else { continue }
+            return (id(row), box, i > 0 && id(rows[i - 1]) == glass)
+        }
+        return nil
+    }
+
+    /// Looks for the window and lies down on it: often while it moves, and seldom otherwise.
+    @objc func follow() {
+        timer?.invalidate()
+        timer = nil
+        guard strength != .off else { return leave() }
+        defer {
+            let next = Timer(timeInterval: movedAt.timeIntervalSinceNow > -0.6 ? 1 / 60 : over == 0 ? 0.5 : 0.1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
+            RunLoop.main.add(next, forMode: .common)   // also while a menu is open
+            timer = next
+        }
+        let owners = owners()
+        guard !owners.isEmpty, let first = NSScreen.screens.first,
+              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let found = Self.find(in: rows, owners: owners, glass: CGWindowID(window.windowNumber)) else { return leave() }
+        // Windows are listed from the top of the first screen, and placed from its foot.
+        let frame = CGRect(x: found.box.minX, y: first.frame.maxY - found.box.maxY, width: found.box.width, height: found.box.height)
+        if window.frame != frame || metal.drawableSize.width == 0 {
+            movedAt = .now
+            window.setFrame(frame, display: false)
+        }
+        fit()
+        if over != found.id || !found.isCovered { window.order(.above, relativeTo: Int(found.id)) }
+        over = found.id
+        pace()
+        // Asked of a window no one can see, the layer makes the app wait.
+        if link == nil, window.occlusionState.contains(.visible), let pane = pane(), pane != drawn, let drawable = metal.nextDrawable() { draw(pane, on: drawable, at: CACurrentMediaTime()) }
+    }
+
+    private func fit() {
+        let scale = window.backingScaleFactor, size = CGSize(width: window.frame.width * scale, height: window.frame.height * scale)
+        guard metal.drawableSize != size || metal.contentsScale != scale else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metal.contentsScale = scale
+        metal.frame = CGRect(origin: .zero, size: window.frame.size)
+        metal.drawableSize = size
+        CATransaction.commit()
+    }
+
+    private func leave() {
+        over = 0
+        pace()
+        if window.isVisible { window.orderOut(nil) }
+    }
+
+    /// Something other than the window changed.
+    func redraw() {
+        drawn = nil
+        follow()
+    }
+
+    /// It moves only while it can be seen, and not while paused.
+    @objc private func pace() {
+        guard over != 0, !engine.isStill, window.occlusionState.contains(.visible) else {
+            link?.invalidate()
+            link = nil
+            return
+        }
+        // Frost hides what more frames would show.
+        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15 : 30
+        if link == nil {
+            let link = CAMetalDisplayLink(metalLayer: metal)
+            link.delegate = self
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+    }
+
+    nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        MainActor.assumeIsolated {
+            guard var pane = pane() else { return }
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                // The light follows the pointer, a little behind the hand.
+                let mouse = NSEvent.mouseLocation, to = CGPoint(x: mouse.x - window.frame.minX, y: window.frame.maxY - mouse.y), from = lamp ?? to
+                lamp = CGPoint(x: from.x + (to.x - from.x) * 0.22, y: from.y + (to.y - from.y) * 0.22)
+                pane.lamp = lamp!
+            }
+            draw(pane, on: update.drawable, at: update.targetPresentationTimestamp)
+            if engine.isStill { pace() }
+        }
+    }
+
+    /// The screen that holds most of the window. Its globe is the one behind the glass.
+    private var screen: (frame: CGRect, layout: Layout)? {
+        func shared(_ frame: CGRect) -> CGFloat { let r = frame.intersection(window.frame); return r.width * r.height }
+        return screens.max { shared($0.frame) < shared($1.frame) }
+    }
+
+    /// Nothing tells another app whether VS Code is light or dark, so it is taken to match the Mac.
+    private func pane() -> Painter.Pane? {
+        guard let screen else { return nil }
+        let isLight = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+        return Painter.Pane(box: CGRect(x: window.frame.minX - screen.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: window.frame.width, height: window.frame.height),
+                            screen: screen.frame.size, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight)
+    }
+
+    private func draw(_ pane: Painter.Pane, on drawable: CAMetalDrawable, at time: CFTimeInterval) {
+        guard let screen else { return }
+        drawn = pane
+        let moment = engine.advance(to: time)
+        painter.present(pane, moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: screen.layout, drawable: drawable)
+    }
+}

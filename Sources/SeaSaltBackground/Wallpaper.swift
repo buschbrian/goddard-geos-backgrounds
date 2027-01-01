@@ -14,7 +14,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private var showsPanels = true, showsHomeValue = true
     private let home: Place?
     private let forecast: ForecastWord
-    private let layout: Layout
+    let layout: Layout
+    var frame: CGRect { window.frame }
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
     let textSizes: Set<TextSize>, globeSizes: Set<GlobeSize>

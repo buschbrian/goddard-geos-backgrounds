@@ -366,3 +366,64 @@ fragment Drawn borderLine(Border in [[stage_in]], constant Uniforms &u [[buffer(
     return { float4(lines.color.rgb, lines.color.a * (now - before) / (1.0 - lines.color.a * before)), now };
 }
 )MSL";
+
+// The glass over another window. Apart from the globe's shaders, so that theirs stay as they are.
+inline constexpr const char *kGlassSource = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct Glass {
+    float2 origin, size, screen, lamp;
+    float corner, strength, isDay, pixels;   // pixels to a point
+    float4 page;
+};
+
+struct Varying { float4 position [[position]]; };
+
+vertex Varying paneTriangle(uint id [[vertex_id]]) {
+    float2 p = float2((id << 1) & 2, id & 2);
+    return { float4(p * 2.0 - 1.0, 0.0, 1.0) };
+}
+
+constexpr sampler soft(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+static float noise(float2 p) { return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))); }
+
+fragment float4 pane(Varying in [[stage_in]], constant Glass &u [[buffer(0)]], texture2d<float> scene [[texture(0)]]) {
+    float2 p = in.position.xy / u.pixels, half_ = u.size * 0.5, q = p - half_;
+    // How far in from the edge of a rounded window, and which way is out.
+    float2 a = abs(q) - half_ + u.corner;
+    float inside = u.corner - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0);
+    if (inside < -0.5) return 0.0;
+    float2 out = (a.x > 0.0 && a.y > 0.0 ? normalize(a) : a.x > a.y ? float2(1, 0) : float2(0, 1)) * sign(q);
+
+    // The rim is a lens: it gathers light from a little farther in, and parts the colors. A bend of more than half its width would fold the picture over.
+    float k = saturate(1.0 - inside / 16.0), bend = k * k * 7.0;
+    float turn = 6.2831853 * noise(in.position.xy);
+    float3 c = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float angle = turn + float(i) * 2.3999632, r = 1.6 * sqrt((float(i) + 0.5) / 8.0);
+        float2 at = u.origin + p + float2(cos(angle), sin(angle)) * r;
+        for (int j = 0; j < 3; j++) c[j] += scene.sample(soft, (at - out * bend * (1.0 + 0.3 * float(j - 1))) / u.screen, level(0.5))[j] / 8.0;
+    }
+    // Frost flattens the storms, so they stand out from what is around them a little more than they do on the desktop.
+    c = max(c + 0.6 * (c - scene.sample(soft, (u.origin + p) / u.screen, level(5.0)).rgb), 0.0);
+
+    float lamp = exp(-length(p - u.lamp) / 170.0), facing = 0.5 + 0.5 * dot(out, normalize(float2(-0.55, -0.83)));
+    float line = smoothstep(-0.5, 0.4, inside) * smoothstep(1.9, 0.7, inside);
+    float rim = line * (0.2 + 0.6 * pow(facing, 3.0) + 0.25 * pow(1.0 - facing, 4.0) + 0.55 * lamp) + k * k * k * (0.035 + 0.1 * lamp);
+    float cover = saturate(inside + 0.5), grain = (noise(in.position.yx + 17.0) - 0.5) / 255.0;
+    if (u.isDay > 0.5) {
+        // Ink on a light window: white turns to the color and black stays black. The page itself leaves no tint.
+        float3 ink = mix(float3(1.0), saturate(c / u.page.rgb), u.strength);
+        ink = mix(float3(1.0), saturate(ink * (1.0 - 0.3 * rim) + grain), cover);
+        float least = min(ink.r, min(ink.g, ink.b));
+        return float4(ink - least, 1.0 - least);
+    }
+    // Light on a dark window: black turns to the color and white stays white.
+    float most = max(c.r, max(c.g, c.b));
+    c *= u.strength / (1.0 + 0.55 * most);
+    c = saturate((c + rim * float3(0.8, 0.9, 1.0)) * cover + grain * cover);
+    return float4(c, max(c.r, max(c.g, c.b)));
+}
+)MSL";

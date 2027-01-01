@@ -32,6 +32,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updater: Updater!
     private let events = EventStore()
     private var wallpapers: [Wallpaper] = []
+    private var glass: Glass!
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
     private let network = NWPathMonitor()
@@ -82,7 +83,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The menu is the only control, so the icon comes back even if it was removed before.
         statusItem.isVisible = true
 
+        glass = Glass(engine: engine, painter: painter)
         rebuild()
+        glass.strength = chosen("glass", .off)
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.applyStyle() }
         }
@@ -180,6 +183,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
+        glass.painter = painter
+        glass.screens = wallpapers.map { ($0.frame, $0.layout) }
         matchPower()
     }
 
@@ -207,7 +212,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var contents: MenuContents {
         MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
                      showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"))
+                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
+                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
@@ -216,12 +222,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Nothing else draws while paused.
     private func redrawIfPaused() {
-        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+        if engine.paused { wake() }
+    }
+    private func wake() {
+        wallpapers.forEach { $0.visibilityChanged() }
+        glass.redraw()
     }
 
     @objc func togglePause() {
         engine.paused.toggle()
-        wallpapers.forEach { $0.visibilityChanged() }
+        wake()
     }
 
     @objc func jumpToStart() {
@@ -245,6 +255,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func setColors(_ item: NSMenuItem) { choose(Palette.allCases[item.tag].rawValue, "colors") }
     @objc func setGlobe(_ item: NSMenuItem) { choose(Globe.allCases[item.tag].rawValue, "globe") }
     @objc func setTilt(_ item: NSMenuItem) { choose(Tilt.allCases[item.tag].rawValue, "from") }
+    @objc func setGlass(_ item: NSMenuItem) {
+        glass.strength = GlassStrength.allCases[item.tag]
+        settings.set(glass.strength.rawValue, forKey: "glass")
+    }
     private func choose(_ value: String, _ key: String) {
         settings.set(value, forKey: key)
         applyStyle()
@@ -351,7 +365,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let own = Place.own(in: settings)
         guard own.indices.contains(item.tag) else { return }
         engine.fly(to: own[item.tag])
-        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+        redrawIfPaused()
     }
     @objc func flyBack() { engine.flyBack() }
 

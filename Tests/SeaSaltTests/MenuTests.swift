@@ -368,3 +368,15 @@ private func blank(at file: URL) throws {
         #expect(!every(MenuContents(engine: Engine(stores: stores)).items()).contains { $0.title == "Only Yours" && $0.action != nil })
     }
 }
+
+/// The glass is offered only where there is a VS Code to lay it on.
+@MainActor @Test func theMenuOffersGlass() throws {
+    try withLayers([.salt: 240]) { stores in
+        var contents = MenuContents(engine: Engine(stores: stores))
+        #expect(!contents.items().contains { $0.title == "Glass over VS Code" })
+        contents.glass = .medium
+        let choices = contents.items().first { $0.title == "Glass over VS Code" }?.submenu?.items ?? []
+        #expect(choices.map(\.title) == ["Off", "Faint", "Medium", "Strong"] && choices.map(\.state) == [.off, .off, .on, .off])
+        #expect(choices.allSatisfy { $0.action == #selector(App.setGlass) } && choices.map(\.tag) == [0, 1, 2, 3])
+    }
+}
