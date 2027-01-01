@@ -253,6 +253,9 @@ private func blank(at file: URL) throws {
     let words = try #require(Freshness.summary([current, late], in: utc))
     #expect(words.title == "Data: NASA's next fields are late")
     #expect(words.times.contains("12:00") && words.times.contains("12:15"))
+    var unasked = current
+    unasked.checked = nil
+    #expect(Freshness.summary([unasked], in: utc)?.times.hasPrefix("Next check at ") == true)
     var loading = current
     loading.here = 40
     #expect(Freshness.summary([loading]) == nil && Freshness.summary([]) == nil)

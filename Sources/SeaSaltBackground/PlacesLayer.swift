@@ -185,6 +185,7 @@ final class PlacesLayer: CALayer {
             let x = max(abs(box.minX - center.x), abs(box.maxX - center.x)), y = max(abs(box.minY - center.y), abs(box.maxY - center.y))
             let whole = box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8))
             var strength = min((radius - 10 - hypot(x, y)) / 10, (facing - 0.2) / 0.06, 1)
+            let most = strength
             if takesTurns {
                 // A name needs more room to come than to stay, so it does not come and go at the edge of another.
                 let room: CGFloat = fades[i].isOn ? 6 : 12
@@ -200,7 +201,8 @@ final class PlacesLayer: CALayer {
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
             if !takesTurns {
-                if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step) }
+                // Never more than it has near the edge of the globe.
+                if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step, most) }
                 fades[i] = (max(strength, 0), strength > 0, whole)
             }
             let hidden = strength <= 0

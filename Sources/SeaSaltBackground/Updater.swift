@@ -22,7 +22,7 @@ struct Freshness: Equatable {
         clock.setLocalizedDateFormatFromTemplate("jmm")
         var times: [String] = []
         if let checked = all.compactMap(\.checked).min() { times.append("Checked at \(clock.string(from: checked))") }
-        if let next = oldest.next { times.append("next check at \(clock.string(from: next))") }
+        if let next = oldest.next { times.append("\(times.isEmpty ? "Next" : "next") check at \(clock.string(from: next))") }
         return ("Data: " + oldest.state, times.isEmpty ? "Checking now" : times.joined(separator: ", "))
     }
 }
