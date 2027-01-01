@@ -1,16 +1,24 @@
 Goddard GEOS Backgrounds
 Copyright 2026 Brian Busch
 
-The Apache License 2.0 in LICENSE covers this project's code only.
+The MIT License in LICENSE covers this project's own code. It does not cover the
+parts below, which keep their own terms.
 
-Other parts:
-- vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified.
+- vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified. Its
+  license is vendor/metal-cpp/LICENSE.txt, and metal-cpp-LICENSE.txt in the app.
 - Resources/black-marble-2016.jpg: NASA Earth Observatory images by Joshua
   Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
+  NASA says its images generally are not subject to copyright in the United
+  States, and asks to be acknowledged as the source.
 - Resources/borders-50m.bin: from Natural Earth's 1:50m boundary lines on
   land, version 5.1.2, public domain. Simplified a little.
-- Salt data, downloaded when the app runs: Global Modeling and Assimilation
-  Office (GMAO), NASA Goddard Space Flight Center, through the online data
-  portal in the NASA Center for Climate Simulation.
+- City names and places in the code: from Natural Earth's populated places,
+  public domain.
+- GEOS data, downloaded when the app runs and drawn in docs/: provided by the
+  Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight
+  Center through the online data portal in the NASA Center for Climate
+  Simulation. GMAO asks users to name the source in any publication.
+- Storm and wildfire reports, downloaded when chosen: NASA Earth Observatory
+  Natural Event Tracker (EONET).
 
 This project is not made or endorsed by NASA.

@@ -10,6 +10,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/SeaSaltBackground" "$app/Contents/MacOS/"
 cp Resources/black-marble-2016.jpg Resources/borders-50m.bin "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
+cp LICENSE NOTICE "$app/Contents/Resources/"
+cp vendor/metal-cpp/LICENSE.txt "$app/Contents/Resources/metal-cpp-LICENSE.txt"
 # Every size Finder and Spotlight ask for, from one picture.
 icons=$(mktemp -d)/AppIcon.iconset
 trap 'rm -rf "${icons:h}"' EXIT

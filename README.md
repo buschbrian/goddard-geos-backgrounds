@@ -147,4 +147,13 @@ The window of 240 fields and the 40 forecast fields are this app's choice. The s
 
 - **Data:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.
 - **Lights:** NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC. Resized to 8192 x 4096.
-- **Code:** Brian Busch, built with Claude. Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Apple's metal-cpp 26.4 in `vendor/` is under the same license.
+- **Storms and wildfires:** NASA's Earth Observatory Natural Event Tracker ([EONET](https://eonet.gsfc.nasa.gov/)).
+- **City names and borders:** made with [Natural Earth](https://www.naturalearthdata.com/), public domain.
+- **Code:** Brian Busch, built with Claude. [MIT License](LICENSE). Apple's metal-cpp 26.4 in `vendor/` keeps its own Apache License 2.0.
+
+The MIT License covers the code only. NASA's data and images are not this project's to license. NASA says its images [generally are not subject to copyright](https://www.nasa.gov/nasa-brand-center/images-and-media/) in the United States and asks to be acknowledged as the source, and GMAO asks users to [name the source of its data](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) in any publication. Please keep these credits if you share a picture or a version of the app. [NOTICE](NOTICE) lists every part.
+
+### References
+
+- Lucchesi, R., A. El Akkraoui, 2026: *File Specification for GEOS FP*. GMAO Office Note No. 4 (Version 2.0), 64 pp. [PDF](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf)
+- Collow, A., Buchard, V., Castellanos, P., Lucchesi, R., and da Silva, A., 2026: *The Implementation of GOCART Second Generation in GEOS Forward Processing*. GMAO Office Note No. 23 (Version 1.0), 23 pp. [PDF](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf)
