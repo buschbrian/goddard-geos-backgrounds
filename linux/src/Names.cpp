@@ -7,8 +7,8 @@
 
 static constexpr double degrees = std::numbers::pi / 180;
 
-Sight::Sight(QPointF center, double radius, double longitude, double latitude)
-    : center(center), radius(radius), lonCos(std::cos(longitude * degrees)), lonSin(std::sin(longitude * degrees)),
+Sight::Sight(QPointF center, double radius, double longitude, double latitude, double zoom)
+    : center(center), radius(radius * zoom), lonCos(std::cos(longitude * degrees)), lonSin(std::sin(longitude * degrees)),
       latCos(std::cos(latitude * degrees)), latSin(std::sin(latitude * degrees))
 {
 }
@@ -82,56 +82,93 @@ std::vector<City> citiesWith(const std::vector<Place> &own, CityDensity density)
     for (const Place &place : listed)
         if (std::none_of(own.begin(), own.end(), [&](const Place &p) { return p.name == place.name; })) all.push_back(place);
     std::vector<City> cities;
-    for (const Place &p : all) cities.push_back({p.name, NaturalEvent::point(p.latitude, p.longitude), p.latitude < 0, p.isHome});
+    for (const Place &p : all) cities.push_back({p, NaturalEvent::point(p.latitude, p.longitude)});
     return cities;
 }
 
-bool CityFades::isSettled() const
+bool CityNames::isSettled() const
 {
-    return std::all_of(marks.begin(), marks.end(), [](const Fade &f) { return f.value == (f.isOn ? 1 : 0); });
+    return settling <= 0 && (!takesTurns || std::all_of(fades.begin(), fades.end(), [](const Fade &f) { return f.value == (f.isOn ? 1 : 0); }));
 }
 
-std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sight, QPointF center, double radius, const std::vector<double> &widths, double height,
-                               const std::vector<Shown> &events, CityFades *fades, std::optional<double> time, double homeHeight)
+std::optional<size_t> CityNames::visited(const std::optional<Flight::View> &view) const
+{
+    if (!view || view->isLeaving) return std::nullopt;
+    const auto it = std::find_if(cities.begin(), cities.end(), [&](const City &c) { return c.place.isSame(view->place); });
+    return it == cities.end() ? std::nullopt : std::optional(size_t(it - cities.begin()));
+}
+
+/// The room a name takes. With a value under it, the name and the value are one box for every rule here.
+/// Where that box could never show, even with its city in the middle, the name stays and the value goes. It must not take the name with it.
+CityNames::Size CityNames::size(size_t i, const std::optional<Flight::View> &view) const
+{
+    const Place &place = cities[i].place;
+    const double alone = place.isHome ? homeHeight : height;
+    if (!place.isHome || !note) return {widths[i], alone, false};
+    const double width = std::max({widths[i], note->widest, note->width}), tall = alone + note->height;
+    // A visit brings its city to the middle, whatever the view was. On the way back the value stays until the name has faded.
+    const bool isNear = view && (view->showsPlace() || (view->isLeaving && view->share > 0.5)) && place.isSame(view->place);
+    // It is most nearly on the globe with its city straight ahead.
+    const auto seen = Sight(center, radius, place.longitude, isNear ? place.latitude : tilt).see(cities[i].point);
+    if (!seen) return {widths[i], alone, false};
+    const double reach = dot(cities[i]) + 3, top = place.latitude < 0 ? seen->point.y() + reach : seen->point.y() - reach - tall;
+    const bool fits = std::hypot(width / 2, std::max(std::abs(top - center.y()), std::abs(top + tall - center.y()))) <= radius - 20;
+    return fits ? Size{width, tall, true} : Size{widths[i], alone, false};
+}
+
+std::optional<QRectF> CityNames::kept(const std::optional<Flight::View> &view) const
+{
+    const auto i = visited(view);
+    if (!i || !view->showsPlace()) return std::nullopt;
+    const Size s = size(*i, view);
+    const double reach = dot(cities[*i]) + 3;
+    return QRectF(center.x() - s.width / 2, cities[*i].place.latitude < 0 ? center.y() - 8 : center.y() - reach - s.height, s.width, reach + s.height + 8);
+}
+
+std::vector<Shown> CityNames::place(double longitude, const std::optional<Flight::View> &view, const std::vector<Shown> &events, std::optional<double> time)
 {
     constexpr double fadeTime = 0.35;
-    double step = 1;
-    if (fades) {
-        fades->marks.resize(places.size());
-        const double passed = time && fades->last ? *time - *fades->last : std::numeric_limits<double>::infinity();
-        if (passed >= 0 && passed <= 1) step = passed / fadeTime;
-        fades->last = time;
-    }
+    const Sight sight(center, radius, longitude, view ? view->latitude(tilt) : tilt, view ? view->zoom : 1);
+    fades.resize(cities.size());
+    const double passed = time && last ? *time - *last : std::numeric_limits<double>::infinity();
+    const double step = passed < 0 || passed > 1 ? 1 : passed / fadeTime;
+    last = time;
+    settling = view ? 1 : std::max(settling - passed, 0.0);
+    takesTurns = isCrowded || view;
+    const auto first = visited(view);
     struct Held { QRectF box; double strength; };
     std::vector<Held> held;
     for (const Shown &e : events)
         held.push_back({e.box.united({e.anchor.x() - 8, e.anchor.y() - 8, 16, 16}), e.opacity});
     std::vector<Shown> shown;
-    for (size_t i = 0; i < places.size(); ++i) {
-        const auto seen = sight.see(places[i].point);
+    for (size_t n = 0; n < cities.size(); ++n) {
+        const size_t i = !first ? n : n == 0 ? *first : n <= *first ? n - 1 : n;
+        const Place &place = cities[i].place;
+        Fade &fade = fades[i];
+        const auto seen = sight.see(cities[i].point);
         if (!seen) {
-            if (fades) fades->marks[i] = {};
+            fade = {};
             continue;
         }
         const QPointF anchor = seen->point;
-        const double width = widths[i];
-        const double reach = (places[i].isHome ? homeDot : cityDot) + 3, tall = places[i].isHome ? homeHeight : height;
+        const auto [width, tall, hasNote] = size(i, view);
+        const double reach = dot(cities[i]) + 3;
         // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
         const double along = (anchor.x() - center.x()) / radius;
-        const QRectF box(anchor.x() - width * (along + 1) / 2, places[i].isSouth ? anchor.y() + reach : anchor.y() - reach - tall, width, tall);
+        const QRectF box(anchor.x() - width * (along + 1) / 2, place.latitude < 0 ? anchor.y() + reach : anchor.y() - reach - tall, width, tall);
         const double x = std::max(std::abs(box.left() - center.x()), std::abs(box.right() - center.x()));
         const double y = std::max(std::abs(box.top() - center.y()), std::abs(box.bottom() - center.y()));
         const QRectF whole = box.united({anchor.x() - 4, anchor.y() - 4, 8, 8});
         double strength = std::min({(radius - 10 - std::hypot(x, y)) / 10, (seen->facing - 0.2) / 0.06, 1.0});
-        if (fades) {
-            auto &fade = fades->marks[i];
+        if (takesTurns) {
             // A name needs more room to come than to stay, so it does not come and go at the edge of another.
             const double room = fade.isOn ? 6 : 12;
             const QRectF around = whole.adjusted(-room, -room, room, room);
-            fade.isOn = strength > 0 && std::none_of(held.begin(), held.end(), [&](const Held &o) { return o.strength > 0 && around.intersects(o.box); });
+            fade.isOn = strength > 0 && (!view || !view->isMoving || (i == first && view->showsPlace()))
+                && std::none_of(held.begin(), held.end(), [&](const Held &o) { return o.strength > 0 && around.intersects(o.box); });
             fade.box = whole;
             // It waits for a name that is leaving the same spot.
-            const bool waits = step < 1 && fade.value < 1 && std::any_of(fades->marks.begin(), fades->marks.end(), [&](const CityFades::Fade &other) {
+            const bool waits = step < 1 && fade.value < 1 && std::any_of(fades.begin(), fades.end(), [&](const Fade &other) {
                 return &other != &fade && other.value > 0 && other.box.intersects(whole);
             });
             fade.value = !fade.isOn ? std::max(fade.value - step, 0.0) : waits ? fade.value : std::min(fade.value + step, 1.0);
@@ -144,10 +181,12 @@ std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sig
                                              whole.top() - other.box.bottom(), other.box.top() - whole.bottom()});
                 strength = std::min(strength, std::max((gap - 4) / 5, 1 - other.strength * 10));
             }
+            if (settling > 0) strength = std::min(std::max(strength, fade.value - step), fade.value + step);
+            fade = {std::max(strength, 0.0), strength > 0, whole};
         }
         if (strength <= 0) continue;
-        if (!fades) held.push_back({whole, strength});
-        shown.push_back({places[i].name, anchor, box, strength, int(i)});
+        if (!takesTurns) held.push_back({whole, strength});
+        shown.push_back({place.name, anchor, box, strength, int(i), hasNote});
     }
     return shown;
 }
@@ -181,7 +220,8 @@ bool EventNames::isSettled() const
     return std::all_of(held.begin(), held.end(), [](const Label &label) { return label.alpha == (label.leaving ? 0 : 1); });
 }
 
-void EventNames::update(const Moment &moment, double latitude, QPointF center, double radius, std::optional<double> time, double secondsPerDay)
+void EventNames::update(const Moment &moment, double latitude, QPointF center, double radius, std::optional<double> time, double secondsPerDay,
+                        const std::optional<QRectF> &kept)
 {
     std::optional<double> elapsed;
     if (time) elapsed = std::clamp(*time - last.value_or(*time), 0.0, 0.25);
@@ -209,7 +249,13 @@ void EventNames::update(const Moment &moment, double latitude, QPointF center, d
 
     const auto pair = moment.window->bracket(moment.phase);
     const double now = pair.a.date().toMSecsSinceEpoch() / 1e3 + pair.mix * ModelStep::seconds;
-    const Sight sight(center, radius, moment.longitude, latitude);
+    const auto &view = moment.view;
+    const Sight sight(center, radius, moment.longitude, view ? view->latitude(latitude) : latitude, view ? view->zoom : 1);
+    // Those that left for a flight or for the city's name may come back after it.
+    const bool isMoving = view && view->isMoving;
+    const int next = isMoving ? 1 : kept ? 2 : 0;
+    if (next != stage) gone.clear();
+    stage = next;
 
     std::erase_if(held, [&](Label &label) {
         if (!label.event.isReadable(secondsPerDay)) return true;
@@ -225,7 +271,7 @@ void EventNames::update(const Moment &moment, double latitude, QPointF center, d
         Label &label = held[i];
         double room = std::numeric_limits<double>::infinity();
         for (size_t j = 0; j < i; ++j) room = std::min(room, gap(label.box, held[j].box));
-        if (room < 10) label.leaving = true;
+        if (room < 10 || isMoving || (kept && gap(label.box, *kept) < 10)) label.leaving = true;
         label.opacity *= std::clamp(room / 5, 0.0, 1.0);
         if (elapsed) label.alpha = std::clamp(label.alpha + *elapsed / (label.leaving ? -0.3 : 0.6), 0.0, 1.0);
         else label.alpha = label.leaving ? 0 : 1;
@@ -236,7 +282,7 @@ void EventNames::update(const Moment &moment, double latitude, QPointF center, d
         return true;
     });
     for (const NaturalEvent *event : wanted) {
-        if (held.size() == most && gone.empty()) break;
+        if (isMoving || (held.size() == most && gone.empty())) break;
         if (!event->isReadable(secondsPerDay) || std::any_of(held.begin(), held.end(), [&](const Label &l) { return l.event.id == event->id; })) continue;
         const auto at = spot(*event, now, sight, center, radius, latitude);
         if (!at) {
@@ -244,7 +290,7 @@ void EventNames::update(const Moment &moment, double latitude, QPointF center, d
             continue;
         }
         // Neighboring fires often share one name, which is worth saying once.
-        if (held.size() >= most || std::find(gone.begin(), gone.end(), event->id) != gone.end()
+        if (held.size() >= most || (kept && gap(at->box, *kept) < 24) || std::find(gone.begin(), gone.end(), event->id) != gone.end()
             || std::any_of(held.begin(), held.end(), [&](const Label &l) { return l.event.name == event->name || gap(l.box, at->box) < 24; }))
             continue;
         held.push_back({*event, elapsed ? 0.0 : 1.0, at->strength, false, at->anchor, at->box});

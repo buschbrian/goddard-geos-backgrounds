@@ -185,9 +185,10 @@ private slots:
     void theCreditFollowsTheSources()
     {
         PlacesItem item;
-        item.setStill(true);
+
         item.setEvents(std::vector<NaturalEvent>{reportOf("s", "Storm", Kind::Storm, {{"2026-12-20T00:00:00Z", 0, 30}, {"2026-12-21T00:00:00Z", 0, 30}})});
         ScreenState state;
+        state.isStill = true;
         state.moment = moment(Species::Salt, at, 0);
         state.size = {1800, 1169};
         state.free = {0, 34, 1800, 1065};
@@ -215,6 +216,34 @@ private slots:
         state.arrangement.hidden = {};
         state.showsPanels = false;
         QVERIFY(show().empty());
+    }
+
+    /// A storm reported over the city makes room for its name, and comes back after the visit.
+    void eventsMakeRoomForTheCityVisited()
+    {
+        const Place home{"Millcreek", 40.69, -111.88, true};
+        Screen screen({reportOf("1", "A storm", Kind::Storm, {{"2026-12-20T00:00:00Z", -111.5, 41}, {"2026-12-21T00:00:00Z", -111.5, 41}})}, Tilt::South);
+        CityNames cities;
+        cities.cities = citiesWith({home});
+        for (const City &city : cities.cities) cities.widths.push_back(screen.art.width(city.place.name));
+        cities.height = cities.homeHeight = screen.art.height();
+        cities.center = screen.center;
+        cities.radius = screen.radius;
+        cities.tilt = screen.latitude;
+        Moment m = moment(Species::Salt, at, home.longitude);
+        double time = 0;
+        const Flight::View still{home}, moving{.place = home, .isMoving = true};
+        for (const auto &[view, hasStorm] : std::vector<std::pair<std::optional<Flight::View>, bool>>{{std::nullopt, true}, {still, false}, {std::nullopt, true}, {moving, false}}) {
+            m.view = view;
+            std::vector<Shown> names;
+            for (int i = 0; i < 240; ++i, time += 1 / 60.0) {
+                screen.names.update(m, screen.latitude, screen.center, screen.radius, time, 8, cities.kept(view));
+                names = cities.place(m.longitude, view, screen.names.shown(), time);
+            }
+            const auto shown = screen.names.shown();
+            QCOMPARE(std::any_of(shown.begin(), shown.end(), [](const Shown &s) { return s.opacity > 0.9; }), hasStorm);
+            if (view) QVERIFY(names.at(0).name == "Millcreek" && names[0].opacity == 1);
+        }
     }
 
     /// Two places draw together as they near the edge of the globe.

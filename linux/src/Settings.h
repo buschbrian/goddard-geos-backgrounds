@@ -39,7 +39,7 @@ struct Settings {
     Globe globe = Globe::Lights;
     Tilt from = Tilt::South;
     double secondsPerDay = 8;
-    bool showPlaces = true, showBorders = true, showPanels = true, showEvents = false, includeForecast = false, fullRateOnBattery = false;
+    bool showPlaces = true, showHomeValue = true, showBorders = true, showPanels = true, showEvents = false, includeForecast = false, fullRateOnBattery = false;
     /// Empty follows the desktop's reduced motion.
     std::optional<bool> turnsGlobe;
     /// Room for bars that the desktop does not tell of. Empty asks the desktop.

@@ -48,7 +48,7 @@ private slots:
         const std::vector<Place> own{{"Saint-Jérôme, \"QC\"", 45.78, -74}};
         {
             Settings s(file);
-            QVERIFY(s.show == Show::Salt && s.secondsPerDay == 8 && s.showBorders && !s.showEvents && !s.turnsGlobe && !s.margins);
+            QVERIFY(s.show == Show::Salt && s.secondsPerDay == 8 && s.showBorders && s.showHomeValue && s.arrangement.chart == ChartSubject::Home && !s.showEvents && !s.turnsGlobe && !s.margins);
             s.show = Show::SulfateNitrate;
             s.theme = ThemeChoice::Match;
             s.colors = Palette::ByLayer;
@@ -57,12 +57,14 @@ private slots:
             s.margins = QMargins(4, 1, 2, 3);
             s.arrangement = {{Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium};
             s.cities = CityDensity::Most;
+            s.showHomeValue = false;
+            s.arrangement.chart = ChartSubject::Global;
             s.ownCities = own;
             s.save();
         }
         Settings s(file);
         QVERIFY(s.show == Show::SulfateNitrate && s.theme == ThemeChoice::Match && s.from == Tilt::Antarctic && s.turnsGlobe == false && s.margins == QMargins(4, 1, 2, 3));
-        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium) && s.ownCities == own);
+        QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium, ChartSubject::Global) && s.ownCities == own && !s.showHomeValue);
         QVERIFY(s.cities == CityDensity::Most);
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
     }
@@ -199,6 +201,27 @@ private slots:
         QVERIFY(run({"city", "remove", "Millcreek"}).ok && now("cities") == "own" && run({"city", "remove", "There"}).ok && now("cities") == "standard");
     }
 
+    void theGlobeFliesByCommand() {
+        App app;
+        const auto run = [&](const QStringList &words) { return app.run(words); };
+        const auto now = [&](const char *key) { return QJsonDocument::fromJson(run({"status", "--json"}).text.toUtf8())[key]; };
+        const auto isListed = [] { return Settings().unavailable.contains("home"); };
+        QVERIFY(run({"home", "off"}).ok && isListed() && !run({"fly", "home"}).ok && !run({"fly"}).ok && !run({"fly", "Ogden"}).ok && run({"fly", "back"}).ok && !now("flying").toBool());
+        QVERIFY(run({"home", "set", "Millcreek", "40.69", "-111.88"}).ok && run({"city", "add", "Ogden", "41.22", "-111.97"}).ok && !isListed());
+        QVERIFY(run({"fly", "home"}).ok && now("flying").toBool());
+        QVERIFY2(run({"fly", "Millcreek"}).ok && !now("flying").toBool(), "chosen again, it goes back");
+        QVERIFY(run({"fly", "Ogden"}).ok && now("flying").toBool() && run({"fly", "back"}).ok && !now("flying").toBool());
+        QVERIFY(!run({"fly", "home", "now"}).ok);
+        // A city that was moved or removed is no place to be. One that is no longer the home is.
+        QVERIFY(run({"fly", "home"}).ok && run({"home", "off"}).ok && now("flying").toBool());
+        QVERIFY(run({"city", "add", "Millcreek", "40.7", "-111.9"}).ok && !now("flying").toBool());
+        QVERIFY(run({"fly", "Ogden"}).ok && run({"city", "remove", "Ogden"}).ok && !now("flying").toBool());
+        QVERIFY(!run({"status", "--json"}).text.contains("Millcreek"));
+        QVERIFY(run({"home-value", "off"}).ok && !now("homeValue").toBool() && run({"home-value", "toggle"}).ok && now("homeValue").toBool() && !run({"home-value"}).ok);
+        QVERIFY(run({"chart", "global"}).ok && now("chart") == "global" && !run({"chart", "both"}).ok && run({"panels", "reset"}).ok && now("chart") == "home");
+        QVERIFY(run({"city", "remove", "Millcreek"}).ok);
+    }
+
     void commandsAreObeyed() {
         fill(Species::Salt, 240);
         fill(Species::Vapor, 240);
@@ -267,7 +290,7 @@ private slots:
         const auto menu = QJsonDocument::fromJson("{" + file.readAll().trimmed().chopped(1) + "}").object();
         QVERIFY(menu.size() > 40);
         App app;
-        QVERIFY(app.run({"city", "add", "Here", "40", "-111"}).ok);   // for Only Yours
+        QVERIFY(app.run({"home", "set", "Here", "40", "-111"}).ok);   // for Only Yours and Fly Home
         int actions = 0, marks = 0;
         for (auto row = menu.begin(); row != menu.end(); ++row) {
             QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));
@@ -450,6 +473,33 @@ private slots:
             const auto [code, said] = started(still + more, environment);
             QVERIFY2(code == 1 && said.contains("WIDTHxHEIGHT"), qPrintable(more.join(' ') + ": " + said));
         }
+    }
+
+    void aStillFliesOnlyToACity() {
+        const QStringList still{"--snapshot", home.filePath("still.png"), "64x64@1", "0.5", "--fly"};
+        for (const QStringList &more : {QStringList{"1.0"}, QStringList{"2", "--home", "40.69,-111.88=Millcreek"}, QStringList{"far", "--home", "40.69,-111.88=Millcreek"}}) {
+            const auto [code, said] = started(still + more, QProcessEnvironment::systemEnvironment());
+            QVERIFY2(code == 1 && said.contains("--fly needs"), qPrintable(said));
+        }
+    }
+
+    void aPictureChangesNothingInItsFolder() {
+        const QString folder = home.filePath("pictures");
+        FieldStore store(Species::Salt, folder);
+        const ModelStep step = *ModelStep::at(QDateTime::fromString("2026-12-30T13:30:00Z", Qt::ISODate));
+        // One older than any kept, and what a save left behind.
+        for (const int i : {-400, -1, 0}) store.save(QByteArray(FieldStore::fileSize, 0), step.advanced(i));
+        QFile old(folder + "/20261215_1330.f16.V2XuRo");
+        QVERIFY(old.open(QFile::WriteOnly) && old.write("old") == 3 && old.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFile::FileModificationTime));
+        old.close();
+        const auto list = [&] { return QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot); };
+        const QStringList before = list();
+        started({"--snapshot", home.filePath("still.png"), "64x64@1", "0.5", folder}, QProcessEnvironment::systemEnvironment());
+        QCOMPARE(list(), before);
+        QCOMPARE(before.size(), 4);
+        // The app clears its own folder.
+        FieldStore(Species::Salt, folder);
+        QVERIFY(!QFile::exists(old.fileName()));
     }
 
     void thePackageCanRunItsChecks() {

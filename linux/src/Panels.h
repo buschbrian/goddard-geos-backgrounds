@@ -78,6 +78,8 @@ private:
     std::array<Tick, 7> ticks;
 
     std::optional<Layout> layout;
+    /// The home city, whose own line the chart shows unless the global mean was chosen.
+    std::optional<Place> home;
     Look look;
     Arrangement arrangement;
     QSizeF screen;
@@ -102,7 +104,7 @@ private:
     void showLabels(std::optional<float> sharedTop);
     void placeLabels();
     void divide();
-    void updatePanels(const Moment &, const Statistics &);
+    void updatePanels(const Moment &, const Statistics &, Engine *);
     void updateLabels(const Moment &, const std::optional<QString> &status);
     void tell(std::optional<int> here, const std::vector<Species> &, std::optional<QString> problem, bool beside, const QString &usual);
 

@@ -9,8 +9,8 @@ class NameArt {
 public:
     static constexpr double halo = 2;
 
-    /// size in text points. Inter, else the system sans. A home's name is in a color of its own.
-    NameArt(double size, int weight, bool isHome = false);
+    /// size in text points. Inter, else the system sans. A home's name is in a color of its own. The digits of a value that changes have one width.
+    NameArt(double size, int weight, bool isHome = false, bool isNumber = false);
 
     double height() const { return lineHeight; }
     double width(const QString &) const;

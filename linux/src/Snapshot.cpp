@@ -17,7 +17,7 @@
 
 static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
                            "[--forecast] [--events FILE] [--no-places] [--no-borders] "
-                           "[--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
+                           "[--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
 
 static void draw(QStringList arguments) {
     /// Reads "--name value" and takes it out of the arguments.
@@ -63,7 +63,8 @@ static void draw(QStringList arguments) {
         return some;
     };
     state.arrangement = {set("--hide", panel::all(), panel::raw), set("--swap", row::all(), row::raw),
-                         pick("--text", textSize::all(), textSize::raw, TextSize::Standard), pick("--globe-size", globeSize::all(), globeSize::raw, GlobeSize::Full)};
+                         pick("--text", textSize::all(), textSize::raw, TextSize::Standard), pick("--globe-size", globeSize::all(), globeSize::raw, GlobeSize::Full),
+                         pick("--chart", chartSubject::all(), chartSubject::raw, ChartSubject::Home)};
     state.cities = pick("--cities", cityDensity::all(), cityDensity::raw, CityDensity::Standard);
     for (const char *name : {"--city", "--home"}) {
         const auto city = option(name);
@@ -72,7 +73,18 @@ static void draw(QStringList arguments) {
         if (!at || city->section('=', 1).isEmpty()) throw std::runtime_error(std::string(name) + " needs LATITUDE,LONGITUDE=NAME");
         state.ownCities.push_back({city->section('=', 1), at->first, at->second, QString(name) == "--home"});
     }
+    std::optional<double> along;
+    std::optional<Place> visited;
+    if (const auto value = option("--fly")) {
+        bool isNumber = false;
+        along = value->toDouble(&isNumber);
+        if (!isNumber || !(*along >= 0 && *along <= 1) || state.ownCities.empty())
+            throw std::runtime_error("--fly needs how far along the flight is, from 0 to 1, and a --home or --city to fly to");
+        visited = state.home().value_or(state.ownCities[0]);
+    }
+    state.showsHomeValue = !arguments.removeAll("--no-home-value");
     state.showsPlaces = !arguments.removeAll("--no-places");
+    if (!state.showsPlaces) state.ownCities.clear();
     state.showsBorders = !arguments.removeAll("--no-borders");
     const bool forecast = arguments.removeAll("--forecast");
     const auto size = QRegularExpression(R"(^(\d+)x(\d+)@[\d.]+$)").match(arguments.value(1));
@@ -84,15 +96,21 @@ static void draw(QStringList arguments) {
     std::vector<std::shared_ptr<FieldStore>> stores;
     for (Species s : show::species(show)) {
         const QString folder = arguments.size() < 4 ? FieldStore::defaultFolder(s) : show == Show::Together ? arguments[3] + "/" + species::folderName(s) : arguments[3];
-        stores.push_back(std::make_shared<FieldStore>(s, folder));
+        stores.push_back(std::make_shared<FieldStore>(s, folder, true));
     }
     Engine engine(stores, show, forecast);
     if (forecast && !(engine.window() && engine.window()->run)) throw std::runtime_error("No forecast run in that folder meets the analysis");
     engine.seek(phase);
+    if (visited) engine.flyTo(*visited, *along);
     state.engine = &engine;
     state.moment = engine.advance(0);
-    if (const auto window = engine.window()) for (Species s : state.moment.layers()) engine.statistics(s).computeNow(*window);
+    if (const auto window = engine.window())
+        for (Species s : state.moment.layers()) {
+            engine.statistics(s).computeNow(*window);
+            if (const auto home = state.home()) engine[s].home.computeNow(*window, GridCell::of(*home));
+        }
 
+    state.isStill = true;
     state.size = {size.captured(1).toDouble(), size.captured(2).toDouble()};
     state.scale = qGuiApp->devicePixelRatio();
     // Room for a bar above and one below, as in the Mac app's stills.
@@ -109,7 +127,6 @@ static void draw(QStringList arguments) {
     window.setColor(Qt::transparent);
     window.resize(state.size.toSize());
     PlacesItem places(window.contentItem());
-    places.setStill(true);
     places.setEvents(events);
     places.setSize(state.size);
     places.setState(state);

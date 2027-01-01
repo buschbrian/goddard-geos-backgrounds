@@ -95,7 +95,7 @@ int main(int argc, char **argv)
         if (!file.open(QIODevice::ReadOnly)) return 2;
         item->setEvents(eventfeed::decode(file.readAll()));
     }
-    item->setStill(true);
+    state.isStill = true;
     item->setState(state);
     window.show();
     const QImage picture = window.grabWindow();
@@ -129,7 +129,7 @@ int main(int argc, char **argv)
 
     if (args.contains("--bench")) {
         // A loop of 240 seconds at 120 frames a second, as costOfNames does.
-        item->setStill(false);
+        state.isStill = false;
         QSGNode *node = nullptr;
         std::vector<double> state_ms, paint_ms;
         QElapsedTimer pace, clock;

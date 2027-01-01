@@ -4,6 +4,7 @@ namespace {
 struct Words { const char *raw, *name; };
 constexpr Words panels[] = {{"dataset", "Dataset"}, {"date", "Date and Maximum"}, {"legend", "Legend"}, {"numbers", "Global Numbers"},
                             {"chart", "30-Day Chart"}, {"timeline", "Timeline"}, {"method", "How It Is Made"}, {"sources", "Sources"}};
+constexpr Words subjects[] = {{"global", "Global Mean"}, {"home", "Home City"}};
 constexpr Words rows[] = {{"top", "Dataset and Date"}, {"middle", "Legend and Numbers"}, {"bottom", "Sources and Timeline"}};
 struct Size { const char *raw, *name; double factor; };
 constexpr Size texts[] = {{"small", "Small", 0.8}, {"standard", "Standard", 1}, {"large", "Large", 1.2}};
@@ -41,6 +42,14 @@ QString textSize::raw(TextSize t) { return QString::fromLatin1(texts[int(t)].raw
 QString textSize::name(TextSize t) { return QString::fromLatin1(texts[int(t)].name); }
 double textSize::factor(TextSize t) { return texts[int(t)].factor; }
 std::optional<TextSize> textSize::named(const QString &raw) { return find(all(), raw, textSize::raw); }
+
+const std::vector<ChartSubject> &chartSubject::all() {
+    static const std::vector<ChartSubject> list{ChartSubject::Global, ChartSubject::Home};
+    return list;
+}
+QString chartSubject::raw(ChartSubject c) { return QString::fromLatin1(subjects[int(c)].raw); }
+QString chartSubject::name(ChartSubject c) { return QString::fromLatin1(subjects[int(c)].name); }
+std::optional<ChartSubject> chartSubject::named(const QString &raw) { return find(all(), raw, chartSubject::raw); }
 
 const std::vector<GlobeSize> &globeSize::all() {
     static const std::vector<GlobeSize> list{GlobeSize::Small, GlobeSize::Medium, GlobeSize::Full};

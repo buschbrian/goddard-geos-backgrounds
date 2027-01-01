@@ -50,7 +50,8 @@ double Wallpaper::refresh() const { return window.screen() && window.screen()->r
 void Wallpaper::setFrameRate(bool saving, bool lowPower) {
     isSaving = saving;
     isLowPower = lowPower;
-    rate = framesPerSecond(refresh(), engine.secondsPerDay > 20, saving, lowPower);
+    isFlying = engine.flight().has_value();
+    rate = framesPerSecond(refresh(), engine.secondsPerDay > 20 && !isFlying, saving, lowPower);
 }
 
 void Wallpaper::setFacts(const ScreenFacts &facts) {
@@ -68,6 +69,7 @@ void Wallpaper::apply(const Settings &settings, const Look &chosen) {
     showsBorders = settings.showBorders;
     showsPlaces = settings.showPlaces;
     showsPanels = settings.showPanels;
+    showsHomeValue = settings.showHomeValue;
     if (window.isVisible()) return takeLook();
     look = wanted;
     window.setColor(look.pageColor());
@@ -88,7 +90,9 @@ void Wallpaper::setEvents(std::optional<std::vector<NaturalEvent>> events) {
     wake();
 }
 
-bool Wallpaper::isRunning() const { return !engine.paused && !now.isCovered && window.isExposed(); }
+bool Wallpaper::isStill() const { return engine.isStill() && seconds() >= restsFrom; }
+
+bool Wallpaper::isRunning() const { return !isStill() && !now.isCovered && window.isExposed(); }
 
 void Wallpaper::wake() { if (!next.isActive()) next.start(0); }
 
@@ -110,6 +114,9 @@ void Wallpaper::draw() {
     ScreenState state;
     state.engine = &engine;
     state.moment = engine.advance(frameTime);
+    if (engine.flight()) restsFrom = real + 1;
+    if (isFlying != engine.flight().has_value()) setFrameRate(isSaving, isLowPower);
+    state.isStill = isStill();
     state.look = look;
     state.size = window.size();
     state.free = free();
@@ -129,8 +136,10 @@ void Wallpaper::draw() {
     state.showsBorders = showsBorders;
     state.showsPlaces = showsPlaces;
     state.showsPanels = showsPanels;
+    state.showsHomeValue = showsHomeValue;
     state.status = engine.status();
     for (QQuickItem *item : {static_cast<QQuickItem *>(globe), static_cast<QQuickItem *>(places), static_cast<QQuickItem *>(panels)}) item->setSize(state.size);
+    globe->setOpacity(state.moment.view ? state.moment.view->opacity : 1);
     globe->setState(state);
     places->setState(state);
     panels->setState(state);

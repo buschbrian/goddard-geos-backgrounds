@@ -8,5 +8,10 @@ layout(location = 0) out float covered;
 
 // Blended by the larger value, so a joint or a crossing is no stronger than a line.
 void main() {
-    covered = (1.0 - smoothstep(-0.5, 0.5, abs(across) - lineWidth * 0.5)) * smoothstep(0.05, 0.45, facing);
+    float faces = facing;
+    if (zoom > 1.0) {
+        vec2 p = (gl_FragCoord.xy + linesFrom - center) / radius;
+        faces = min(faces, dot(p, p) < 1.0 ? discFacing(p) : 0.0);
+    }
+    covered = (1.0 - smoothstep(-0.5, 0.5, abs(across) - lineWidth * 0.5)) * smoothstep(0.05, 0.45, faces);
 }

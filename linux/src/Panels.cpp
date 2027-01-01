@@ -2,6 +2,7 @@
 // the numbers computed from the fields on screen, and their chart. Below, the timeline, credit and color scale.
 #include "Panels.h"
 #include "StatsCache.h"
+#include "Track.h"
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
@@ -168,7 +169,7 @@ QImage dashes(QImage image, double width, double k, const QColor &color) {
 }
 
 QString number(float value) { return QString::asprintf("%g", value); }
-QString earthCredit(const Look &look) { return u(look.showsLights() ? "Lights" : "Land"); }
+QString earthCredit(const Look &look) { return u(look.showsLights() ? "Lights: NASA Earth Observatory" : "Land: Natural Earth"); }
 }
 
 // MARK: Pieces
@@ -358,13 +359,15 @@ void Panels::hide(Piece *p, bool hidden) {
 
 bool Panels::update(const ScreenState &state, const Statistics &statistics) {
     bool rebuilt = false;
-    if (!layout || state.size != screen || state.free != free || state.scale != scale || !(state.look == look)
+    const auto chosen = state.engine && state.arrangement.chart == ChartSubject::Home ? state.home() : std::nullopt;
+    if (!layout || state.size != screen || state.free != free || state.scale != scale || !(state.look == look) || chosen != home
         || !(state.arrangement == arrangement)) {
         *this = Panels(state.look);
         screen = state.size;
         free = state.free;
         scale = state.scale;
         arrangement = state.arrangement;
+        home = chosen;
         layout.emplace(screen, free, arrangement);
         zoom = layout->zoom;
         k = scale * zoom;
@@ -398,7 +401,7 @@ bool Panels::update(const ScreenState &state, const Statistics &statistics) {
         groups = next;
         changed = true;
     }
-    if (state.showsPanels) updatePanels(moment, statistics);
+    if (state.showsPanels) updatePanels(moment, statistics, state.engine);
     updateLabels(moment, state.status);
     return changed;
 }
@@ -590,7 +593,7 @@ void Panels::show(const std::vector<Species> &layers) {
     hasMarker[0] = hasMarker[1] = false;
 }
 
-void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
+void Panels::updatePanels(const Moment &moment, const Statistics &statistics, Engine *engine) {
     if (!layout->statistics || moment.isWaiting || !moment.window) return;
     const auto &layers = arranged;
     const FieldWindow &window = *moment.window;
@@ -601,6 +604,12 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
         caches.back()->prepare(window);
         revisions.push_back(caches.back()->revision());
     }
+    if (home)
+        for (Species s : layers) {
+            HomeCache &cache = (*engine)[s].home;
+            cache.prepare(window, GridCell::of(*home));
+            revisions.push_back(cache.revision());
+        }
     const FieldID shown = window.shown(moment.phase);
     const ModelStep step = shown.step;
     const Numbers current{layers, step, window, revisions};
@@ -615,23 +624,38 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
                  : u(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours"));
     say(facts[5].second, !window.run ? QString::asprintf("%d fields, %d days", FieldWindow::count, FieldWindow::days)
                                      : QString::asprintf("%d days, then 5 of forecast", FieldWindow::days));
-    std::vector<std::vector<std::optional<float>>> means;
+    std::vector<std::vector<std::optional<float>>> lines;
     int fewest = FieldWindow::count;
-    for (StatsCache *cache : caches) {
-        auto &line = means.emplace_back();
-        int here = 0;
+    for (size_t j = 0; j < layers.size(); ++j) {
+        auto &line = lines.emplace_back();
         for (int i = 0; i < FieldWindow::count; ++i) {
-            const auto found = cache->values().constFind(window.oldest().advanced(i));
-            if (found == cache->values().constEnd()) line.push_back(std::nullopt);
-            else {
-                line.push_back(found->mean);
-                ++here;
+            const ModelStep at = window.oldest().advanced(i);
+            if (home) {
+                const auto &values = (*engine)[layers[j]].home.values();
+                const auto found = values.constFind(at);
+                line.push_back(found == values.constEnd() ? std::nullopt : std::optional(*found));
+            } else {
+                const auto found = caches[j]->values().constFind(at);
+                line.push_back(found == caches[j]->values().constEnd() ? std::nullopt : std::optional(found->mean));
             }
         }
-        fewest = std::min(fewest, here);
+        fewest = std::min(fewest, int(std::ranges::count_if(line, [](const auto &v) { return v.has_value(); })));
     }
-    say(spans, moment.loaded ? QString::asprintf("GLOBAL MEAN, %d FIELDS", fewest)
-                             : QString::asprintf("GLOBAL MEAN, %d DAYS", FieldWindow::days));
+    const auto amount = [&](float value) { return home ? species::here(layers[0], value) : species::mean(layers[0], value); };
+    // The heading says whose line it is, and a long name is cut short before it reaches the range.
+    const auto head = [&](const QString &words) {
+        say(range, words);
+        const QString ending = moment.loaded ? QString::asprintf(", %d FIELDS", fewest) : QString::asprintf(", %d DAYS", FieldWindow::days);
+        QString name = home ? home->name.toUpper() : u("GLOBAL MEAN");
+        const double room = Layout::labelWidth - (words.isEmpty() ? 0 : range->glyphs.width() + 12);
+        const auto fits = [&](const QString &text) { return setLine(text + ending, spans->size, spans->weight, nullptr) <= room * fine; };
+        if (home && !fits(name)) {
+            while (!name.isEmpty() && !fits(name + u("…"))) name.chop(name.back().isLowSurrogate() ? 2 : 1);
+            while (name.endsWith(u' ') || name.endsWith(u',')) name.chop(1);
+            name += u("…");
+        }
+        say(spans, name + ending);
+    };
     for (size_t i = 0; i < layers.size(); ++i) {
         const Species s = layers[i];
         const auto now = caches[i]->value(shown);
@@ -651,7 +675,7 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
 
     // Two lines share one axis, so their heights compare.
     std::optional<float> low, high;
-    for (const auto &line : means)
+    for (const auto &line : lines)
         for (const auto &v : line)
             if (v) {
                 low = std::min(low.value_or(*v), *v);
@@ -663,10 +687,10 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
             hasMarker[i] = false;
             hide(columns[i].marker, true);
         }
-        say(range, QString());
+        head(QString());
         return;
     }
-    say(range, (isShared ? u("Both ") : QString()) + species::mean(layers[0], *low) + u(" to ") + species::mean(layers[0], *high));
+    head((isShared ? u("Both ") : QString()) + amount(*low) + u(" to ") + amount(*high) + (home ? species::shareUnit(layers[0]) : QString()));
     // On the timeline each day of the chart is over its own date, so a forecast shortens it.
     const double width = chartArea.width() * (layout->chart ? window.boundary() : 1), height = chartArea.height();
     const auto point = [&](int i, float v) {
@@ -674,11 +698,13 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
         return QPointF(width * i / (FieldWindow::count - 1), height - (2 + y * (height - 4)));
     };
     const SaltStyle colors = look.core(int(layers.size()));
+    // The home's line is in its color. Two of them keep their layers' colors, which tell them apart.
+    const bool isOfHome = home && !isShared;
     for (size_t j = 0; j < layers.size(); ++j) {
         QPainterPath path;
         bool open = false;
         for (int i = 0; i < FieldWindow::count; ++i) {
-            const auto v = means[j][i];
+            const auto v = lines[j][i];
             if (!v) {
                 open = false;
                 continue;
@@ -698,13 +724,13 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
             p.setRenderHint(QPainter::Antialiasing);
             p.scale(k, k);
             p.translate(1, 1);
-            p.strokePath(path, QPen(species::color(layers[j], species::accent(layers[j]), 0.9, colors), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.strokePath(path, QPen(isOfHome ? look.home() : species::color(layers[j], species::accent(layers[j]), 0.9, colors), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         }
         picture(columns[j].line, around, image);
 
         // The line is analysis only, so a forecast field has no place on it.
         const int i = int(window.oldest().distance(step));
-        const auto now = isForecast || i < 0 || i >= FieldWindow::count ? std::nullopt : means[j][i];
+        const auto now = isForecast || i < 0 || i >= FieldWindow::count ? std::nullopt : lines[j][i];
         hasMarker[j] = now.has_value();
         hide(columns[j].marker, !now || !layout->shows(Panel::Chart));
         if (!now) continue;
@@ -713,7 +739,7 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics) {
             QPainter p(&dot);
             p.setRenderHint(QPainter::Antialiasing);
             p.setPen(Qt::NoPen);
-            p.setBrush(species::color(layers[j], 1, 1, colors));
+            p.setBrush(isOfHome ? look.home() : species::color(layers[j], 1, 1, colors));
             p.drawEllipse(QRectF(dot.rect()));
         }
         const QPointF at = chartArea.topLeft() + point(i, *now) - QPointF(3, 3);
@@ -741,7 +767,7 @@ void Panels::showLabels(std::optional<float> shared) {
     // Short form. About the Data has the full acknowledgements.
     say(sources[1], u("GEOS-FP: NASA Goddard Space Flight Center,"));
     say(sources[2], u("Global Modeling and Assimilation Office"));
-    say(sources[3], earthCredit(look) + u(": NASA Earth Observatory, Black Marble"));
+    say(sources[3], earthCredit(look) + u(look.showsLights() ? ", Black Marble" : ", public domain"));
     say(sources[4], u("This app is not made or endorsed by NASA"));
     const float end = shared.value_or(species::top(s));
     const auto values = isShared ? species::sharedTicks() : species::ticks(s);
@@ -918,6 +944,7 @@ void Panels::updateLabels(const Moment &moment, const std::optional<QString> &st
     hide(banner, !(forecast && !layout->method));
     // Dates are formatted only when something they say has changed, not on every frame.
     if (!written || !(*written == words)) {
+        if (written && written->run != words.run) drawnTo.reset();
         written = std::make_shared<const Written>(words);
         const bool hasPanels = layout->statistics.has_value(), hasLegend = layout->flanks.has_value();
         const QString waiting = u("Waiting for NASA data");
@@ -928,7 +955,7 @@ void Panels::updateLabels(const Moment &moment, const std::optional<QString> &st
         say(markDate, moment.window ? moment.window->newest.dayLabel() : QString());
         say(first, moment.window ? moment.window->oldest().dayLabel() : QString());
         say(last, moment.window ? moment.window->last().dayLabel() : QString());
-        say(credit, u("GEOS-FP: NASA Goddard · ") + earthCredit(look) + u(": NASA Earth Observatory"));
+        say(credit, u("GEOS-FP: NASA Goddard · ") + earthCredit(look));
         const bool beside = moment.isWaiting && hasLegend;
         std::optional<QString> problem = status;
         if (problem && problem->startsWith(u("Loading"))) problem.reset();

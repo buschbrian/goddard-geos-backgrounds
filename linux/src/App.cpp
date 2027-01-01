@@ -20,6 +20,8 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   globe NAME        lights, dark, outlines
   from NAME         arctic, north, equator, south, antarctic
   places, borders, panels, events, forecast    on, off or toggle
+  home-value        on, off or toggle the model's value under the name of your home city
+  chart NAME        what the 30-day chart draws once a home city is set: global, home
   panel NAME        on, off or toggle one of dataset, date, legend, numbers, chart, timeline, method, sources
   swap ROW          the left and right of top, middle or bottom change places, and again to change back
   panels reset      every panel back where it was, at its usual size
@@ -31,6 +33,9 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   city add NAME LATITUDE LONGITUDE             such as city add "Salt Lake City" 40.76 -111.89
   city remove NAME
   city list
+  fly home          a closer look at your home city for 20 seconds. Again, and it goes back early
+  fly NAME          the same for a city you added
+  fly back
   pause             on, off or toggle. Alone it is on
   resume
   speed NAME        fast, normal, slow
@@ -81,6 +86,7 @@ void App::start() {
     showScreens();
 
     connect(&updater, &Updater::changed, this, [this] { if (engine.paused) wake(); });
+    connect(&engine, &Engine::arrived, this, [this] { if (engine.paused) wake(); });
     updater.start();
     updater.followSystem();
     events.run(settings.showEvents);
@@ -111,6 +117,11 @@ void App::add(QScreen *screen) {
 }
 
 void App::apply() {
+    const auto &own = settings.ownCities;
+    const auto home = std::ranges::find_if(own, &Place::isHome);
+    engine.homeCell = home == own.end() ? std::nullopt : std::optional(GridCell::of(*home));
+    // A city that was removed or moved is no place to be.
+    if (const auto place = engine.destination(); place && std::ranges::none_of(own, [&](const Place &p) { return p.isSame(place); })) engine.flyBack();
     const Look look = settings.look(qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Light);
     for (auto &wallpaper : wallpapers) wallpaper->apply(settings, look);
     findChoices();
@@ -118,6 +129,7 @@ void App::apply() {
 
 void App::matchPower() {
     engine.turnsGlobe = settings.turnsGlobe.value_or(!power.reducedMotion);
+    engine.setCutsFlights(power.reducedMotion);
     for (auto &wallpaper : wallpapers) wallpaper->setFrameRate(power.onBattery && !settings.fullRateOnBattery, power.savesPower);
 }
 
@@ -146,6 +158,7 @@ bool App::changes(const QString &choice) const {
 void App::findChoices() {
     QStringList none;
     if (settings.ownCities.empty() && settings.cities != CityDensity::Own) none << "cities-own";
+    if (std::ranges::none_of(settings.ownCities, &Place::isHome)) none << "home";
     // What is chosen stays listed, so that it can be seen and undone.
     if (!settings.arrangement.swapped.contains(Row::Middle) && !changes("swap-middle")) none << "swap-middle";
     for (TextSize t : textSize::all())
@@ -192,7 +205,7 @@ Reply App::run(const QStringList &words) {
     };
 
     // A word too many may be a mistake in what matters, so nothing is done.
-    static const QHash<QString, int> most{{"layer", 2}, {"next", 1}, {"layers", 1}, {"theme", 2}, {"colors", 2}, {"globe", 2}, {"from", 2}, {"places", 2}, {"borders", 2}, {"panels", 2},
+    static const QHash<QString, int> most{{"layer", 2}, {"next", 1}, {"layers", 1}, {"theme", 2}, {"colors", 2}, {"globe", 2}, {"from", 2}, {"places", 2}, {"home-value", 2}, {"chart", 2}, {"fly", 2}, {"borders", 2}, {"panels", 2},
         {"events", 2}, {"forecast", 2}, {"panel", 3}, {"swap", 3}, {"text", 2}, {"globe-size", 2}, {"cities", 2}, {"pause", 2}, {"resume", 1}, {"speed", 2}, {"turn", 2},
         {"full-rate", 2}, {"first-day", 1}, {"newest-day", 1}, {"check", 1}, {"remove", 2}, {"status", 2}, {"quit", 1}};
     const bool isLong = command == "home" ? value != "set" && words.size() > 2 : command == "city" ? (value == "list" && words.size() > 2) || (value == "remove" && words.size() > 3)
@@ -263,6 +276,21 @@ Reply App::run(const QStringList &words) {
             return refused("a " + globeSize::raw(*one) + " globe would look no different on any screen here, where the words have already made it smaller");
         return done([&] { settings.arrangement.globe = *one; apply(); });
     }
+    if (command == "chart") {
+        const auto one = chosen(chartSubject::all(), chartSubject::raw, value);
+        return one ? done([&] { settings.arrangement.chart = *one; apply(); }) : refused(list(chartSubject::all(), chartSubject::raw));
+    }
+    if (command == "fly") {
+        const auto &own = settings.ownCities;
+        const QString name = value.simplified().left(40);
+        auto place = std::ranges::find(own, name, &Place::name);
+        if (place == own.end() && name == "home") place = std::ranges::find_if(own, &Place::isHome);
+        if (place != own.end()) engine.fly(*place);
+        else if (name == "back") engine.flyBack();
+        else return refused(name == "home" ? "set a home city first, with home set" : "home, back, or the name of a city you added");
+        wake();
+        return {};
+    }
     if (command == "cities") {
         const auto one = chosen(cityDensity::all(), cityDensity::raw, value);
         if (!one) return refused(list(cityDensity::all(), cityDensity::raw));
@@ -328,7 +356,7 @@ Reply App::run(const QStringList &words) {
         }
         return refused("add, remove or list");
     }
-    for (auto [name, setting] : {std::pair{"places", &Settings::showPlaces}, {"borders", &Settings::showBorders}, {"panels", &Settings::showPanels},
+    for (auto [name, setting] : {std::pair{"places", &Settings::showPlaces}, {"home-value", &Settings::showHomeValue}, {"borders", &Settings::showBorders}, {"panels", &Settings::showPanels},
                                  {"events", &Settings::showEvents}, {"forecast", &Settings::includeForecast}, {"full-rate", &Settings::fullRateOnBattery}}) {
         if (command != name) continue;
         const auto on = flip(value, settings.*setting);
@@ -453,6 +481,7 @@ QJsonObject App::json() {
             {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
             {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"textSize", textSize::raw(settings.arrangement.text)},
             {"globeSize", globeSize::raw(settings.arrangement.globe)}, {"cities", cityDensity::raw(settings.cities)},
+            {"homeValue", settings.showHomeValue}, {"chart", chartSubject::raw(settings.arrangement.chart)}, {"flying", engine.destination().has_value()},
             {"events", settings.showEvents}, {"fullRateOnBattery", settings.fullRateOnBattery}, {"onBattery", power.onBattery}, {"savesPower", power.savesPower},
             {"layers", layers}, {"screens", screens}};
 }

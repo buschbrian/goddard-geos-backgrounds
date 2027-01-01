@@ -45,6 +45,7 @@ Settings::Settings(const QString &path) : path(path) {
     from = look::tilt(word("from")).value_or(from);
     if (double seconds = file.value("secondsPerDay").toDouble(); seconds > 0) secondsPerDay = std::max(seconds, 1.0);
     showPlaces = flag("showPlaces", showPlaces);
+    showHomeValue = flag("homeValue", showHomeValue);
     showBorders = flag("showBorders", showBorders);
     showPanels = flag("showPanels", showPanels);
     showEvents = flag("showEvents", showEvents);
@@ -57,6 +58,7 @@ Settings::Settings(const QString &path) : path(path) {
     for (const QString &one : word("swappedPanels").split(' ')) if (const auto r = row::named(one)) arrangement.swapped.insert(*r);
     arrangement.text = textSize::named(word("textSize")).value_or(arrangement.text);
     arrangement.globe = globeSize::named(word("globeSize")).value_or(arrangement.globe);
+    arrangement.chart = chartSubject::named(word("chartShows")).value_or(arrangement.chart);
     cities = cityDensity::named(word("cities")).value_or(cities);
     unavailable = word("unavailable").split(' ', Qt::SkipEmptyParts);
     const QString cityText = file.value("ownCities").toStringList().join(',');   // a comma outside quotes makes a list of it
@@ -83,6 +85,7 @@ bool Settings::save() {
     file.setValue("from", look::raw(from));
     file.setValue("secondsPerDay", secondsPerDay);
     file.setValue("showPlaces", showPlaces);
+    file.setValue("homeValue", showHomeValue);
     file.setValue("showBorders", showBorders);
     file.setValue("showPanels", showPanels);
     file.setValue("showEvents", showEvents);
@@ -98,6 +101,7 @@ bool Settings::save() {
     file.setValue("swappedPanels", swapped.join(' '));
     file.setValue("textSize", textSize::raw(arrangement.text));
     file.setValue("globeSize", globeSize::raw(arrangement.globe));
+    file.setValue("chartShows", chartSubject::raw(arrangement.chart));
     file.setValue("cities", cityDensity::raw(cities));
     file.setValue("unavailable", unavailable.join(' '));
     if (!damaged || ownCities != *damaged) {

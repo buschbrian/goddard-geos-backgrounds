@@ -17,8 +17,9 @@ struct Uniforms {
     float hasMotion, hasSecond, secondHasMotion, coast;
     float scaleTop, scaleBottom, colorStep, lineWidth;
     float linesFrom[2], linesSize[2];
+    float zoom, none[3];
 };
-static_assert(sizeof(Uniforms) == 208);
+static_assert(sizeof(Uniforms) == 224);
 
 static QShader shader(const QString &name) {
     QFile file(":/globe/shaders/" + name + ".qsb");
@@ -370,6 +371,7 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     u.lineWidth = f.borderWidth;
     u.linesFrom[0] = float(linesFrom.x()); u.linesFrom[1] = float(linesFrom.y());
     u.linesSize[0] = float(linesSize.width()); u.linesSize[1] = float(linesSize.height());
+    u.zoom = f.zoom;
 
     std::vector<QRhiTexture *> textures = {globe == SALT_GLOBE_LIGHTS ? lights.get() : blank.get(), land ? land.get() : blank.get(),
                                            hasLines ? lines.get() : blank.get()};

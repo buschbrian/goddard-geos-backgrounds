@@ -90,15 +90,16 @@ float saltDepth(sampler2D a, sampler2D b, sampler2D motion, sampler2D before, sa
     float contrast = 0.8 * blend * (1.0 - blend);
     int taps = clamp(int(ceil(length(across) * 1.5)), 1, 6);
     float sum = 0.0;
+    // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
+    // Movement hardly changes over one pixel, so it is read once for all its taps.
+    vec2 at = ((cell - 0.5) * 0.5 + 0.5) / vec2(576.0, 361.0);
+    vec2 full = hasMotion * textureLod(motion, at, 0.0).rg;
+    vec2 last = hasMotion * textureLod(before, at, 0.0).rg, next = hasMotion * textureLod(after, at, 0.0).rg;
+    vec2 moved = whole * full + leave * (last + full) + reach * (full + next);
+    // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
+    vec2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
     for (int i = 0; i < taps; ++i) {
         vec2 c = cell + across * ((float(i) + 0.5) / float(taps) - 0.5);
-        // Slide both real fields along the estimated path. At mix 0 and 1 this is exactly NASA's field.
-        vec2 at = ((c - 0.5) * 0.5 + 0.5) / vec2(576.0, 361.0);
-        vec2 full = hasMotion * textureLod(motion, at, 0.0).rg;
-        vec2 last = hasMotion * textureLod(before, at, 0.0).rg, next = hasMotion * textureLod(after, at, 0.0).rg;
-        vec2 moved = whole * full + leave * (last + full) + reach * (full + next);
-        // Summed from its own small parts. As full - moved, rounding at mix 1 shifted the lookup by a hair.
-        vec2 remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
         sum += mix(sampleField(a, c - moved, contrast), sampleField(b, c + remain, contrast), blend);
     }
     return sum / float(taps);
@@ -141,10 +142,12 @@ void main() {
 
     // Derivatives need every pixel of a quad to run this, so clamp to the disc instead of branching.
     vec2 q = p * min(1.0, 0.9999 / max(r, 1e-4));
+    float shown = discFacing(q), closer = 1.0 - 1.0 / zoom;
+    q /= zoom;
     vec3 ray = normalize(vec3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
     float b = kDistance * ray.z;
     vec3 n = vec3(0.0, 0.0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
-    float facing = saturate(dot(n, -ray));
+    float facing = zoom > 1.0 ? shown : saturate(dot(n, -ray));
 
     float cl = cos(latitude), sl = sin(latitude);
     vec3 g = vec3(n.x, n.y * cl + n.z * sl, n.z * cl - n.y * sl);
@@ -162,13 +165,17 @@ void main() {
     vec3 lights = vec3(0.0);
     for (int i = 0; i < 4; ++i) {
         vec2 o = vec2(i & 1, i >> 1) * 0.5 - 0.25;
-        vec3 texel = sampleWide(earth, uv + dx * o.x + dy * o.y, dx * 0.5, dy * 0.5);
+        // Where a texel covers several pixels the taps also spread across it, or its square would show.
+        vec2 at = uv + dx * o.x + dy * o.y + o * 1.4 * closer / vec2(textureSize(earth, 0));
+        vec3 texel = sampleWide(earth, at, dx * 0.5, dy * 0.5);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
         float bright = dot(texel, vec3(0.2126, 0.7152, 0.0722));
         float lit = smoothstep(0.035, 0.16, bright);
         texel = mix(bright * vec3(0.55, 0.95, 1.90), texel, max(lit, 0.08));
         lights += 0.25 * (texel * mix(1.5, 1.9, lit) + vec3(0.0008, 0.0020, 0.0056));
     }
+    // A large city fills many pixels up close and would be one white patch, so its brightest parts are eased to keep their shape.
+    lights /= 1.0 + max(max(lights.r, lights.g), lights.b) * closer;
     surface = lights * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
     // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
     surface = mix(vec3(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
@@ -245,7 +252,8 @@ void main() {
 #endif
 #if IS_LIT
     // Lights bloom a little in clear air and more under salt haze.
-    vec3 near = textureLod(earth, uv, 2.0).rgb, wide = textureLod(earth, uv, 3.5).rgb;
+    // As wide on the screen as on the whole globe, but never as sharp as the lights themselves.
+    vec3 near = textureLod(earth, uv, max(2.0 - log2(zoom), 1.0)).rgb, wide = textureLod(earth, uv, max(3.5 - log2(zoom), 1.5)).rgb;
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
     surface += vec3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
 #endif

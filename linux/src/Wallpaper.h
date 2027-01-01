@@ -66,6 +66,8 @@ private:
     void takeLook();
     void follow();
     double refresh() const;
+    /// Paused, with no visit under way.
+    bool isStill() const;
 
     Engine &engine;
     QScreen *const output;
@@ -84,8 +86,10 @@ private:
     QSizeF laidSize;
     QRectF laidFree;
     std::optional<Arrangement> laid;
-    bool showsBorders = true, showsPlaces = true, showsPanels = true;
+    bool showsBorders = true, showsPlaces = true, showsPanels = true, showsHomeValue = true;
+    /// Names still fade for a moment after a visit ends.
+    double restsFrom = 0;
     double rate = 60, last = 0, frameTime = 0;
-    bool isSaving = false, isLowPower = false, isShown = false;
+    bool isFlying = false, isSaving = false, isLowPower = false, isShown = false;
     quint64 drawn = 0;
 };

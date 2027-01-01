@@ -18,6 +18,7 @@ struct GlobeFrame {
     QSize size;                                              // of the whole drawing
     float centerX = 0, centerY = 0, radius = 0;
     float longitude = 0, latitude = 0;                       // degrees
+    float zoom = 1;                                          // of the globe within its disc
     float saltOpacity = 0, mix = 0;
     float top = 0;                                           // the shared scale's end, or 0 for the layer's own scale
     float borderWidth = 0;                                   // 0 draws none

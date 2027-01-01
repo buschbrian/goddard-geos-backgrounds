@@ -20,7 +20,7 @@ vec3 onScreen(int point) {
     vec3 g = vec3(cos(at.y) * sin(at.x), sin(at.y), cos(at.y) * cos(at.x));
     float cl = cos(latitude), sl = sin(latitude);
     vec3 n = vec3(g.x, g.y * cl - g.z * sl, g.y * sl + g.z * cl);
-    vec2 p = n.xy * sqrt(kDistance * kDistance - 1.0) / (kDistance - n.z);
+    vec2 p = zoom * n.xy * sqrt(kDistance * kDistance - 1.0) / (kDistance - n.z);
     return vec3(center + radius * vec2(p.x, -p.y), dot(n, normalize(vec3(0.0, 0.0, kDistance) - n)));
 }
 

@@ -9,13 +9,14 @@
 
 static constexpr double fine = 16;
 
-NameArt::NameArt(double size, int weight, bool isHome) : isHome(isHome)
+NameArt::NameArt(double size, int weight, bool isHome, bool isNumber) : isHome(isHome)
 {
     font.setFamily(QFontDatabase::hasFamily("Inter") ? "Inter" : QFontDatabase::systemFont(QFontDatabase::GeneralFont).family());
     font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(int(std::lround(size * fine)));
     font.setWeight(QFont::Weight(weight));
     font.setHintingPreference(QFont::PreferNoHinting);
+    if (isNumber) font.setFeature(QFont::Tag("tnum"), 1);
     const QFontMetricsF metrics(font);
     descent = metrics.descent() / fine;
     rise = metrics.ascent() / fine;

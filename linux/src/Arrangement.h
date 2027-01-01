@@ -42,11 +42,21 @@ double factor(GlobeSize);
 std::optional<GlobeSize> named(const QString &raw);
 }
 
+/// What the 30-day chart draws once a home city is set.
+enum class ChartSubject { Global, Home };
+namespace chartSubject {
+const std::vector<ChartSubject> &all();
+QString raw(ChartSubject);
+QString name(ChartSubject);
+std::optional<ChartSubject> named(const QString &raw);
+}
+
 /// Which panels are shown, which rows have their sides the other way around, and how large everything is.
 struct Arrangement {
-    std::set<Panel> hidden;
-    std::set<Row> swapped;
+    std::set<Panel> hidden = {};
+    std::set<Row> swapped = {};
     TextSize text = TextSize::Standard;
     GlobeSize globe = GlobeSize::Full;
+    ChartSubject chart = ChartSubject::Home;
     bool operator==(const Arrangement &) const = default;
 };

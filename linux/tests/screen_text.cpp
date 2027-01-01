@@ -2,6 +2,7 @@
 #include "FieldStore.h"
 #include "Panels.h"
 #include "StatsCache.h"
+#include "Track.h"
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -282,6 +283,8 @@ private slots:
                     // Before the first field that can be shown, large beside the globe.
                     loading.seek(0.1);
                     check("waiting", written(loading, screen), {"Loading " + of, "13%", "33 of 240 fields", "Waiting for NASA data"});
+                    // A blank globe moves to the fields that are here with its next frame.
+                    loading.seek(0.1);
                     check("waiting with a problem", written(loading, screen, {}, error), {"13%", "33 of 240 fields", "NASA's server sent"});
                     // Then beside the date.
                     loading.seek(0.9);
@@ -461,6 +464,86 @@ private slots:
             }
         }
         QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));
+    }
+
+    /// The home's line has its own scale, from its own values. The missing field stays a gap, and the forecast is not among them.
+    void theChartDrawsTheHomeUnlessTheGlobalMeanIsChosen() {
+        QTemporaryDir folder;
+        const Place home{"Millcreek", 40.69, -111.88, true};
+        const GridCell cell = GridCell::of(home);
+        const auto shared = store(Species::Salt, folder.path(), 0, 0);
+        const ModelStep newest = ModelStep::at(QDateTime(QDate(2026, 12, 30), QTime(13, 30), QTimeZone::UTC)).value();
+        const auto field = [&](float value) {
+            std::vector<qfloat16> cells(SALT_CELLS, qfloat16(0.5f));
+            cells[size_t(cell.row * SALT_COLUMNS + cell.column)] = qfloat16(value);
+            return QByteArray(reinterpret_cast<const char *>(cells.data()), qsizetype(cells.size() * 2));
+        };
+        for (int i = 0; i < FieldWindow::count; ++i) if (i != 100) shared->save(field(float(i) / 1000), newest.advanced(i - 239));
+        for (int i = 1; i <= FieldWindow::forecastCount; ++i) shared->forecast(ForecastRun::dayOf(newest.advanced(1)))->save(field(5), newest.advanced(i));
+        Engine engine({std::make_shared<FieldStore>(Species::Salt, shared->folder)}, Show::Salt, true);
+        const FieldWindow window = engine.window().value();
+        QVERIFY(window.run);
+        engine.seek(0.4);
+        engine[Species::Salt].home.computeNow(window, cell);
+        engine.statistics(Species::Salt).computeNow(window);
+        for (const auto &[chart, place, heading] : std::vector<std::tuple<ChartSubject, std::optional<Place>, QString>>{
+                 {ChartSubject::Home, home, "MILLCREEK, 30 DAYS"}, {ChartSubject::Global, home, "GLOBAL MEAN, 30 DAYS"}, {ChartSubject::Home, {}, "GLOBAL MEAN, 30 DAYS"}}) {
+            const bool isHome = heading.startsWith("M");
+            const Screen screen = layouts(screens[3], Arrangement{.chart = chart})[0];
+            ScreenState s = state(engine, screen);
+            if (place) s.ownCities = {*place};
+            Panels panels;
+            update(panels, s);
+            const auto all = seen(panels);
+            QVERIFY(says(all, heading));
+            QCOMPARE(says(all, "0.000 to 0.239"), isHome);
+            const double k = 2 * screen.layout.zoom;
+            const QRectF area(panels.sparkline().topLeft() * k, panels.sparkline().size() * k);
+            const Piece *line = nullptr;
+            for (const Piece &p : panels.pieces())
+                if (p.kind == Piece::Picture && p.group == Piece::Statistics && !p.hidden && p.rect.width() > area.width() * 0.9) line = &p;
+            QVERIFY(line);
+            int colored = 0, last = 0, gap = 0;
+            const QColor own = Look{}.home();
+            for (int x = 0; x < line->image.width(); ++x) {
+                bool isEmpty = true;
+                for (int y = 0; y < line->image.height(); ++y) {
+                    const QColor c = line->image.pixelColor(x, y);
+                    if (c.alpha() < 128) continue;
+                    isEmpty = false;
+                    last = x;
+                    colored += std::abs(c.red() - own.red()) + std::abs(c.green() - own.green()) + std::abs(c.blue() - own.blue()) < 12;
+                }
+                gap += isEmpty && x > area.width() * 0.3 && x < area.width() * 0.5;
+            }
+            QCOMPARE(colored > 100, isHome);
+            QVERIFY2(last <= area.width() * window.boundary() + 2 * k, "no forecast in the line");
+            QVERIFY2(gap > 0, "the missing field stays a gap");
+        }
+    }
+
+    /// A long name gives way to the range, also with large words and on upright screens.
+    void aLongNameLeavesRoomForTheRange() {
+        QTemporaryDir folder;
+        const Place place{"Wolverhampton Heights and Mount Magnolia", 40.69, -111.88, true};
+        for (Show show : {Show::Vapor, Show::Together}) {
+            Engine engine(stores(show, folder.path()), show);
+            engine.seek(0.4);
+            for (Species s : show::species(show)) engine[s].home.computeNow(engine.window().value(), GridCell::of(place));
+            for (const QSizeF &size : {QSizeF(1280, 800), QSizeF(1800, 1169), QSizeF(1080, 1920)})
+                for (TextSize text : {TextSize::Standard, TextSize::Large}) {
+                    const Screen screen = layouts(size, Arrangement{.text = text})[0];
+                    ScreenState s = state(engine, screen);
+                    s.ownCities = {place};
+                    Panels panels;
+                    update(panels, s);
+                    const auto all = seen(panels);
+                    const auto heading = std::find_if(all.begin(), all.end(), [](const Seen &t) { return t.text.startsWith("WOLVER"); });
+                    const auto range = std::find_if(all.begin(), all.end(), [](const Seen &t) { return t.text.contains(" to ") && t.size == 13; });
+                    QVERIFY(heading != all.end() && range != all.end());
+                    QVERIFY2(heading->text.endsWith("…, 30 DAYS") && heading->ink.right() + 8 <= range->ink.left(), qPrintable(heading->what() + " " + range->what()));
+                }
+        }
     }
 
     void everyWordCanBeReadOnItsPage() {

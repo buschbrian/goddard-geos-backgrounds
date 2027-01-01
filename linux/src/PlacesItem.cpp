@@ -10,7 +10,7 @@ static constexpr double citySize = 13, eventSize = 14, ringRadius = 6;
 // A weight above the Mac's medium and semibold: Inter's is drawn lighter than the system typeface there.
 
 PlacesItem::PlacesItem(QQuickItem *parent)
-    : QQuickItem(parent), cityArt(citySize, QFont::DemiBold), homeArt(citySize + 2, QFont::Bold, true), eventArt(eventSize, QFont::Bold), headingArt(12, QFont::DemiBold),
+    : QQuickItem(parent), cityArt(citySize, QFont::DemiBold), homeArt(citySize + 2, QFont::Bold, true), noteArt(citySize, QFont::DemiBold, true, true), eventArt(eventSize, QFont::Bold), headingArt(12, QFont::DemiBold),
       creditArt(Layout::text, QFont::Normal),
       eventNames({[this](const QString &name) { return eventArt.width(name); }, eventArt.height()})
 {
@@ -23,10 +23,12 @@ void PlacesItem::listCities(std::vector<Place> mine, CityDensity cities)
 {
     own = std::move(mine);
     density = cities;
-    fades = {};
-    cityList = citiesWith(own, density);
-    cityWidths.clear();
-    for (const City &city : cityList) cityWidths.push_back((city.isHome ? homeArt : cityArt).width(city.name));
+    names = {};
+    names.cities = citiesWith(own, density);
+    for (const City &city : names.cities) names.widths.push_back((city.place.isHome ? homeArt : cityArt).width(city.place.name));
+    names.height = cityArt.height();
+    names.homeHeight = homeArt.height();
+    names.isCrowded = cityDensity::isCrowded(density);
     ++cityVersion;
 }
 
@@ -54,12 +56,14 @@ void PlacesItem::setState(const ScreenState &state)
 {
     if (state.ownCities != own || state.cities != density) listCities(state.ownCities, state.cities);
     const Moment &moment = state.moment;
-    const bool paused = still || (state.engine && state.engine->paused);
+    const auto &view = moment.view;
+    const auto home = state.showsPlaces && state.showsHomeValue && state.engine ? state.home() : std::nullopt;
+    const auto note = home ? homeNote(*state.engine, moment, *home) : std::nullopt;
     const double secondsPerDay = !state.engine ? 8 : state.engine->paused ? std::numeric_limits<double>::infinity() : state.engine->secondsPerDay;
     const Inputs inputs{moment.longitude, moment.phase, std::min(moment.saltOpacity, moment.captions), state.radius, state.scale, secondsPerDay,
-                        moment.isWaiting, state.showsPlaces, state.showsPanels, paused,
-                        moment.window, moment.layers(), state.look, state.center, state.size, state.free, list, cityVersion, state.arrangement};
-    if (last == inputs && (!showsEvents || eventNames.isSettled()) && (paused || fades.isSettled())) return;
+                        moment.isWaiting, state.showsPlaces, state.showsPanels, state.isStill,
+                        moment.window, moment.layers(), state.look, state.center, state.size, state.free, list, cityVersion, state.arrangement, view, note};
+    if (last == inputs && (!showsEvents || eventNames.isSettled()) && (state.isStill || names.isSettled())) return;
     if (!last || last->size != state.size || last->free != state.free || last->arrangement != inputs.arrangement)
         layout = Layout(state.size, state.free, state.arrangement);
     last = inputs;
@@ -67,24 +71,35 @@ void PlacesItem::setState(const ScreenState &state)
     const double zoom = layout.zoom, radius = state.radius / zoom, latitude = state.look.latitude();
     const QPointF center = state.center / zoom;
     std::vector<Sprite> next;
-
-    const std::optional<double> time = paused ? std::nullopt : std::optional(state.time.value_or(clock.nsecsElapsed() / 1e9));
+    const std::optional<double> time = state.isStill ? std::nullopt : std::optional(state.time.value_or(clock.nsecsElapsed() / 1e9));
     std::vector<Shown> reported;
+    names.center = center;
+    names.radius = radius;
+    names.tilt = latitude;
+    names.note = note ? std::optional(NoteSize{noteArt.width(note->text), noteArt.width(note->widest), noteArt.height()}) : std::nullopt;
     if (showsEvents) {
-        eventNames.update(moment, latitude, center, radius, time, secondsPerDay);
+        eventNames.update(moment, latitude, center, radius, time, secondsPerDay, state.showsPlaces ? names.kept(view) : std::nullopt);
         reported = eventNames.shown();
     }
     // Events are placed first, and cities give way to them.
-    shownCities = state.showsPlaces ? placeCities(cityList, Sight(center, radius, moment.longitude, latitude), center, radius, cityWidths, cityArt.height(), reported,
-                                                  cityDensity::isCrowded(density) ? &fades : nullptr, time, homeArt.height())
-                                    : std::vector<Shown>{};
+    shownCities = state.showsPlaces ? names.place(moment.longitude, view, reported, time) : std::vector<Shown>{};
+    // On a visit that fades instead of moving, the words beside the globe stay.
+    const double whole = view ? view->opacity : 1;
     for (const Shown &city : shownCities) {
-        next.push_back({Kind::CityDot, city.name, city.anchor, city.opacity, city.city});
-        next.push_back({Kind::CityName, city.name, city.box.center(), city.opacity, city.city});
+        const double opacity = city.opacity * whole;
+        next.push_back({Kind::CityDot, city.name, city.anchor, opacity, city.city});
+        if (!city.hasNote) {
+            next.push_back({Kind::CityName, city.name, city.box.center(), opacity, city.city});
+            continue;
+        }
+        // Each line slides across its dot as one alone would.
+        const auto middle = [&](double line) { return city.anchor.x() - line * (city.anchor.x() - center.x()) / radius / 2; };
+        next.push_back({Kind::CityName, city.name, {middle(names.widths[city.city]), city.box.top() + homeArt.height() / 2}, opacity, city.city});
+        next.push_back({Kind::Note, note->text, {middle(names.note->width), city.box.bottom() - noteArt.height() / 2}, opacity * note->strength});
     }
     for (const Shown &event : reported) {
-        next.push_back({Kind::Ring, event.name, event.anchor, event.opacity});
-        next.push_back({Kind::EventName, event.name, event.box.center(), event.opacity});
+        next.push_back({Kind::Ring, event.name, event.anchor, event.opacity * whole});
+        next.push_back({Kind::EventName, event.name, event.box.center(), event.opacity * whole});
     }
     // The credit for the events belongs to the sources.
     if (showsEvents && state.showsPanels && layout.shows(Panel::Sources)) {
@@ -110,11 +125,12 @@ void PlacesItem::setState(const ScreenState &state)
 QImage PlacesItem::picture(const Sprite &sprite, double ppp) const
 {
     switch (sprite.kind) {
-    case Kind::CityName: return (cityList[sprite.city].isHome ? homeArt : cityArt).name(sprite.text, look, ppp);
+    case Kind::CityName: return (names.cities[sprite.city].place.isHome ? homeArt : cityArt).name(sprite.text, look, ppp);
     case Kind::CityDot: {
-        const bool isHome = cityList[sprite.city].isHome;
+        const bool isHome = names.cities[sprite.city].place.isHome;
         return NameArt::dot(isHome ? homeDot : cityDot, look, ppp, isHome);
     }
+    case Kind::Note: return noteArt.name(sprite.text, look, ppp);
     case Kind::EventName: return eventArt.name(sprite.text, look, ppp);
     case Kind::Ring: return NameArt::ring(ringRadius, look, ppp);
     case Kind::Heading:
@@ -157,7 +173,7 @@ QSGNode *PlacesItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 
     for (const Sprite &sprite : sprites) {
         // Every city has the same dot, but each needs a node of its own.
-        auto *&node = root->pictures[{int(sprite.kind) + 8 * sprite.city, sprite.text}];
+        auto *&node = root->pictures[{int(sprite.kind) + kinds * sprite.city, sprite.text}];
         if (!node) {
             node = new Root::Moved;
             auto *image = window()->createImageNode();
@@ -189,7 +205,7 @@ QSGNode *PlacesItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     for (auto it = root->pictures.begin(); it != root->pictures.end();) {
         Root::Moved *node = *it;
         // A city's picture is kept while it is out of sight. An event's goes with it.
-        const bool isCity = it.key().first % 8 == int(Kind::CityName) || it.key().first % 8 == int(Kind::CityDot);
+        const bool isCity = it.key().first % kinds == int(Kind::CityName) || it.key().first % kinds == int(Kind::CityDot);
         if (!node->isUsed && !isCity) {
             delete node;
             it = root->pictures.erase(it);

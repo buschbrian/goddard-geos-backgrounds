@@ -34,6 +34,10 @@ GlobeFrame GlobeFrame::of(const ScreenState &state) {
     f.radius = float(state.radius * state.scale);
     f.longitude = float(std::fmod(moment.longitude, 360));
     f.latitude = state.look.latitude();
+    if (const auto &view = moment.view) {
+        f.latitude = float(view->latitude(f.latitude));
+        f.zoom = float(view->zoom);
+    }
     f.borderWidth = state.showsBorders ? float(0.6 * state.scale) : 0;
     f.top = moment.top.value_or(0);
     f.saltOpacity = float(moment.saltOpacity);

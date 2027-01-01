@@ -222,6 +222,56 @@ private slots:
         }
     }
 
+    // Borders, names and the globe itself agree up close, and outside the disc nothing changes.
+    void aCloserViewKeepsItsPlacesAndItsDisc() {
+        const Place home{"Millcreek", 40.69, -111.88, true};
+        constexpr double zoom = 3;
+        for (Theme theme : {Theme::Night, Theme::Day}) {
+            auto s = screen({900, 900}, 1, {450, 450}, 400, Look{theme, Palette::ByLayer, Globe::Lights, Tilt::North});
+            s.moment.longitude = home.longitude;
+            const auto at = [&](double zoom) {
+                s.moment.view = Flight::View{.place = home, .zoom = zoom};
+                return GlobeFrame::of(s);
+            };
+            GlobeFrame close = at(zoom), bare = close, whole = at(1), barely = at(1.00001);
+            QVERIFY(close.zoom == 3 && std::abs(close.latitude - home.latitude) < 1e-4);
+            close.borderWidth = 1;
+            for (GlobeFrame *f : {&bare, &whole, &barely}) f->borderWidth = 0;
+            // Where the names are placed, as Sight does it.
+            const auto place = [&](double latitude, double longitude) {
+                const double a = latitude * M_PI / 180, o = (longitude - home.longitude) * M_PI / 180, l = home.latitude * M_PI / 180;
+                const double x = std::cos(a) * std::sin(o), east = std::cos(a) * std::cos(o), y = std::sin(a) * std::cos(l) - east * std::sin(l);
+                const double k = 400 * zoom * std::sqrt(35) / (6 - (east * std::cos(l) + std::sin(a) * std::sin(l)));
+                return QPoint(int(450 + x * k), int(450 - y * k));
+            };
+            for (auto &still : stills) {
+                if (!still) continue;
+                const QImage lined = draw(*still, close), plain = draw(*still, bare), far = draw(*still, whole), start = draw(*still, barely);
+                const auto differs = [&](double latitude, double longitude) {
+                    const QPoint c = place(latitude, longitude);
+                    int count = 0;
+                    for (int y = -5; y <= 5; ++y) for (int x = -5; x <= 5; ++x) count += lined.pixel(c + QPoint(x, y)) != plain.pixel(c + QPoint(x, y));
+                    return count;
+                };
+                for (double longitude : {-100.0, -110.0, -115.0}) QVERIFY2(differs(49, longitude) >= 11 && differs(49, longitude) <= 33, qPrintable(QString::number(differs(49, longitude))));
+                QCOMPARE(differs(44, -105), 0);
+                int outside = 0, moved = 0;
+                for (int y = 0; y < 900; ++y) for (int x = 0; x < 900; ++x) {
+                    const double r = std::hypot(x + 0.5 - 450, y + 0.5 - 450) / 400;
+                    const QRgb a = lined.pixel(x, y), b = far.pixel(x, y), c = start.pixel(x, y);
+                    const auto gap = [](QRgb p, QRgb q) { return std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q))}); };
+                    outside += r > 1.01 && gap(a, b) > 1;
+                    moved += r < 0.95 && gap(c, b) > 8;
+                }
+                QVERIFY2(outside == 0 && moved < 50 && plain != far, qPrintable(QString("%1 outside, %2 at the start of a flight").arg(outside).arg(moved)));
+                if (theme != Theme::Day) continue;
+                // Dark forest in Oregon is land, and the sea beside it is not.
+                const int forest = qRed(plain.pixel(place(43.8, -122.3))), desert = qRed(plain.pixel(place(43.5, -119))), sea = qRed(plain.pixel(place(40, -126)));
+                QVERIFY2(std::abs(forest - desert) < 12 && desert - sea > 20, qPrintable(QString("%1 %2 %3").arg(forest).arg(desert).arg(sea)));
+            }
+        }
+    }
+
     // A frame draws only the globe's square, and the glow ends inside it.
     void nothingOutsideTheGlobe() {
         const auto s = screen({500, 300}, 1, {250, 150}, 100, Look{Theme::Dusk, Palette::ByLayer, Globe::Lights, Tilt::South});

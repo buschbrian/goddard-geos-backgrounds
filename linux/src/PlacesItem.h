@@ -1,5 +1,6 @@
 #pragma once
 // The names on the globe: cities, and storms and wildfires reported by NASA EONET, with the credit for those.
+#include "HomeValues.h"
 #include "Layout.h"
 #include "NameArt.h"
 #include "Names.h"
@@ -16,8 +17,6 @@ public:
     void setState(const ScreenState &);
     /// The list to name, or nothing while events are off. Takes effect at the next setState.
     void setEvents(std::optional<std::vector<NaturalEvent>>);
-    /// For a picture of one frame: names do not fade in. A paused engine means the same.
-    void setStill(bool on) { still = on; }
 
     /// What is drawn now, in text points from the top left.
     const std::vector<Shown> &cities() const { return shownCities; }
@@ -35,7 +34,8 @@ protected:
 
 private:
     struct Root;
-    enum class Kind { CityName, CityDot, EventName, Ring, Heading, Credit, HeadingRight, CreditRight };
+    enum class Kind { CityName, CityDot, EventName, Ring, Note, Heading, Credit, HeadingRight, CreditRight };
+    static constexpr int kinds = 16;
     /// One picture and where it goes: its middle, or for the credit the end of its baseline at the edge of the screen.
     struct Sprite {
         Kind kind;
@@ -56,18 +56,18 @@ private:
         QRectF free;
         int list, cities;
         Arrangement arrangement;
+        std::optional<Flight::View> view;
+        std::optional<HomeNote> note;
         bool operator==(const Inputs &) const = default;
     };
 
-    NameArt cityArt, homeArt, eventArt, headingArt, creditArt;
+    NameArt cityArt, homeArt, noteArt, eventArt, headingArt, creditArt;
     std::vector<Place> own;
-    std::vector<City> cityList;
-    std::vector<double> cityWidths;
+    CityNames names;
     CityDensity density = CityDensity::Standard;
-    CityFades fades;
     int cityVersion = 0;
     EventNames eventNames;
-    bool showsEvents = false, still = false;
+    bool showsEvents = false;
     int list = 0;
     QElapsedTimer clock;
     std::optional<Inputs> last;

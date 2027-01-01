@@ -22,7 +22,14 @@ layout(std140, binding = 0) uniform Uniforms {
     float lineWidth;
     vec2 linesFrom;      // the top left pixel of the borders' own texture
     vec2 linesSize;
+    float zoom;          // 1 is the whole globe. Above that it reaches past the disc that shows it
 };
 
 const float kPi = 3.14159265358979;
 const float kDistance = 6.0;   // camera distance in Earth radii
+
+// How much the whole globe would face the camera there, for the shade and the rim of the disc. The closer view keeps them.
+float discFacing(vec2 q) {
+    float b = kDistance * normalize(vec3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance)).z;
+    return min(sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)), 1.0);
+}
