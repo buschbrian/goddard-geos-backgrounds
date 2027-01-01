@@ -26,7 +26,7 @@ pkgver() {
 }
 
 build() {
-  cmake -G Ninja -S "$pkgname/linux" -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -Wno-dev
+  cmake -G Ninja -S "$pkgname/linux" -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr
   cmake --build build
 }
 
