@@ -79,6 +79,21 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
     for theme in Theme.allCases { #expect(theme.contrast(theme.home.components!) >= 4.5, "\(theme)") }
 }
 
+/// A home is shown in full at some time in each turn, on every screen and wherever it is, whatever the view was before.
+@MainActor @Test func theViewShowsHome() {
+    #expect(Tilt.south.showing(latitude: 40.69) == .north && Tilt.north.showing(latitude: 40.69) == .north && Tilt.south.showing(latitude: -33.9) == .south)
+    for size in sizes + [CGSize(width: 1080, height: 1920), CGSize(width: 1920, height: 1080)] {
+        for latitude in stride(from: -90.0, through: 90, by: 10) {
+            for view in Set(Tilt.allCases.map { $0.showing(latitude: latitude) }) {
+                let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: view), own: [Place("San Fernando del Valle", latitude, 20, isHome: true)], cities: .own)
+                places.place(layout(size))
+                places.update(longitude: 20)
+                #expect(places.shown.first?.opacity == 1, "\(size) \(latitude) \(view): \(places.shown.first?.opacity ?? 0)")
+            }
+        }
+    }
+}
+
 /// While they fade too, at 60 and at 120 frames a second and the Normal speed: 360 degrees in 240 seconds.
 @MainActor @Test func namesThatTakeTurnsNeverCross() {
     for (cities, rate) in [(CityDensity.many, 60.0), (.most, 60), (.most, 120)] {
