@@ -125,14 +125,15 @@ final class LabelsLayer: CALayer {
     private var top: Float = 1, bottom: Float = 0
     private let pixelsPerPoint: CGFloat, look: Style
     private var theme: Theme { look.theme }
-    private static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Earth Observatory" : "Land: Natural Earth" }
+    /// Coastlines, borders and city places are Natural Earth's over the lights too.
+    private static func earthCredit(_ look: Style) -> String { look.showsLights ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth" }
     private static let estimate = "Model output. Between fields it is an estimate."
     private static let experimental = "Experimental, for research. Motion is estimated."
     /// Short form. About the Data has the full acknowledgements.
     private static func shownCredit(_ look: Style) -> [String] { [
         "GEOS-FP: NASA Goddard Space Flight Center,",
         "Global Modeling and Assimilation Office",
-        earthCredit(look) + (look.showsLights ? ", Black Marble" : ", public domain"),
+        earthCredit(look),
         "This app is not made or endorsed by NASA",
     ] }
 

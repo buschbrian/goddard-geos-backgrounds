@@ -162,9 +162,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func build() {
         // A wider screen than any before needs a larger earth picture, or the lights are soft.
-        if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest) {
+        if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest, style: painter.style) {
             larger.showsBorders = painter.showsBorders
-            larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
         }
         // A city that was removed or moved is no place to be.

@@ -155,6 +155,22 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+@MainActor @Test func aFieldLostWhileItIsReadLeavesNothingBehind() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder)]), track = engine[.salt], window = try #require(engine.window)
+        let id = FieldID(step: window.oldest.advanced(by: 50))
+        track.home.prepare(window, at: GridCell(home))
+        track.statistics.prepare(window)
+        // Nothing read can arrive before this, as both are on the main actor.
+        track.store.onLoss(id)
+        try await read(track.home) { track.home.values.count >= 239 }
+        while track.statistics.values.count < 239 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(track.home.value(id) == nil && track.statistics.value(id) == nil)
+        #expect(track.home.values.count == 239 && track.statistics.values.count == 239)
+    }
+}
+
 /// So its first picture says the value, not that there is none.
 @MainActor @Test func theNextLayersValuesAreReadBeforeItShows() async throws {
     try await inFolder { folder in
