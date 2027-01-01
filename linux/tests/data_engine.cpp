@@ -204,21 +204,25 @@ private slots:
         Engine without({store});
         save(run, *store, step);
         Engine off({store}), on({store}, Show::Salt, true);
+        // From 48 seconds before the end of the analysis, through the restart of both loops.
+        without.seek(0.8);
+        off.seek(0.8);
+        on.seek(0.8 * 239 / 279);
         Moment last = on.advance(0);
         without.advance(0);
         off.advance(0);
-        for (int i = 1; i <= 2000; ++i) {
+        for (int i = 1; i <= 500; ++i) {
             const double t = i / 5.0;
             const Moment a = without.advance(t), b = off.advance(t), c = on.advance(t);
             // Off is the same as having no forecast at all.
             QVERIFY(a.phase == b.phase && a.label == b.label && a.longitude == b.longitude && a.saltOpacity == b.saltOpacity && !b.run && b.window == plain);
             QCOMPARE(b.longitude, -150 - 360 * b.phase);
-            if (t < 230) QVERIFY(std::abs(c.phase * 279 - a.phase * 239) < 1e-6 && std::abs(c.longitude - a.longitude) < 1e-6);
+            if (t < 45) QVERIFY(std::abs(c.phase * 279 - a.phase * 239) < 1e-6 && std::abs(c.longitude - a.longitude) < 1e-6);
             // The globe turns evenly, through the restart of the longer loop too.
             QVERIFY(std::abs(apart(last.longitude, c.longitude) - 72 / on.secondsPerTurn()) < 1e-6);
             last = c;
         }
-        QVERIFY(last.phase * 279 / 239 < 1 && last.window->run == run);
+        QVERIFY(last.phase < 0.1 && last.window->run == run);
     }
 
     void theOptionWorksInTheMiddleOfTheLoop() {

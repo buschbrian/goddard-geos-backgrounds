@@ -1,6 +1,6 @@
 #pragma once
 // Port of Theme.swift: everything about the look that a person can choose.
-#include "SaltCore.h"
+#include "Layers.hpp"   // toLinear
 #include <QColor>
 #include <QString>
 #include <array>
@@ -12,7 +12,7 @@ enum class Palette { ByLayer, Neon, Aurora, Ember, Soft };
 enum class Globe { Lights, Dark, Outlines };
 enum class Tilt { Arctic, North, Equator, South, Antarctic };
 
-float toLinear(float);
+/// Linear light to one sRGB channel. toLinear is in Layers.hpp.
 float toSRGB(float);
 
 struct Look {
