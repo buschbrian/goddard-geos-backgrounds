@@ -3,6 +3,7 @@
 // Everything is in text points from the top left, so y goes down here and up in the Swift.
 #include "Engine.h"
 #include "Events.h"
+#include "Place.h"
 #include <QPointF>
 #include <QRectF>
 #include <QString>
@@ -27,18 +28,20 @@ private:
 };
 
 /// A city on the globe, to find your way by.
-struct Place {
+struct City {
     QString name;
     NaturalEvent::Point point;
     bool isSouth;
-    static const std::vector<Place> &all();
 };
+/// A person's own cities come first, so a name too close to one gives way, and one of the same name replaces the built-in one.
+std::vector<City> citiesWith(const std::vector<Place> &own = {});
 
 struct Shown {
     QString name;
     QPointF anchor;
     QRectF box;
     double opacity;
+    int city = 0;       // place in the list of cities
     bool operator==(const Shown &) const = default;
 };
 
@@ -49,7 +52,7 @@ struct NameSize {
 };
 
 /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
-std::vector<Shown> placeCities(const Sight &, QPointF center, double radius, const std::vector<double> &widths, double height,
+std::vector<Shown> placeCities(const std::vector<City> &, const Sight &, QPointF center, double radius, const std::vector<double> &widths, double height,
                                const std::vector<Shown> &events = {});
 
 /// Which reported events are named, and how strongly. Times of the screen are in seconds on a steady clock.

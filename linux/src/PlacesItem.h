@@ -7,6 +7,14 @@
 #include <QElapsedTimer>
 #include <QQuickItem>
 
+// Rows can be swapped and panels turned off once geosscreen brings Arrangement.
+#if __has_include("Arrangement.h")
+#include "Arrangement.h"
+using Arranged = Arrangement;
+#else
+struct Arranged { bool operator==(const Arranged &) const = default; };
+#endif
+
 class PlacesItem : public QQuickItem {
     Q_OBJECT
 public:
@@ -28,13 +36,14 @@ protected:
 
 private:
     struct Root;
-    enum class Kind { CityName, CityDot, EventName, Ring, Heading, Credit };
-    /// One picture and where it goes: its middle, or for the credit its left end on the baseline.
+    enum class Kind { CityName, CityDot, EventName, Ring, Heading, Credit, HeadingRight, CreditRight };
+    /// One picture and where it goes: its middle, or for the credit the end of its baseline at the edge of the screen.
     struct Sprite {
         Kind kind;
         QString text;
         QPointF at;
         double opacity;
+        int city = 0;       // two of a person's own cities may share a name
         bool operator==(const Sprite &) const = default;
     };
     struct Inputs {
@@ -46,12 +55,16 @@ private:
         QPointF center;
         QSizeF size;
         QRectF free;
-        int list;
+        int list, cities;
+        Arranged arrangement;
         bool operator==(const Inputs &) const = default;
     };
 
     NameArt cityArt, eventArt, headingArt, creditArt;
+    std::vector<Place> own;
+    std::vector<City> cityList;
     std::vector<double> cityWidths;
+    int cityVersion = 0;
     EventNames eventNames;
     bool showsEvents = false, still = false;
     int list = 0;
@@ -63,5 +76,6 @@ private:
     Look look;
     double scale = 1;
 
+    void listCities(std::vector<Place>);
     QImage picture(const Sprite &, double pixelsPerPoint) const;
 };

@@ -67,9 +67,18 @@ int main(int argc, char **argv)
     ScreenState state;
     state.look.theme = look::theme(option("--theme", "night")).value();
     state.look.tilt = look::tilt(option("--from", "south")).value();
+    if (const QString city = option("--city"); !city.isEmpty()) {
+        const auto at = places::coordinates(city.section('=', 0, 0)).value();
+        state.ownCities = {{city.section('=', 1), at.first, at.second}};
+    }
     state.size = size;
     state.free = QRectF(0, 34, size.width(), size.height() - 104);
+#if __has_include("Arrangement.h")
+    if (args.contains("--swap")) state.arrangement.swapped = {Row::Top, Row::Middle, Row::Bottom};
+    const Layout layout(state.size, state.free, state.arrangement);
+#else
     const Layout layout(state.size, state.free);
+#endif
     state.center = layout.center;
     state.radius = layout.radius;
     state.moment.species = species::named(option("--layer", "salt")).value();
