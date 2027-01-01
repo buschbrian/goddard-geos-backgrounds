@@ -267,9 +267,7 @@ final class LabelsLayer: CALayer {
         percent.put(x: hasLegend ? l.midX : far, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : end)
         run.isHidden = hasLegend
         if layout.statistics == nil { run.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 4, edge: layout.isOnLeft(r) ? .left : .right) } else { run.put(x: near, baseline: l.minY + Layout.titleLine, edge: start) }
-        // Beside the dashed part: between the chart and the line, or under the dates, or over the date.
-        if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }
-        else { forecastNote.put(x: near, baseline: l.minY + (layout.statistics == nil ? Layout.titleLine + Layout.line : Layout.noteLine), edge: start) }
+        tellForecast()
         key.isHidden = hasLegend || !layout.shows(.legend)
         for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (i >= species.count, species.count < 2) }
         divide()
@@ -319,6 +317,17 @@ final class LabelsLayer: CALayer {
             text.put(x: value == bottom ? left : value == top ? r.maxX : x, baseline: r.minY + Layout.dateLine, edge: value == bottom ? .left : value == top ? .right : .center)
         }
         CATransaction.commit()
+    }
+
+    /// Wherever a forecast is drawn, on the globe or on the timeline, this says that it is experimental. Only with no panel at all does ForecastWord say it.
+    private func tellForecast() {
+        guard let layout else { return }
+        let hasDates = !dates.isHidden, isSmall = layout.statistics == nil, l = timeline, isLeft = layout.isOnLeft(l)
+        forecastNote.isHidden = window?.run == nil || !hasDates && written?.run == nil || !layout.showsAny && !isSmall
+        forecastNote.say(hasDates ? Species.forecast : Species.forecastAlone)
+        // Beside the dashed part: between the chart and the line, or under the dates, or over them where that line is taken.
+        if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }
+        else { forecastNote.put(x: isLeft ? l.minX : l.maxX, baseline: l.minY + (isSmall || !(note.string as? String ?? "").isEmpty ? Layout.titleLine + Layout.line : Layout.noteLine), edge: isLeft ? .left : .right) }
     }
 
     /// Solid for the analysis, dashed for the forecast.
@@ -385,15 +394,16 @@ final class LabelsLayer: CALayer {
             written = words
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
-            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
+            // Once whole, the chart's heading has the 30 days.
+            let days = here == nil && layout?.shows(.chart) == true ? "" : "\(FieldWindow.days) days", ahead = moment.window?.run == nil ? "" : days.isEmpty ? "5 days of forecast at the end" : ", then 5 of forecast"
+            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : days + ahead)
             run.say(moment.run?.words ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
             let isBeside = moment.isWaiting && layout?.flanks != nil
             tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: hasPanels ? "" : moment.species.small)
-            // In an upright corner a first load needs the same line.
-            forecastNote.isHidden = moment.window?.run == nil || !(layout?.showsAny ?? true) || hasPanels && !hasLegend && !(note.string as? String ?? "").isEmpty
+            tellForecast()
             if let layout, isLow != wasLow {
                 place(layout)
                 drawnTo = nil

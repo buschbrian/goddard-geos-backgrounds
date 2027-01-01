@@ -25,7 +25,7 @@ final class ForecastWord: CALayer {
     /// With the panels on, the date says it, if it is there.
     func update(_ moment: Engine.Moment, showsPanels: Bool) {
         let hidden = moment.run == nil || showsPanels && saysDate
-        // The line by the timeline says that it is experimental.
+        // While there is any panel, a line by the timeline says that it is experimental.
         word.say(showsPanels && saysMore ? "Forecast" : "Forecast, experimental")
         if isHidden != hidden { isHidden = hidden }
     }
