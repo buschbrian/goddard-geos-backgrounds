@@ -174,7 +174,11 @@ void salt_motion(SaltLayer layer, const uint16_t *fieldA, const uint16_t *fieldB
                     pxt[x] = gx * gt; pyt[x] = gy * gt;
                 };
                 cell(w - 1, 0, 1);
+#ifdef __clang__
 #pragma clang loop vectorize(assume_safety)
+#else
+#pragma GCC ivdep
+#endif
                 for (int x = 1; x < w - 1; ++x) cell(x - 1, x, x + 1);
                 cell(w - 2, w - 1, 0);
             }
