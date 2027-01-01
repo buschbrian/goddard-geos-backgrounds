@@ -42,7 +42,9 @@ final class Engine {
     private(set) var phase = 0.0
     /// Turns of the globe before this loop. A loop with a forecast is more than one turn.
     private var turned = 0.0
-    private var lastTime: CFTimeInterval?
+    private(set) var lastTime: CFTimeInterval?
+    /// The value under the home's name in words, made once for each field.
+    var homeWords = HomeWords()
     private var opacity = 0.0, captions = 1.0
     private var paths: [Path] = []
     /// Seconds the fade has waited for movement.

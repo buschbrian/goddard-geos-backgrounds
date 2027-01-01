@@ -87,6 +87,7 @@ struct MenuContents {
     var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
     /// Nil on a Mac without Visual Studio Code.
     var glass: GlassStrength?, glassFades = true
+    var lighter = Lighter.automatic, memory = ProcessInfo.processInfo.physicalMemory
 
     func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
@@ -237,8 +238,10 @@ struct MenuContents {
                     item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
                     item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n", tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
                     item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe),
-                    item("Smoothest Motion on Battery", #selector(App.toggleFullRate), on: fullRateOnBattery),
-                    heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
+                    // Lighter draws less on battery, whatever this says.
+                    item("Smoothest Motion on Battery", lighter.isOn(memory: memory) ? nil : #selector(App.toggleFullRate), on: fullRateOnBattery),
+                    heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }
+                    + group("Lighter", lighter, #selector(App.setLighter)) { $0 == .automatic ? "Automatic (\($0.isOn(memory: memory) ? "on" : "off") for this Mac)" : $0.name }),
                 submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),

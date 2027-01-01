@@ -67,6 +67,12 @@ This adds 5 days (40 fields) of any layer but water vapor after the newest assim
 - **Speed:** a day takes 2, 8 or 40 seconds, set in the menu. At 8 seconds a day the 30 days take about 4 minutes.
 - **The globe's turn** is a camera move, once in 30 days, so that every side is seen. It is not Earth's rotation or the time of day.
 
+## On an older or smaller Mac
+
+- **Lighter:** under Playback, this is Automatic, On or Off. Automatic is on when the Mac has 8 GB of memory or less. When on, the app draws at most 60 frames a second, and 30 on battery, where Smoothest Motion on Battery then has no effect. The city lights are a picture of half the size each way, so they look softer. On a screen drawn with more pixels than 4K (3840 x 2160), the globe is drawn at 75% of full detail each way and scaled up, so coasts, borders, lights and the finest edges in the data are softer there. All words and names stay sharp. It never changes a field, a statistic or a color scale.
+- **When the app slows its drawing by itself:** on any Mac, when macOS says that the Mac is hot (a thermal state of serious or critical) or short of memory, the app draws 30 frames a second until that clears. The data and the globe go on at the same speed, in larger steps.
+- **While other windows cover the desktop, or the screen sleeps:** after a second the app gives back the memory its window draws in, and keeps one finished frame for each screen to show the moment the desktop is seen again. If the glass over VS Code or another screen moves the globe on meanwhile, that frame is drawn again up to four times a second.
+
 ## How it stays current
 
 - **When NASA has new fields:** GEOS-FP assimilation output comes in sets of 6 hours, two fields for each layer, four times a day. From December 21 to 31, 2026 the files usually appeared at about 02:45, 10:45, 14:35 and 21:25 UTC, 7 to 12 hours after the middle of the time they describe. The server this app reads listed them 25 minutes to about an hour later on December 31, 2026. Holidays and faults made some of them hours later. The 00 UTC forecast was usually complete by 09:50.
@@ -108,9 +114,10 @@ NASA's Earthdata services do not offer these fields as of December 31, 2026. NAS
 | The short credit | `CreditLine.swift` |
 | Desktop window and labels | `Wallpaper.swift`, `LabelsLayer.swift`, `PanelsLayer.swift`, `PlacesLayer.swift` |
 | Subjects, and what is drawn over any layer | `Subject.swift` |
+| Lighter, and the Mac's heat and memory | `Lighter.swift` |
 | Menu, About window and icon | `App.swift`, `Menu.swift`, `About.swift`, `Icon.swift`, `tools/icon.sh` |
 
-The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second. On power a screen of 120 Hz or more gets every frame it can show, such as 120 or 144, and on battery too if Smoothest Motion on Battery is on under Playback. The slowest speed gets 30, and Low Power Mode 30 or 15. It stops while windows cover the desktop. The glass over VS Code is drawn for as long as it can be seen, even then: 60 frames a second at most, 30 while it is stepped back, on battery without Smoothest Motion, or at the slowest speed, and 15 in Low Power Mode.
+The core is C++ through Apple's metal-cpp, and the app around it is Swift. The shader compiles when the app starts. The app draws 60 frames a second. On power a screen of 120 Hz or more gets every frame it can show, such as 120 or 144, and on battery too if Smoothest Motion on Battery is on under Playback. The slowest speed gets 30, and Low Power Mode 30 or 15. Lighter and a Mac under pressure get fewer, as [above](#on-an-older-or-smaller-mac). It stops while windows cover the desktop. The glass over VS Code is drawn for as long as it can be seen, even then: 60 frames a second at most, 30 while it is stepped back, on battery without Smoothest Motion, at the slowest speed or under pressure, and 15 in Low Power Mode.
 
 `./test.sh` runs the tests on the optimized build. Swift 6.4.4 has an optimizer bug that debug builds hide.
 
@@ -139,7 +146,7 @@ Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the
 
     "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
-The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--no-places` to leave out the city names, or `--no-borders` to leave out the country borders. `--hide legend,chart` leaves out panels, `--swap top,middle,bottom` swaps the sides of a row, and `--city 40.69,-111.88=Millcreek` adds a city, and `--home` a home city, with its value and its line. `--no-home-value` leaves out the value, and `--chart global` keeps the global mean in the chart. `--fly 1.0` draws the visit to that city, where the number is how far along the approach is, from 0 to 1. `--text`, `--globe-size` and `--cities` set the sizes and how many cities show.
+The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--no-places` to leave out the city names, or `--no-borders` to leave out the country borders. `--hide legend,chart` leaves out panels, `--swap top,middle,bottom` swaps the sides of a row, and `--city 40.69,-111.88=Millcreek` adds a city, and `--home` a home city, with its value and its line. `--no-home-value` leaves out the value, and `--chart global` keeps the global mean in the chart. `--fly 1.0` draws the visit to that city, where the number is how far along the approach is, from 0 to 1. `--text`, `--globe-size` and `--cities` set the sizes and how many cities show. `--lighter` draws it as Lighter does.
 
 ## Facts shown on screen
 
