@@ -134,3 +134,42 @@ private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> In
     for (latitude, longitude) in [(43.5, -122.5), (53.0, -125.0), (50.0, -72.0)] { #expect(abs(red(latitude, longitude) - ground) < 8, "forest \(latitude)") }
     for (latitude, longitude) in [(47.5, -87.0), (60.0, -85.0), (25.0, -90.0)] { #expect(abs(red(latitude, longitude) - sea) < 8, "water \(latitude)") }
 }
+
+/// On the dark themes every layer leaves the coast in sight: darker as far as the color covers it, and nothing else changes.
+@MainActor @Test func everyLayerLeavesTheCoastInSight() throws {
+    let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // City lights need no land map, so without one the picture is the same but for the lines.
+    let painter = try Painter(earth: earth, widestGlobe: 1200, format: .bgra8Unorm), bare = try Painter(earth: earth, land: folder, widestGlobe: 1200, format: .bgra8Unorm)
+    let sight = Sight(center: layout.center, radius: layout.radius, longitude: 0, latitude: Double(Style().tilt.latitude), zoom: 1)
+    /// The green of the pixels within that many of a place.
+    func greens(_ pixels: [UInt8], _ latitude: Double, _ longitude: Double, reach: Int) -> [Int] {
+        let at = sight.see(NaturalEvent.point(latitude: latitude, longitude: longitude))!.point, x = Int(at.x), y = Int(size.height - at.y)
+        return (y - reach...y + reach).flatMap { row in (x - reach...x + reach).map { Int(pixels[(row * 1200 + $0) * 4 + 1]) } }
+    }
+    for species in Species.allCases {
+        let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
+        let full = ModelStep(index: 10_000, offset: species.timeOffset), clear = full.advanced(by: 1)
+        for (time, value) in [(full, species.top), (clear, species.bottom)] {
+            try store.save([Float16](repeating: Float16(value), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        }
+        func picture(_ painter: Painter, _ time: ModelStep) throws -> [UInt8] {
+            let moment = Engine.Moment(species: species, phase: 0, longitude: 0, saltOpacity: 1, pair: (time, time, 0))
+            return [UInt8](try #require(painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)).dataProvider!.data! as Data)
+        }
+        for theme in [Theme.night, .dusk] {
+            painter.style = Style(theme: theme)
+            bare.style = painter.style
+            let with = try picture(painter, full), without = try picture(bare, full)
+            // Senegal, the Ivory Coast, Angola and the Cape.
+            for (latitude, longitude) in [(14.7, -17.5), (5.1, -4.0), (-12.5, 13.5), (-34.0, 18.4)] {
+                let line = greens(with, latitude, longitude, reach: 6).min()!, color = greens(without, latitude, longitude, reach: 6).min()!
+                #expect(Double(line) < 0.65 * Double(color), "\(theme) \(species) \(latitude): \(line) in \(color)")
+            }
+            for (latitude, longitude) in [(23.0, 10.0), (-20.0, -10.0)] { #expect(greens(with, latitude, longitude, reach: 12) == greens(without, latitude, longitude, reach: 12)) }
+            #expect(zip(with, without).allSatisfy { $0 <= $1 })
+            #expect(try picture(painter, clear) == picture(bare, clear), "\(theme) \(species): a line where no color hides the land")
+        }
+    }
+}

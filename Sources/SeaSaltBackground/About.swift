@@ -33,6 +33,7 @@ enum About {
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
                 "At the Normal speed a day takes 8 seconds and the \(FieldWindow.days) days about 4 minutes. Fast is 2 seconds a day and Slow is 40.",
                 "The globe turns once in \(FieldWindow.days) days so that every side is seen. That is a camera move, not the Earth's rotation.",
+                "Day and night at the time shown goes round the Earth once in each day of the loop. It is not drawn at the Fast speed, where a day is too short to follow, or with Reduce Motion on.",
             ]),
             ("Movement", [
                 "The grid is 0.3125° by 0.25°, about 17 miles north to south. Between two times, the app estimates how what is shown moved and slides the two neighboring fields along that path. The fields on either side help shape the curve. The movement is an estimate, not NASA's wind.",
@@ -49,8 +50,9 @@ enum About {
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
             ("The globe", [
-                "City Lights is a fixed picture from 2016, so with it every place is shown at night all the time. There the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
-                "On the Night and Dusk themes coastlines are darkened under water vapor and under salt and dust together, where color can hide the land. The Day theme and Outlines draw coastlines for every layer.",
+                "City Lights is a fixed picture from 2016, and every place is shown at night unless day and night is on. In it the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
+                "Day and night lights the side of the Earth where the sun is up, at the time shown or now, and leaves the city lights to the other side. The app works out the sun's place from the date and time. Only the ground changes, never the color of the data. The Day theme is sunlit all round.",
+                "On the Night and Dusk themes coastlines are darkened under every layer, as far as its color covers them, so that the land can be found beneath it. The Day theme and Outlines draw coastlines everywhere.",
             ]),
             ("City names", [
                 "Capitals and other cities, to find your way by. How Many Cities in the menu shows fewer or more, and where two names would meet only one shows. Their places are from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.",

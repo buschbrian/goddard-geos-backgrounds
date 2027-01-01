@@ -82,6 +82,8 @@ typedef struct SaltFrame {
     SaltGlobe globe;
     float page[3];            // sRGB behind the globe
     float borderWidth;        // of country borders, in pixels. 0 draws none
+    bool hasSun;              // lights one side of the globe and leaves the city lights to the other. The day look ignores it
+    float sunLongitude, sunLatitude;   // where the sun is overhead, in degrees
     const struct SaltFrame *second;   // another layer at the same mix, or NULL. Only its layer, fields and motion are read
 } SaltFrame;
 
@@ -98,8 +100,8 @@ bool salt_renderer_set_land(SaltRenderer *renderer, const uint8_t *bytes, size_t
 bool salt_renderer_set_lights(SaltRenderer *renderer, const uint8_t *rgba, uint32_t width, uint32_t height);
 // Country borders from tools/borders.py. False if the bytes are not such a file, and then there are none.
 bool salt_renderer_set_borders(SaltRenderer *renderer, const uint8_t *bytes, size_t length);
-// Makes the shaders for every scale in a look, so that no frame waits for one.
-void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe globe);
+// Makes the shaders for every scale in a look, and those with a sun if asked, so that no frame waits for one.
+void salt_renderer_prepare(SaltRenderer *renderer, SaltLook look, SaltGlobe globe, bool withSun);
 // Draws to a drawable and presents it, or to a texture and waits.
 void salt_renderer_present(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame);
 void salt_renderer_draw(SaltRenderer *renderer, void *texture, const SaltFrame *frame);

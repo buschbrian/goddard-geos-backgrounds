@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]
+/// SeaSaltBackground --snapshot out.png 1512x982@2 0.5 [folder of fields] [--layer dust] [--theme day] [--colors neon] [--globe outlines] [--from north] [--forecast] [--events reply.json] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown] [--now 2027-01-01T15:00:00Z]
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
@@ -25,6 +25,13 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
         guard arguments.count == 4, show.species.count == 1, let phase = Double(arguments[1]), let longitude = Double(arguments[2])
         else { throw SetupError(description: "Usage: --icon out.png PHASE LONGITUDE FIELDS [--layer NAME] [the look options of --snapshot]") }
         return try drawIcon(to: URL(filePath: arguments[0]), folder: URL(filePath: arguments[3]), species: show.species[0], phase: phase, longitude: longitude, style: style)
+    }
+    let daylight = try option("--daylight", Daylight.off)
+    var now: Date?
+    if let i = arguments.firstIndex(of: "--now") {
+        guard i + 1 < arguments.count, let time = try? Date(arguments[i + 1], strategy: .iso8601) else { throw SetupError(description: "--now needs a time such as 2027-01-01T15:00:00Z") }
+        now = time
+        arguments.removeSubrange(i...(i + 1))
     }
     var events: [NaturalEvent]?
     if let i = arguments.firstIndex(of: "--events") {
@@ -66,7 +73,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
     guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
-    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]") }
+    else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--no-places] [--no-borders] [--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown|now] [--now 2027-01-01T15:00:00Z]") }
     let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
     let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
     let stores = try show.species.map { species in
@@ -75,6 +82,8 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let engine = Engine(stores: stores, show: show, includesForecast: forecast)
     if forecast, engine.window?.run == nil { throw SetupError(description: "No forecast run in that folder meets the analysis") }
     engine.seek(phase)
+    engine.daylight = daylight
+    if let now { engine.now = { now } }
     if let along {
         var flight = Flight(to: own.first(where: \.isHome) ?? own[0])
         flight.seek(along)

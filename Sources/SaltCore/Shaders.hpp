@@ -22,9 +22,9 @@ struct Uniforms {
     float scaleBottom;
     float hasSecond;   // both layers then share scaleTop
     float secondHasMotion;
-    float coast;
     packed_float3 page;
     float zoom;
+    packed_float3 sun;   // toward it, in the frame where the globe's middle longitude faces the camera
 };
 
 struct Varying { float4 position [[position]]; };
@@ -38,6 +38,7 @@ vertex Varying screenTriangle(uint id [[vertex_id]]) {
 constant bool kIsDay [[function_constant(0)]];
 constant int kGlobe [[function_constant(1)]];   // 0 city lights, 1 dark land, 2 outlines
 constant int kScale [[function_constant(2)]];   // 0 square root, 1 linear, 2 logarithmic, 3 the cube root for layers side by side
+constant bool kHasSun [[function_constant(3)]];
 constant bool kIsLit = !kIsDay && kGlobe == 0;
 constant bool kIsDrawn = kGlobe == 2;
 constant bool kIsLogarithmic = kScale == 2;
@@ -226,6 +227,16 @@ fragment float4 globe(Varying in [[stage_in]],
         surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
     }
 
+    // Twilight runs from a sun 12 degrees below the horizon to 6 above. The day side is plain land and water without city lights. Much
+    // brighter, and the faint end of the water vapor scale would be darker than the land it covers.
+    float daylight = 0.0;
+    if (kHasSun) {
+        daylight = smoothstep(-0.21, 0.10, dot(g, float3(u.sun)));
+        float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
+        float3 lit = mix(float3(0.0036, 0.0130, 0.0350), kIsDrawn ? float3(0.0042, 0.0140, 0.0370) : float3(0.0180, 0.0230, 0.0270), smoothstep(0.35, 0.65, ground));
+        surface = mix(surface, lit * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing)), daylight);
+    }
+
     float haze = 0.0;
     if (u.hasSalt > 0.5) {
         float2 cell = float2((lon / (2.0 * M_PI_F) + 0.5) * 1152.0 + 0.5, (lat / M_PI_F + 0.5) * 720.0 + 0.5);
@@ -253,11 +264,11 @@ fragment float4 globe(Varying in [[stage_in]],
         }
         surface = mix(surface, body, cover);
         haze = cover;
-        if (u.coast > 0.0 && !kIsDay && !kIsDrawn) {
-            // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
+        if (!kIsDay && !kIsDrawn) {
+            // As much as the color hides the land, and nothing where it is clear. The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
             float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
             float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
-            surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
+            surface *= 1.0 - 0.8 * cover * line * smoothstep(0.1, 0.4, facing);
         }
     }
 
@@ -287,6 +298,7 @@ fragment float4 globe(Varying in [[stage_in]],
     float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
 #endif
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
+    if (kHasSun) warm *= 1.0 - daylight;
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
     }
 

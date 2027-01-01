@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
@@ -23,9 +24,10 @@ namespace {
 struct alignas(8) Uniforms {
     float center[2];
     float radius, longitude, latitude, saltOpacity, mix, hasSalt, hasMotion, colorStep;
-    float scaleTop, beyondRate, beyond[3], scaleBottom, hasSecond, secondHasMotion, coast;
+    float scaleTop, beyondRate, beyond[3], scaleBottom, hasSecond, secondHasMotion;
     float page[3];
     float zoom;
+    float sun[3];
 };
 
 // The shader's Lines.
@@ -102,7 +104,7 @@ struct SaltRenderer {
     MTL::PixelFormat pixelFormat;
     NS::SharedPtr<MTL::Library> libraries[2];   // for the whole globe and for a closer view
     static constexpr int kGlobes = 3, kScales = 4;
-    NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales][2];
+    NS::SharedPtr<MTL::RenderPipelineState> pipelines[SALT_LOOK_COUNT][kGlobes][kScales][2][2];
     NS::SharedPtr<MTL::Texture> earth, land, sea;   // sea is one texel of water, the land until there is a map
     NS::SharedPtr<MTL::RenderPipelineState> borderPipelines[2];
     NS::SharedPtr<MTL::Buffer> borders;   // int16 pairs, as in the file
@@ -162,8 +164,8 @@ struct SaltRenderer {
     }
 
     // Made when first needed. The scale is numbered as in the shader.
-    MTL::RenderPipelineState *pipeline(SaltLook look, SaltGlobe globe, int scale, bool isClose, NS::Error **problem = nullptr) {
-        auto &known = pipelines[look][globe][scale][isClose];
+    MTL::RenderPipelineState *pipeline(SaltLook look, SaltGlobe globe, int scale, bool isClose, bool hasSun, NS::Error **problem = nullptr) {
+        auto &known = pipelines[look][globe][scale][isClose][hasSun];
         if (known) return known.get();
         auto constants = NS::TransferPtr(MTL::FunctionConstantValues::alloc()->init());
         const bool isDay = look == SALT_LOOK_DAY;
@@ -171,6 +173,7 @@ struct SaltRenderer {
         constants->setConstantValue(&isDay, MTL::DataTypeBool, NS::UInteger(0));
         constants->setConstantValue(&kind, MTL::DataTypeInt, NS::UInteger(1));
         constants->setConstantValue(&scale, MTL::DataTypeInt, NS::UInteger(2));
+        constants->setConstantValue(&hasSun, MTL::DataTypeBool, NS::UInteger(3));
         auto &library = libraries[isClose];
         auto vertex = NS::TransferPtr(library->newFunction(MTLSTR("screenTriangle")));
         auto fragment = NS::TransferPtr(library->newFunction(MTLSTR("globe"), constants.get(), problem));
@@ -238,7 +241,7 @@ struct SaltRenderer {
                          f.saltOpacity, f.mix, hasSalt ? 1.0f : 0.0f, 0.0f,
                          target->pixelFormat() == MTL::PixelFormatBGR10A2Unorm ? 1.0f / 1023 : 1.0f / 255,
                          f.scaleTop > 0 ? f.scaleTop : layer.scaleTop, f.scaleTop > 0 ? 0.0f : layer.beyondRate,
-                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, f.scaleTop > 0 ? 0.8f : layer.coast, {}, std::max(f.zoom, 1.0f)};
+                         {layer.beyond[0], layer.beyond[1], layer.beyond[2]}, layer.scaleBottom, 0.0f, 0.0f, {}, std::max(f.zoom, 1.0f), {}};
 
         for (int i = 0; i < 3; ++i) u.page[i] = toLinear(f.page[i]);
         // Past the scale's end the color goes on the same way: lighter on the dark globe, darker on the pale one.
@@ -248,6 +251,11 @@ struct SaltRenderer {
             for (int i = 0; i < 3; ++i) u.beyond[i] = f.style.look == SALT_LOOK_DAY ? toLinear(stops[5][i]) * 0.35f : 0.4f * toLinear(stops[5][i]) + 0.6f;
         }
 
+        // Toward the sun, with north up and the globe's own middle longitude toward the camera.
+        const bool hasSun = f.hasSun && f.style.look != SALT_LOOK_DAY;
+        const float east = (f.sunLongitude - f.centerLongitude) * rad, north = f.sunLatitude * rad;
+        if (hasSun) std::tie(u.sun[0], u.sun[1], u.sun[2]) = std::tuple(std::cos(north) * std::sin(east), std::sin(north), std::cos(north) * std::cos(east));
+
         auto *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
         auto *color = pass->colorAttachments()->object(0);
         color->setTexture(target);
@@ -255,7 +263,7 @@ struct SaltRenderer {
         pass->colorAttachments()->object(1)->setTexture(covered);
         pass->colorAttachments()->object(1)->setLoadAction(MTL::LoadActionClear);
         pass->colorAttachments()->object(1)->setStoreAction(MTL::StoreActionDontCare);
-        auto *state = !covered ? nullptr : pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0, u.zoom > 1);
+        auto *state = !covered ? nullptr : pipeline(f.style.look, f.globe, f.scaleTop > 0 ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0, u.zoom > 1, hasSun);
         color->setLoadAction(state ? MTL::LoadActionDontCare : MTL::LoadActionClear);
         color->setStoreAction(MTL::StoreActionStore);
         auto *encoder = buffer->renderCommandEncoder(pass);
@@ -307,7 +315,7 @@ SaltRenderer *salt_renderer_create(void *device, uint64_t pixelFormat, char *err
         r->libraries[isClose] = NS::TransferPtr(r->device->newLibrary(NS::String::string(source.c_str(), NS::UTF8StringEncoding), nullptr, &problem));
         if (!r->libraries[isClose]) return fail("Shader did not compile");
     }
-    if (!r->pipeline(SALT_LOOK_NIGHT, SALT_GLOBE_LIGHTS, 0, false, &problem)) return fail("Render pipeline was not created");
+    if (!r->pipeline(SALT_LOOK_NIGHT, SALT_GLOBE_LIGHTS, 0, false, false, &problem)) return fail("Render pipeline was not created");
 
     if (!r->fill(r->pools[0])) return fail("Field textures were not created");
     r->sea = r->land = r->makeTexture(MTL::PixelFormatR8Unorm, 1, 1, false);
@@ -397,10 +405,11 @@ bool salt_renderer_set_borders(SaltRenderer *r, const uint8_t *bytes, size_t len
     return bool(r->borders);
 }
 
-void salt_renderer_prepare(SaltRenderer *r, SaltLook look, SaltGlobe globe) {
+void salt_renderer_prepare(SaltRenderer *r, SaltLook look, SaltGlobe globe, bool withSun) {
     auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     for (int scale = 0; scale < SaltRenderer::kScales; ++scale)
-        for (bool isClose : {false, true}) r->pipeline(look, globe, scale, isClose);
+        for (bool isClose : {false, true})
+            for (int sun = 0; sun <= (withSun && look != SALT_LOOK_DAY); ++sun) r->pipeline(look, globe, scale, isClose, sun);
 }
 
 void salt_renderer_present(SaltRenderer *r, void *metalDrawable, const SaltFrame *frame) {
