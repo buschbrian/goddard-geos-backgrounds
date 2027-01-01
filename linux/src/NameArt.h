@@ -9,8 +9,8 @@ class NameArt {
 public:
     static constexpr double halo = 2;
 
-    /// size in text points. Inter, else the system sans.
-    NameArt(double size, int weight);
+    /// size in text points. Inter, else the system sans. A home's name is in a color of its own.
+    NameArt(double size, int weight, bool isHome = false);
 
     double height() const { return lineHeight; }
     double width(const QString &) const;
@@ -19,10 +19,11 @@ public:
     /// Words without a rim, from their ink's left edge, with the baseline ascent() below the top.
     QImage line(const QString &, const QColor &, double pixelsPerPoint) const;
     double ascent() const { return rise; }
-    static QImage dot(double radius, const Look &, double pixelsPerPoint);
+    static QImage dot(double radius, const Look &, double pixelsPerPoint, bool isHome = false);
     static QImage ring(double radius, const Look &, double pixelsPerPoint);
 
 private:
     QFont font;        // 16 times the size, so that no glyph is rounded to a pixel
     double lineHeight, descent, rise;
+    bool isHome;
 };

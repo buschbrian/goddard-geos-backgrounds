@@ -6,10 +6,11 @@
 #include <cmath>
 #include <limits>
 
-static constexpr double citySize = 13, eventSize = 14, dotRadius = 2.5, ringRadius = 6;
+static constexpr double citySize = 13, eventSize = 14, ringRadius = 6;
+// A weight above the Mac's medium and semibold: Inter's is drawn lighter than the system typeface there.
 
 PlacesItem::PlacesItem(QQuickItem *parent)
-    : QQuickItem(parent), cityArt(citySize, QFont::Medium), eventArt(eventSize, QFont::DemiBold), headingArt(12, QFont::DemiBold),
+    : QQuickItem(parent), cityArt(citySize, QFont::DemiBold), homeArt(citySize + 2, QFont::Bold, true), eventArt(eventSize, QFont::Bold), headingArt(12, QFont::DemiBold),
       creditArt(Layout::text, QFont::Normal),
       eventNames({[this](const QString &name) { return eventArt.width(name); }, eventArt.height()})
 {
@@ -25,7 +26,7 @@ void PlacesItem::listCities(std::vector<Place> mine, CityDensity cities)
     fades = {};
     cityList = citiesWith(own, density);
     cityWidths.clear();
-    for (const City &city : cityList) cityWidths.push_back(cityArt.width(city.name));
+    for (const City &city : cityList) cityWidths.push_back((city.isHome ? homeArt : cityArt).width(city.name));
     ++cityVersion;
 }
 
@@ -75,7 +76,7 @@ void PlacesItem::setState(const ScreenState &state)
     }
     // Events are placed first, and cities give way to them.
     shownCities = state.showsPlaces ? placeCities(cityList, Sight(center, radius, moment.longitude, latitude), center, radius, cityWidths, cityArt.height(), reported,
-                                                  cityDensity::isCrowded(density) ? &fades : nullptr, time)
+                                                  cityDensity::isCrowded(density) ? &fades : nullptr, time, homeArt.height())
                                     : std::vector<Shown>{};
     for (const Shown &city : shownCities) {
         next.push_back({Kind::CityDot, city.name, city.anchor, city.opacity, city.city});
@@ -109,8 +110,11 @@ void PlacesItem::setState(const ScreenState &state)
 QImage PlacesItem::picture(const Sprite &sprite, double ppp) const
 {
     switch (sprite.kind) {
-    case Kind::CityName: return cityArt.name(sprite.text, look, ppp);
-    case Kind::CityDot: return NameArt::dot(dotRadius, look, ppp);
+    case Kind::CityName: return (cityList[sprite.city].isHome ? homeArt : cityArt).name(sprite.text, look, ppp);
+    case Kind::CityDot: {
+        const bool isHome = cityList[sprite.city].isHome;
+        return NameArt::dot(isHome ? homeDot : cityDot, look, ppp, isHome);
+    }
     case Kind::EventName: return eventArt.name(sprite.text, look, ppp);
     case Kind::Ring: return NameArt::ring(ringRadius, look, ppp);
     case Kind::Heading:

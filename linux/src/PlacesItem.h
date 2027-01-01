@@ -59,7 +59,7 @@ private:
         bool operator==(const Inputs &) const = default;
     };
 
-    NameArt cityArt, eventArt, headingArt, creditArt;
+    NameArt cityArt, homeArt, eventArt, headingArt, creditArt;
     std::vector<Place> own;
     std::vector<City> cityList;
     std::vector<double> cityWidths;

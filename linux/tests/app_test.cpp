@@ -164,6 +164,44 @@ private slots:
         QVERIFY(LayerState::size(FieldStore::fileSize * 240) == "400 MB" && LayerState::size(3'300'000) == "5 MB" && LayerState::size(10) == "1 MB");
     }
 
+    void oneHomeAtMost() {
+        const auto home = places::adding({"Murray", 40.67, -111.89, true}, {{"Millcreek", 40.69, -111.88}});
+        const auto moved = places::adding({"Sandy", 40.56, -111.86, true}, home);
+        QVERIFY(moved == (std::vector<Place>{{"Millcreek", 40.69, -111.88}, {"Murray", 40.67, -111.89}, {"Sandy", 40.56, -111.86, true}}));
+        QVERIFY(places::adding({"Sandy", 40.57, -111.85}, moved).back().isHome);   // put in again, it is still home
+        const QVariantList two{QVariantMap{{"name", "A"}, {"latitude", 1.0}, {"longitude", 1.0}, {"home", true}},
+                               QVariantMap{{"name", "B"}, {"latitude", 1.0}, {"longitude", 1.0}, {"home", true}}};
+        const auto read = places::read(two);
+        QVERIFY(read.size() == 2 && read[0].isHome && !read[1].isHome);
+        QCOMPARE(places::read(places::saved(moved)), moved);
+    }
+
+    /// An exact half rounds to the even digit, as on the Mac.
+    void halvesRoundAsOnTheMac() {
+        QCOMPARE(species::fixed(0.625, 2), "0.62");
+        QCOMPARE(species::fixed(83.25, 1), "83.2");
+        QCOMPARE(species::fixed(0.5625, 3), "0.562");
+    }
+
+    void homeIsChosenByCommand() {
+        App app;
+        const auto run = [&](const QStringList &words) { return app.run(words); };
+        const auto now = [&](const char *key) { return QJsonDocument::fromJson(run({"status", "--json"}).text.toUtf8())[key]; };
+        for (const QString name : {"Here", "Millcreek", "There"}) run({"city", "remove", name});
+        QVERIFY(run({"from", "south"}).ok && run({"cities", "standard"}).ok);
+        QVERIFY(!run({"cities", "own"}).ok && !run({"home", "Millcreek"}).ok && !run({"home"}).ok && !run({"home", "set", "Millcreek"}).ok);
+        const Reply added = run({"city", "add", "Millcreek", "40.69", "-111.88"});
+        QVERIFY2(added.ok && added.text.contains("from north") && now("from") == "south", qPrintable(added.text));
+        const Reply home = run({"home", "Millcreek"});
+        QVERIFY2(home.ok && home.text.contains("from the north") && now("from") == "north", qPrintable(home.text));
+        QVERIFY(run({"city", "list"}).text.endsWith("(home)"));
+        QVERIFY(run({"home", "set", "There", "-33.9,", "18.4"}).text.contains("from the south") && now("from") == "south");
+        QCOMPARE(run({"city", "list"}).text, "Millcreek  40.69, -111.88\nThere  -33.9, 18.4  (home)");
+        QVERIFY(run({"home", "off"}).ok && !run({"city", "list"}).text.contains("(home)"));
+        QVERIFY(run({"cities", "own"}).ok && now("cities") == "own");
+        QVERIFY(run({"city", "remove", "Millcreek"}).ok && now("cities") == "own" && run({"city", "remove", "There"}).ok && now("cities") == "standard");
+    }
+
     void commandsAreObeyed() {
         fill(Species::Salt, 240);
         fill(Species::Vapor, 240);
@@ -232,6 +270,7 @@ private slots:
         const auto menu = QJsonDocument::fromJson("{" + file.readAll().trimmed().chopped(1) + "}").object();
         QVERIFY(menu.size() > 40);
         App app;
+        QVERIFY(app.run({"city", "add", "Here", "40", "-111"}).ok);   // for Only Yours
         int actions = 0, marks = 0;
         for (auto row = menu.begin(); row != menu.end(); ++row) {
             QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));

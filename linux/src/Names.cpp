@@ -73,14 +73,16 @@ static const std::vector<std::vector<Place>> &others()
 std::vector<City> citiesWith(const std::vector<Place> &own, CityDensity density)
 {
     std::vector<Place> listed = builtIn();
+    if (density == CityDensity::Own) listed.clear();
     if (density == CityDensity::Few) listed.resize(16);
     const size_t groups = density == CityDensity::Many ? 1 : density == CityDensity::Most ? others().size() : 0;
     for (size_t i = 0; i < std::min(groups, others().size()); ++i) listed.insert(listed.end(), others()[i].begin(), others()[i].end());
     std::vector<Place> all = own;
+    std::ranges::stable_partition(all, &Place::isHome);
     for (const Place &place : listed)
         if (std::none_of(own.begin(), own.end(), [&](const Place &p) { return p.name == place.name; })) all.push_back(place);
     std::vector<City> cities;
-    for (const Place &p : all) cities.push_back({p.name, NaturalEvent::point(p.latitude, p.longitude), p.latitude < 0});
+    for (const Place &p : all) cities.push_back({p.name, NaturalEvent::point(p.latitude, p.longitude), p.latitude < 0, p.isHome});
     return cities;
 }
 
@@ -90,9 +92,8 @@ bool CityFades::isSettled() const
 }
 
 std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sight, QPointF center, double radius, const std::vector<double> &widths, double height,
-                               const std::vector<Shown> &events, CityFades *fades, std::optional<double> time)
+                               const std::vector<Shown> &events, CityFades *fades, std::optional<double> time, double homeHeight)
 {
-    constexpr double reach = 2.5 + 3;   // from the dot's radius
     constexpr double fadeTime = 0.35;
     double step = 1;
     if (fades) {
@@ -114,9 +115,10 @@ std::vector<Shown> placeCities(const std::vector<City> &places, const Sight &sig
         }
         const QPointF anchor = seen->point;
         const double width = widths[i];
+        const double reach = (places[i].isHome ? homeDot : cityDot) + 3, tall = places[i].isHome ? homeHeight : height;
         // The name slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside.
         const double along = (anchor.x() - center.x()) / radius;
-        const QRectF box(anchor.x() - width * (along + 1) / 2, places[i].isSouth ? anchor.y() + reach : anchor.y() - reach - height, width, height);
+        const QRectF box(anchor.x() - width * (along + 1) / 2, places[i].isSouth ? anchor.y() + reach : anchor.y() - reach - tall, width, tall);
         const double x = std::max(std::abs(box.left() - center.x()), std::abs(box.right() - center.x()));
         const double y = std::max(std::abs(box.top() - center.y()), std::abs(box.bottom() - center.y()));
         const QRectF whole = box.united({anchor.x() - 4, anchor.y() - 4, 8, 8});

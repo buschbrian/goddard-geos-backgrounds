@@ -25,6 +25,7 @@ struct Look {
     SaltStyle core(int layers) const;
     SaltGlobe coreGlobe() const;
     float latitude() const;
+    QColor home() const;                     // the name of a person's home city
     std::array<float, 3> page() const;       // sRGB behind the globe
     QColor pageColor() const;
     QColor ink(double alpha) const;
@@ -39,4 +40,6 @@ QString raw(Theme); QString raw(Palette); QString raw(Globe); QString raw(Tilt);
 QString name(Theme); QString name(Palette); QString name(Globe, Theme); QString name(Tilt);
 std::optional<Theme> theme(const QString &); std::optional<Palette> palette(const QString &);
 std::optional<Globe> globe(const QString &); std::optional<Tilt> tilt(const QString &);
+/// This view if a city that far north shows well in it, or the one that faces it most. Names fade near the edge of the globe.
+Tilt showing(Tilt, double latitude);
 }

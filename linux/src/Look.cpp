@@ -42,6 +42,8 @@ QColor Look::pageColor() const {
 QColor Look::ink(double alpha) const {
     return theme == Theme::Day ? QColor::fromRgbF(0.07f, 0.13f, 0.27f, float(std::min(alpha + 0.08, 1.0))) : QColor::fromRgbF(0.90f, 0.95f, 1, float(alpha));
 }
+/// Warm and light at night, warm and deep by day, so it reads over any layer's color.
+QColor Look::home() const { return theme == Theme::Day ? QColor::fromRgbF(0.72f, 0.16f, 0.04f) : QColor::fromRgbF(1, 0.80f, 0.28f); }
 /// Thin rules, tracks and borders.
 QColor Look::rule(double alpha) const {
     return theme == Theme::Day ? QColor::fromRgbF(0.10f, 0.20f, 0.38f, float(alpha)) : QColor::fromRgbF(0.7f, 0.85f, 1, float(alpha));
@@ -77,4 +79,10 @@ std::optional<Theme> theme(const QString &name) { return find<Theme>(themes, nam
 std::optional<Palette> palette(const QString &name) { return find<Palette>(palettes, name); }
 std::optional<Globe> globe(const QString &name) { return find<Globe>(globes, name); }
 std::optional<Tilt> tilt(const QString &name) { return find<Tilt>(tilts, name); }
+}
+
+Tilt look::showing(Tilt now, double latitude) {
+    const auto away = [&](Tilt t) { return std::abs(Look{.tilt = t}.latitude() - latitude); };
+    if (away(now) <= 45) return now;
+    return std::ranges::min({Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic}, {}, away);
 }

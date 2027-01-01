@@ -11,18 +11,20 @@
 struct Place {
     QString name;
     double latitude = 0, longitude = 0;
+    /// At most one of a person's own cities. Its name has its own color and comes before every other.
+    bool isHome = false;
     bool operator==(const Place &) const = default;
 };
 
 /// How many cities there are to show. Each choice adds to the one before it, and names still give way where they would meet.
-enum class CityDensity { Few, Standard, Many, Most };
+enum class CityDensity { Own, Few, Standard, Many, Most };
 namespace cityDensity {
 inline const std::vector<CityDensity> &all()
 {
-    static const std::vector<CityDensity> list{CityDensity::Few, CityDensity::Standard, CityDensity::Many, CityDensity::Most};
+    static const std::vector<CityDensity> list{CityDensity::Own, CityDensity::Few, CityDensity::Standard, CityDensity::Many, CityDensity::Most};
     return list;
 }
-inline QString raw(CityDensity c) { static const char *const names[] = {"few", "standard", "many", "most"}; return QString::fromLatin1(names[int(c)]); }
+inline QString raw(CityDensity c) { static const char *const names[] = {"own", "few", "standard", "many", "most"}; return QString::fromLatin1(names[int(c)]); }
 inline std::optional<CityDensity> named(const QString &word)
 {
     for (CityDensity c : all())
@@ -85,12 +87,17 @@ inline std::optional<std::pair<double, double>> coordinates(const QString &text)
 inline std::vector<Place> read(const QVariantList &saved)
 {
     std::vector<Place> all;
+    bool hasHome = false;
     for (const QVariant &entry : saved) {
         const QVariantMap map = entry.toMap();
         const QString name = map.value(QStringLiteral("name")).toString();
         bool hasLatitude = false, hasLongitude = false;
         const double latitude = map.value(QStringLiteral("latitude")).toDouble(&hasLatitude), longitude = map.value(QStringLiteral("longitude")).toDouble(&hasLongitude);
-        if (!name.isEmpty() && hasLatitude && hasLongitude && std::abs(latitude) <= 90 && std::abs(longitude) <= 180) all.push_back({name, latitude, longitude});
+        if (!name.isEmpty() && hasLatitude && hasLongitude && std::abs(latitude) <= 90 && std::abs(longitude) <= 180) {
+            const bool isHome = !hasHome && map.value(QStringLiteral("home")).toBool();
+            hasHome = hasHome || isHome;
+            all.push_back({name, latitude, longitude, isHome});
+        }
     }
     return all;
 }
@@ -99,7 +106,21 @@ inline QVariantList saved(const std::vector<Place> &all)
 {
     QVariantList list;
     for (const Place &p : all)
-        list << QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("latitude"), p.latitude}, {QStringLiteral("longitude"), p.longitude}};
+        list << QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("latitude"), p.latitude}, {QStringLiteral("longitude"), p.longitude}, {QStringLiteral("home"), p.isHome}};
     return list;
+}
+
+/// One more city, in place of another of the same name. A new home takes over from the old one, which stays as a city.
+inline std::vector<Place> adding(Place place, const std::vector<Place> &own)
+{
+    for (const Place &p : own) place.isHome = place.isHome || (p.name == place.name && p.isHome);
+    std::vector<Place> all;
+    for (Place p : own) {
+        if (p.name == place.name) continue;
+        p.isHome = p.isHome && !place.isHome;
+        all.push_back(p);
+    }
+    all.push_back(place);
+    return all;
 }
 }

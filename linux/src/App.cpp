@@ -25,7 +25,9 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   panels reset      every panel back where it was, at its usual size
   text NAME         the size of the words: small, standard, large
   globe-size NAME   small, medium, full
-  cities NAME       how many city names: few, standard, many, most
+  cities NAME       how many city names: own (only yours), few, standard, many, most
+  home set NAME LATITUDE LONGITUDE             your home city, in a color of its own
+  home NAME         makes a city you added the home. home off makes it an ordinary one again
   city add NAME LATITUDE LONGITUDE             such as city add "Salt Lake City" 40.76 -111.89
   city remove NAME
   city list
@@ -132,6 +134,7 @@ bool App::changes(const QString &choice) const {
 
 void App::findChoices() {
     QStringList none;
+    if (settings.ownCities.empty() && settings.cities != CityDensity::Own) none << "cities-own";
     // What is chosen stays listed, so that it can be seen and undone.
     if (!settings.arrangement.swapped.contains(Row::Middle) && !changes("swap-middle")) none << "swap-middle";
     for (TextSize t : textSize::all())
@@ -240,25 +243,66 @@ Reply App::run(const QStringList &words) {
     if (command == "cities") {
         const auto one = chosen(cityDensity::all(), cityDensity::raw, value);
         if (!one) return refused(list(cityDensity::all(), cityDensity::raw));
+        if (*one == CityDensity::Own && settings.ownCities.empty()) return refused("add a city of your own first, with city add or home set");
         return done([&] { settings.cities = *one; settings.showPlaces = true; apply(); });
+    }
+    const auto badPlace = [&](const QString &use) {
+        return refused(use + " NAME LATITUDE LONGITUDE, with coordinates like 40.69 -111.88 or '40.69° N, 111.88° W'. Names are not looked up");
+    };
+    /// A home that the view from here hardly shows brings another view with it.
+    const auto showHome = [&] {
+        QString changed;
+        for (const Place &p : settings.ownCities)
+            if (const Tilt better = look::showing(settings.from, p.latitude); p.isHome && better != settings.from) {
+                settings.from = better;
+                changed = "The view is now " + look::name(better).toLower() + ", so that " + p.name + " shows";
+            }
+        done([&] { settings.showPlaces = true; apply(); });
+        return Reply{true, changed};
+    };
+    if (command == "home") {
+        auto &own = settings.ownCities;
+        if (value == "off") {
+            for (Place &p : own) p.isHome = false;
+            return showHome();
+        }
+        if (value == "set") {
+            const QString name = words.value(2).simplified().left(40);
+            const auto at = places::coordinates(words.mid(3).join(' '));
+            if (name.isEmpty() || !at) return badPlace("set");
+            own = places::adding({name, at->first, at->second, true}, own);
+            return showHome();
+        }
+        const QString name = value.simplified().left(40);
+        if (std::ranges::none_of(own, [&](const Place &p) { return p.name == name; }))
+            return refused("set NAME LATITUDE LONGITUDE, off, or the name of a city you added");
+        for (Place &p : own) p.isHome = p.name == name;
+        return showHome();
     }
     if (command == "city") {
         auto &own = settings.ownCities;
         const QString name = words.value(2).simplified().left(40);
         if (value == "list") {
             QStringList lines;
-            for (const Place &p : own) lines << QString("%1  %2, %3").arg(p.name).arg(p.latitude).arg(p.longitude);
+            for (const Place &p : own) lines << QString("%1  %2, %3%4").arg(p.name).arg(p.latitude).arg(p.longitude).arg(p.isHome ? "  (home)" : "");
             return {true, lines.isEmpty() ? "No cities of your own" : lines.join('\n')};
         }
         if (value == "add") {
             const auto at = places::coordinates(words.mid(3).join(' '));
-            if (name.isEmpty() || !at)
-                return refused("add NAME LATITUDE LONGITUDE, with coordinates like 40.69 -111.88 or '40.69° N, 111.88° W'. Names are not looked up");
-            std::erase_if(own, [&](const Place &p) { return p.name == name; });
-            own.push_back({name, at->first, at->second});
-            return done([&] { settings.showPlaces = true; apply(); });
+            if (name.isEmpty() || !at) return badPlace("add");
+            own = places::adding({name, at->first, at->second}, own);
+            // A home that was added again may have moved.
+            if (own.back().isHome) return showHome();
+            done([&] { settings.showPlaces = true; apply(); });
+            const Tilt better = look::showing(settings.from, at->first);
+            if (better == settings.from) return {};
+            return {true, name + " hardly shows " + look::name(settings.from).toLower() + ". To see it: from " + look::raw(better)};
         }
-        if (value == "remove") return std::erase_if(own, [&](const Place &p) { return p.name == name; }) ? done([&] { apply(); }) : refused("no city of yours has that name");
+        if (value == "remove") {
+            if (!std::erase_if(own, [&](const Place &p) { return p.name == name; })) return refused("no city of yours has that name");
+            // Without any, only yours would leave the globe with no names and no way to see why.
+            return done([&] { if (own.empty() && settings.cities == CityDensity::Own) settings.cities = CityDensity::Standard; apply(); });
+        }
         return refused("add, remove or list");
     }
     for (auto [name, setting] : {std::pair{"places", &Settings::showPlaces}, {"borders", &Settings::showBorders}, {"panels", &Settings::showPanels},

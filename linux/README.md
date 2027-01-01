@@ -60,7 +60,8 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `places`, `borders`, `events`, `panels` | each takes `on`, `off` or `toggle` |
 | `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back with its usual sizes |
 | `text large`, `globe-size small` | the size of the words (small, standard, large) and of the globe (small, medium, full) |
-| `cities most` | how many city names: few (16), standard (38), many (199) or most (561) |
+| `cities most` | how many city names: own (only yours), few (16), standard (38), many (199) or most (561) |
+| `home set "Millcreek" 40.69 -111.88` | your home city, also `home NAME` for one you added and `home off` |
 | `city add "Salt Lake City" 40.76 -111.89` | a city of your own, also `city remove NAME` and `city list` |
 | `pause`, `resume`, `speed slow`, `turn off` | the motion |
 | `check`, `remove dust` | look for new data now, and delete a layer that is not in use |
@@ -68,6 +69,8 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `quit` | |
 
 In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
+
+A home city is named in gold, or red on the Day theme, every other city gives way to it, and the globe turns to a view that shows it well. `cities own` leaves out all but yours.
 
 Cities are added by their coordinates only, written as `40.76 -111.89`, `40.76° N, 111.89° W` or `40°45′ N 111°53′ W`. Names are not sent to any service.
 

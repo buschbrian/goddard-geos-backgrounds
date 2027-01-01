@@ -9,7 +9,7 @@
 
 static constexpr double fine = 16;
 
-NameArt::NameArt(double size, int weight)
+NameArt::NameArt(double size, int weight, bool isHome) : isHome(isHome)
 {
     font.setFamily(QFontDatabase::hasFamily("Inter") ? "Inter" : QFontDatabase::systemFont(QFontDatabase::GeneralFont).family());
     font.setStyleHint(QFont::SansSerif);
@@ -86,7 +86,7 @@ QImage NameArt::name(const QString &name, const Look &look, double pixelsPerPoin
     QPainterPath letters;
     letters.addText(0, 0, font, name);
     const QPainterPath path = QTransform(1 / fine, 0, 0, 1 / fine, halo, baseline).map(letters);
-    const QImage words = picture(w, h, pixelsPerPoint, [&](QPainter &p) { p.fillPath(path, look.ink(1)); });
+    const QImage words = picture(w, h, pixelsPerPoint, [&](QPainter &p) { p.fillPath(path, isHome ? look.home() : look.ink(1)); });
     QImage out(words.size(), words.format());
     spread(words, halo * pixelsPerPoint, rim(look), out);
     QPainter(&out).drawImage(0, 0, words);
@@ -102,7 +102,7 @@ QImage NameArt::line(const QString &text, const QColor &color, double pixelsPerP
     });
 }
 
-QImage NameArt::dot(double radius, const Look &look, double pixelsPerPoint)
+QImage NameArt::dot(double radius, const Look &look, double pixelsPerPoint, bool isHome)
 {
     const double side = 2 * (radius + halo);
     return picture(side, side, pixelsPerPoint, [&](QPainter &p) {
@@ -110,7 +110,7 @@ QImage NameArt::dot(double radius, const Look &look, double pixelsPerPoint)
         p.setPen(Qt::NoPen);
         p.setBrush(rim(look));
         p.drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5));
-        p.setBrush(look.ink(1));
+        p.setBrush(isHome ? look.home() : look.ink(1));
         p.drawEllipse(box.adjusted(halo, halo, -halo, -halo));
     });
 }
