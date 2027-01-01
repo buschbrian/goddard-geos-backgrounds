@@ -59,6 +59,9 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     /// What a still glass shows now, to draw it again only when that changes.
     private var drawn: Painter.Pane?
     private var prepared: Style?
+    /// The credit, and what it was last written for.
+    private(set) var credit: TextLine?
+    private var credited: (look: Style, size: CGSize, scale: CGFloat)?
 
     init(engine: Engine, painter: Painter) {
         (self.engine, self.painter) = (engine, painter)
@@ -135,6 +138,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         isInUse = fades && Self.isInUse(idle: idle(), sinceChosen: -chosenAt.timeIntervalSinceNow)
         let seen = painter.styleBehindGlass(isLight: isLight)
         if seen != prepared { (prepared, _) = (seen, painter.prepare(seen)) }
+        sayCredit(seen)
         pace()
         // Asked of a window no one can see, the layer makes the app wait.
         if link == nil, window.occlusionState.contains(.visible), let pane = pane(), pane != drawn, let drawable = metal.nextDrawable() { draw(pane, on: drawable, at: CACurrentMediaTime()) }
@@ -149,6 +153,19 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         metal.frame = CGRect(origin: .zero, size: window.frame.size)
         metal.drawableSize = size
         CATransaction.commit()
+    }
+
+    /// In the middle of the status bar, where that program keeps no words of its own. A third of the width is free there.
+    private func sayCredit(_ look: Style) {
+        let size = window.frame.size, scale = window.backingScaleFactor
+        if let credited, credited == (look, size, scale) { return }
+        credited = (look, size, scale)
+        let line = TextLine(size: 11, alpha: TextLine.quiet, scale: scale, theme: look.theme), words = CreditLine.words(look)
+        line.say(line.width(of: words) < size.width / 3 ? words : CreditLine.fewWords(look))
+        line.put(x: size.width / 2, baseline: 7, edge: .center)
+        credit?.removeFromSuperlayer()
+        view.layer?.addSublayer(line)
+        credit = line
     }
 
     private func leave() {
