@@ -5,6 +5,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
+#include <zlib.h>
 
 namespace {
 
@@ -55,29 +56,49 @@ const std::unordered_map<uint32_t, float> &rates() {
 }  // namespace
 
 bool salt_png_is_whole(const uint8_t *bytes, size_t length) {
-    static const std::vector<uint32_t> table = [] {
-        std::vector<uint32_t> all(256);
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            all[i] = c;
-        }
-        return all;
-    }();
     const auto number = [&](size_t at) { return uint32_t(bytes[at]) << 24 | uint32_t(bytes[at + 1]) << 16 | uint32_t(bytes[at + 2]) << 8 | bytes[at + 3]; };
     if (length < 8 || std::memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
-    // Each part is its length, its name, its bytes and their check sum (CRC-32, the name included).
-    for (size_t at = 8; length - at >= 12;) {
+    std::vector<uint8_t> packed;
+    size_t columns = 0, rows = 0;
+    bool isEnd = false, isPackedOver = false;
+    // Each part is its length, its name, its bytes and their check sum, the name included.
+    for (size_t at = 8; !isEnd;) {
+        if (length - at < 12 || number(at) > length - at - 12) return false;
         const size_t size = number(at);
-        if (size > length - at - 12) return false;
-        uint32_t sum = ~0u;
-        for (size_t i = at + 4; i < at + 8 + size; ++i) sum = table[(sum ^ bytes[i]) & 0xFF] ^ (sum >> 8);
-        if (~sum != number(at + 8 + size)) return false;
-        const bool isEnd = std::memcmp(bytes + at + 4, "IEND", 4) == 0;
+        const uint8_t *name = bytes + at + 4, *data = name + 4;
+        const auto is = [&](const char *other) { return std::memcmp(name, other, 4) == 0; };
+        if (crc32_z(0, name, size + 4) != number(at + 8 + size)) return false;
+        if (is("IHDR") != (at == 8)) return false;
+        if (is("IHDR")) {
+            // 8 bits each of red, green, blue and alpha, and not interlaced, as all of NASA's are.
+            if (size != 13 || std::memcmp(data + 8, "\x08\x06\0\0\0", 5) != 0) return false;
+            columns = number(at + 8);
+            rows = number(at + 12);
+        } else if (is("IDAT")) {
+            if (isPackedOver) return false;
+            packed.insert(packed.end(), data, data + size);
+        } else if (is("IEND")) {
+            isEnd = true;
+        } else {
+            // A capital means that a reader must know this part. The picture's own data has no other part in between.
+            if (!(name[0] & 0x20)) return false;
+            isPackedOver = !packed.empty();
+        }
         at += 12 + size;
-        if (isEnd) return at == length;
+        if (isEnd && at != length) return false;
     }
-    return false;
+    // A row is the number of its filter, 0 to 4, and its pixels. The format packs at most 1032 to 1, so a larger claim is false.
+    if (columns > 0x7FFFFFFF || rows > 0x7FFFFFFF) return false;
+    const size_t line = 1 + columns * 4, all = line * rows;
+    if (all / 1032 > packed.size()) return false;
+    std::vector<uint8_t> open(all);
+    uLongf made = all;
+    uLong used = packed.size();
+    // It must come to its own end, with its own check sum, and be neither shorter nor longer than the header says.
+    if (uncompress2(open.data(), &made, packed.data(), &used) != Z_OK || made != all || used != packed.size()) return false;
+    for (size_t at = 0; at < all; at += line)
+        if (open[at] > 4) return false;
+    return true;
 }
 
 float salt_picture_rate(uint8_t red, uint8_t green, uint8_t blue) {

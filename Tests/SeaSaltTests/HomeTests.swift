@@ -376,7 +376,7 @@ private func pieces(_ path: CGPath) -> Int {
     #expect(Species.rain.here(0.04) == "0.04" && Species.rain.here(0.004) == "<0.01" && Species.rain.here(0) == "0.00" && Species.rain.here(12.34) == "12.3")
     #expect(Species.salt.here(0.0004) == "<0.001" && Species.salt.here(0.0123) == "0.012" && Species.vapor.here(8.25) == "8.2")
     let seen = Species.observedRain
-    #expect(seen.here(0) == "under 0.1" && seen.here(0.004) == "above 0" && seen.here(0.04) == "0.04" && seen.here(2) == "2.00")
+    #expect(seen.here(0) == "under 0.1" && seen.here(0.004) == "under 0.1" && seen.here(0.04) == "0.04" && seen.here(2) == "2.00")
 }
 
 /// NASA's pictures of IMERG are clear below 0.1 mm/h, and beyond 60° also where there is no estimate.
@@ -399,7 +399,7 @@ private func pieces(_ path: CGPath) -> Int {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!, city = Place("Salt Lake City", 40.76, -111.89, isHome: true)
-    for (wettest, expected) in [(0, "under 0.1 mm/h"), (2.5, "up to 2.50 mm/h")] as [(Float16, String)] {
+    for (wettest, expected) in [(0, "under 0.1 mm/h"), (0.004, "under 0.1 mm/h"), (0.04, "up to 0.04 mm/h"), (2.5, "up to 2.50 mm/h")] as [(Float16, String)] {
         let store = try FieldStore(species: .observedRain, folder: folder.appending(path: "\(wettest)"))
         for i in 0..<FieldWindow.count {
             let field = [Float16](repeating: i == 7 ? wettest : 0, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }

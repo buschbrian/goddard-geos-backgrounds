@@ -372,7 +372,7 @@ final class PanelsLayer: CALayer {
             return
         }
         // A dry field at home reads "under 0.1" in the satellite layer, which leaves little room for the name.
-        let least = home != nil && !species[0].isModel && low == 0 ? "up to " : "\(number(low)) to "
+        let least = home != nil && !species[0].isModel && number(low) == number(0) ? "up to " : "\(number(low)) to "
         head((isShared ? "Both " : "") + (number(low) == number(high) ? "" : least) + number(high) + (home == nil ? "" : species[0].shareUnit))
         // On the timeline each day of the chart is over its own date, so a forecast shortens it.
         let width = sparkline.width * (layout?.chart == nil ? 1 : window.boundary)

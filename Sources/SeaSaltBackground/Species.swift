@@ -130,8 +130,8 @@ enum Species: String, CaseIterable, Sendable {
     func peak(_ value: Float) -> String { String(format: self == .vapor || isRain ? (value < 100 ? "%.1f" : "%.0f") : value < 1 ? "%.3f" : "%.2f", value) }
     /// One place's value, often far below the strongest. What would round to nothing says so.
     func here(_ value: Float) -> String {
-        // Clear in all of NASA's pictures, which is any rate below 0.1, and clear in all but a little of them.
-        if self == .observedRain, value < 0.01 { return value > 0 ? "above 0" : "under 0.1" }
+        // Clear in all of NASA's pictures, which is any rate below 0.1, or in all but a little of them.
+        if self == .observedRain, value < 0.01 { return "under 0.1" }
         let least: Float = isRain ? 0.01 : 0.001
         if self != .vapor, value > 0, value < least { return "<\(least)" }
         return isRain && value < 10 ? String(format: "%.2f", value) : peak(value)

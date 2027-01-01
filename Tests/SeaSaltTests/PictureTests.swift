@@ -89,17 +89,125 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
     }
 }
 
+/// The parts of a PNG, to take one apart and put it together again with every length and check sum right.
+private struct Parts {
+    var all: [(name: String, data: Data)] = []
+    init(_ png: Data) {
+        var rest = Data(png.dropFirst(8))
+        while rest.count >= 12 {
+            let size = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            all.append((String(decoding: rest.dropFirst(4).prefix(4), as: UTF8.self), Data(rest.dropFirst(8).prefix(size))))
+            rest = Data(rest.dropFirst(12 + size))
+        }
+    }
+    static func number(_ n: UInt32) -> Data { withUnsafeBytes(of: n.bigEndian) { Data($0) } }
+    static func sum(_ data: Data) -> UInt32 {
+        ~data.reduce(~UInt32(0)) { sum, byte in (0..<8).reduce(sum ^ UInt32(byte)) { c, _ in c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1 } }
+    }
+    var png: Data {
+        all.reduce(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) { $0 + Self.number(UInt32($1.data.count)) + Data($1.name.utf8) + $1.data + Self.number(Self.sum(Data($1.name.utf8) + $1.data)) }
+    }
+    /// Where the picture's own data is among the parts.
+    var packed: [Int] { all.indices.filter { all[$0].name == "IDAT" } }
+    /// The rows as they are packed: the number of a filter before the pixels of each.
+    var rows: Data {
+        get throws { try (Data(packed.flatMap { all[$0].data }.dropFirst(2).dropLast(4)) as NSData).decompressed(using: .zlib) as Data }
+    }
+    /// With these rows instead, in a whole stream of their own.
+    func with(rows: Data) throws -> Parts {
+        var new = self, a: UInt32 = 1, b: UInt32 = 0
+        for byte in rows { a = (a + UInt32(byte)) % 65521; b = (b + a) % 65521 }
+        new.all.removeAll { $0.name == "IDAT" }
+        new.all.insert(("IDAT", Data([0x78, 0x9C]) + (try (rows as NSData).compressed(using: .zlib) as Data) + Self.number(b << 16 | a)), at: new.all.count - 1)
+        return new
+    }
+    func changed(_ change: (inout Parts) -> Void) -> Data { var new = self; change(&new); return new.png }
+}
+private func isWhole(_ png: Data) -> Bool { png.withUnsafeBytes { salt_png_is_whole($0.bindMemory(to: UInt8.self).baseAddress, $0.count) } }
+
+/// Every part that is left has the check sum it should have, so only the picture's own data can tell. Lost rows would count as no rain.
+@Test func aPictureThatLacksDataIsRefused() throws {
+    let good = try fixture("imerg-20261231T1500-720x360.png"), parts = Parts(good), packed = parts.packed, rows = try parts.rows, line = 1 + 720 * 4
+    #expect(parts.png == good && packed.count == 6 && rows.count == 360 * line)
+    #expect(try isWhole(parts.with(rows: rows).png), "so a stream made here passes")
+    let last = packed.last!, middle = packed[3], taller = Parts.number(361)
+    let claimsMore = parts.changed { $0.all[0].data.replaceSubrange(4..<8, with: taller) }
+    let bad: [(String, Data)] = [
+        ("the last part of the data", parts.changed { $0.all.remove(at: last) }),
+        ("the last half of the parts", parts.changed { $0.all.removeSubrange(middle...last) }),
+        ("a cut in a part, and all after it", parts.changed { $0.all[middle].data.removeLast(1_000); $0.all.removeSubrange(middle + 1...last) }),
+        ("a cut in a part, and nothing else", parts.changed { $0.all[middle].data.removeLast(1_000) }),
+        ("the stream's own check sum", parts.changed { $0.all[last].data.removeLast(4) }),
+        ("half the rows, in a whole stream", try parts.with(rows: rows.prefix(180 * line)).png),
+        ("one pixel, in a whole stream", try parts.with(rows: rows.dropLast(4)).png),
+        ("a row the header claims", claimsMore),
+        ("nearly all the header claims", parts.changed { $0.all[0].data.replaceSubrange(4..<8, with: Parts.number(0x7FFFFFFF)) }),
+        ("all of the data", parts.changed { $0.all.removeSubrange(packed[0]...last) }),
+    ]
+    for (lost, png) in bad {
+        #expect(!isWhole(png), "without \(lost)")
+        #expect(throws: FeedError.self, "without \(lost)") { try PictureFeed.field([png], columns: 720, rows: png == claimsMore ? 361 : 360) }
+    }
+}
+
+/// What a reader could take in another way than it was meant.
+@Test func aPictureWithPartsOutOfPlaceIsRefused() throws {
+    let good = try fixture("imerg-20261231T1500-720x360.png"), parts = Parts(good), last = parts.packed.last!, rows = try parts.rows
+    let note = (name: "tEXt", data: Data("a\0b".utf8))
+    #expect(isWhole(parts.changed { $0.all.insert(note, at: 1) }) && isWhole(parts.changed { $0.all.insert(note, at: last + 1) }), "a note around the data is no harm")
+    var filter = rows
+    filter[0] = 5
+    let bad: [(String, Data)] = [
+        ("a part before the header", parts.changed { $0.all.insert(note, at: 0) }),
+        ("two headers", parts.changed { $0.all.insert($0.all[0], at: 1) }),
+        ("no header", parts.changed { $0.all.remove(at: 0) }),
+        ("a part amid the data", parts.changed { $0.all.insert(note, at: 3) }),
+        ("a part that a reader must know", parts.changed { $0.all.insert(("ABCD", Data()), at: 1) }),
+        ("interlaced", parts.changed { $0.all[0].data[12] = 1 }),
+        ("a palette", parts.changed { $0.all[0].data[9] = 3 }),
+        ("bytes after the stream", parts.changed { $0.all[last].data.append(0) }),
+        ("a row more than the header says", try parts.with(rows: rows + rows.prefix(1 + 720 * 4)).png),
+        ("a filter that there is not", try parts.with(rows: filter).png),
+        ("no end", parts.changed { $0.all.removeLast() }),
+        ("bytes after the end", good + [0]),
+    ]
+    for (what, png) in bad {
+        #expect(!isWhole(png), "\(what)")
+        #expect(throws: FeedError.self, "\(what)") { try PictureFeed.field([png], columns: 720, rows: 360) }
+    }
+}
+
 /// Damage that leaves the beginning and the end as they were. Apple's reader opens the first with the rest blank.
 @Test func aPictureDamagedInTheMiddleIsRefused() throws {
     let whole = try fixture("imerg-20261231T1500-720x360.png")
     #expect(PictureFeed.pixels(whole.prefix(20_000) + whole.suffix(12)) != nil, "so it takes more than opening it")
-    var flipped = whole, longer = whole
+    var flipped = whole, endless = whole
     flipped[whole.count / 2] ^= 1
-    longer.append(0)
-    for bad in [whole.prefix(20_000) + whole.suffix(12), whole.prefix(20_000) + whole.dropFirst(20_100), flipped, longer, whole.prefix(8), whole.prefix(30), Data()] {
+    // The length of the first part after the header, as 4 GB.
+    endless.replaceSubrange(33..<37, with: [255, 255, 255, 240])
+    for bad in [endless, whole.prefix(20_000) + whole.suffix(12), whole.prefix(20_000) + whole.dropFirst(20_100), flipped, whole.prefix(8), whole.prefix(30), Data()] {
         #expect(throws: FeedError.self) { try PictureFeed.field([bad], columns: 720, rows: 360) }
     }
     _ = try PictureFeed.field([whole], columns: 720, rows: 360)
+
+    // The stream's last byte before its own check sum has bits that mean nothing, so with one of them changed only the part's check sum can tell.
+    // After the byte: the stream's 4, the part's 4, and the end's 12.
+    let at = whole.count - 21, parts = Parts(whole), last = parts.packed.last!, byte = parts.all[last].data.count - 5
+    #expect(whole[at] == parts.all[last].data[byte])
+    let bit = try #require((0..<8).first { bit in isWhole(parts.changed { $0.all[last].data[byte] ^= 1 << bit }) }, "passes with the check sum made right again")
+    var one = whole
+    one[at] ^= 1 << bit
+    #expect(one.count == whole.count && !isWhole(one))
+    #expect(throws: FeedError.self) { try PictureFeed.field([one], columns: 720, rows: 360) }
+}
+
+/// As large as the app asks for: the small picture with each pixel 5 by 5. The time is printed, not tested, because other tests run beside it.
+@Test func aWholePictureOfFullSizePasses() throws {
+    let (_, small) = try #require(PictureFeed.pixels(try fixture("imerg-20261231T1500-720x360.png")))
+    let png = FakeGIBS.picture(columns: 3600, rows: 1800) { x, y in let i = (y / 5 * 720 + x / 5) * 4; return [small[i], small[i + 1], small[i + 2], small[i + 3]] }
+    let times = (0..<5).map { _ in ContinuousClock().measure { #expect(isWhole(png)) } }
+    print("One picture of 3600 by 1800, \(png.count) bytes, proven whole in \(times.min()!) to \(times.max()!)")
+    #expect(values(try PictureFeed.field([png])).contains { $0 > 1 })
 }
 
 /// One pixel of 10° from 0° to 10° east and north, in some of six pictures.
@@ -258,6 +366,14 @@ private func check(_ table: [(color: [UInt8], low: Double, high: Double)]) {
     #expect(seen.max == 2 && abs(seen.maxLatitude) == 60 && all.max == 50)
     let weights = (-240...240).map { cos(Double($0) / 4 * .pi / 180) }.reduce(0, +)
     #expect(abs(Double(seen.shareAbove) - 1 / weights) < 1e-6 && abs(Double(seen.mean) - 2 / weights) < 1e-6)
+}
+
+@MainActor @Test func whatAMeanUnderTheLeastColorIsReadsTheSameInBothPlaces() throws {
+    let readme = try String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../README.md").standardized, encoding: .utf8)
+    for text in [readme, About.text.string] {
+        #expect(text.contains("So a mean under 0.1 mm/h includes half-hours or pixels that were clear: no rain, rain under 0.1 mm/h or, beyond 60° from the equator, perhaps no estimate. It is a minimum"))
+        #expect(!text.contains("had rain for only part"))
+    }
 }
 
 @Test func satelliteRainIsNotCalledModelOutputOrAMeasurement() {
