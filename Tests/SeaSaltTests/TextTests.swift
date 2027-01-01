@@ -45,9 +45,9 @@ private struct Seen: CustomStringConvertible {
 
 private let screens = [(1280, 800), (1440, 900), (1512, 982), (1800, 1169), (1920, 1080), (2560, 1440), (3440, 1440)].map { CGSize(width: $0.0, height: $0.1) }
 
-private func layouts(_ size: CGSize) -> [(name: String, layout: Layout)] {
+private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement()) -> [(name: String, layout: Layout)] {
     [("bottom Dock", CGRect(x: 0, y: 70, width: size.width, height: size.height - 104)), ("side Dock", CGRect(x: 70, y: 0, width: size.width - 70, height: size.height - 34))]
-        .map { ("\(Int(size.width))x\(Int(size.height)) \($0.0)", Layout(size: size, free: $0.1)) }
+        .map { ("\(Int(size.width))x\(Int(size.height)) \($0.0)", Layout(size: size, free: $0.1, arrangement: arrangement)) }
 }
 
 /// Fields whose strongest place needs the longest words, and which fill the globe with wide numbers.
@@ -90,8 +90,9 @@ private func layouts(_ size: CGSize) -> [(name: String, layout: Layout)] {
 /// The rules every screen keeps.
 private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String] {
     var out: [String] = []
-    let left = (layout.sources ?? layout.timeline).minX, right = layout.scale.maxX, near: CGFloat = 0.6
-    let middle = layout.center.x / layout.zoom, column = layout.scale.minX
+    let blocks: [CGRect] = [layout.timeline, layout.scale] + [layout.sources, layout.data, layout.statistics].compactMap { $0 }
+    let left = blocks.map(\.minX).min()!, right = blocks.map(\.maxX).max()!, near: CGFloat = 0.6
+    let middle = layout.center.x / layout.zoom, column = right - Layout.labelWidth
     for t in all {
         // The first glyphs of a column are in line, whatever their size, and so are the last at the edge of the screen.
         // Words that only happen to end near the end of a column are ragged, not out of line.
@@ -282,6 +283,36 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                         #expect(contrast >= 4.5, "\(theme) \(palette) \(show): \(contrast) \(t.text)")
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Each row can have its sides the other way around, and every panel can go, without anything touching or leaving its edge.
+@MainActor @Test func panelsCanChangePlacesAndGo() throws {
+    try inFolder { folder in
+        for show in [Show.carbon, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: true) }, show: show, includesForecast: true)
+            engine.seek(0.95)
+            for size in [screens[0], screens[3], CGSize(width: 1080, height: 1920)] {
+                for swapped in [[.top], [.middle], [.bottom], Set(Row.allCases)] as [Set<Row>] {
+                    for (name, layout) in layouts(size, Arrangement(swapped: swapped)) {
+                        let all = written(engine, layout, size: size), found = problems(all, layout, size: size)
+                        #expect(found.isEmpty, "\(show) \(name) \(swapped):\n\(found.joined(separator: "\n"))")
+                        let middle = layout.center.x / layout.zoom
+                        #expect((all.first { $0.text.hasPrefix("GEOS Forward") }!.ink.midX > middle) == swapped.contains(.top), "\(name)")
+                        if layout.flanks != nil {
+                            #expect((all.first { $0.text == "SOURCES" }!.ink.midX > middle) == swapped.contains(.bottom), "\(name)")
+                            #expect((all.first { $0.text == show.species[0].legend.measure }!.ink.midX > middle) == swapped.contains(.middle), "\(name)")
+                        }
+                    }
+                }
+            }
+            let size = screens[3], marks: [(Panel, String)] = [(.dataset, "Collection"), (.date, "Maximum"), (.legend, "Optical depth at 550 nm"), (.chart, "GLOBAL MEAN"),
+                                                               (.timeline, "Experimental"), (.method, "HOW IT IS MADE"), (.sources, "SOURCES"), (.numbers, show == .together ? "Sea salt, global mean" : "Global mean")]
+            for (panel, _) in marks {
+                let all = written(engine, layouts(size, Arrangement(hidden: [panel]))[0].layout, size: size, drawn: false).map(\.text)
+                for (other, words) in marks { #expect(all.contains { $0.hasPrefix(words) } == (other != panel), "\(show) without \(panel): \(words)") }
             }
         }
     }

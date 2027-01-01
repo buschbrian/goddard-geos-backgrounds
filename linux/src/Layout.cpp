@@ -1,0 +1,84 @@
+#include "Layout.h"
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+
+namespace {
+struct Corners { QRectF timeline, scale, sources, method, data, statistics; };
+using Flanks = std::pair<QRectF, QRectF>;
+
+QRectF taller(const QRectF &r, int bars) { return r.adjusted(0, -(bars - 1) * Layout::barHeight, 0, 0); }
+}
+
+QRectF Layout::scaleFor(int bars) const { return taller(scale, bars); }
+
+Layout::Layout(QSizeF, QRectF free) {
+    QRectF area = free.adjusted(14, 14, -14, -14);
+    const auto clears = [&](std::initializer_list<QRectF> rects, double zoom) {
+        const double r = std::min(area.width(), area.height()) / 2 + 10;
+        const QPointF c = area.center();
+        return std::all_of(rects.begin(), rects.end(), [&](const QRectF &label) {
+            const double x = std::min(std::max(c.x(), label.left() * zoom), label.right() * zoom);
+            const double y = std::min(std::max(c.y(), label.top() * zoom), label.bottom() * zoom);
+            return std::hypot(x - c.x(), y - c.y()) > r;
+        });
+    };
+    // The four corners at a zoom: timeline and sources, scale and method, data, statistics.
+    const auto corners = [&](double zoom) {
+        const double w = labelWidth, left = free.left() / zoom + margin, right = free.right() / zoom - margin - w;
+        const double bottom = free.bottom() / zoom - 20, top = free.top() / zoom + 20, y = bottom - labelHeight, above = y - 34 - 90;
+        return Corners{{left, y, w, labelHeight}, {right, y, w, labelHeight}, {left, above, w, 90}, {right, above, w, 90},
+                       {left, top, w, panelHeight}, {right, top, w, panelHeight}};
+    };
+    // Beside the middle of the globe, if that is clear of the globe and of the corners.
+    const auto sides = [&](double zoom) -> std::optional<Flanks> {
+        const Corners c = corners(zoom);
+        const double y = area.center().y() / zoom - sideHeight / 2;
+        const QRectF left(c.timeline.left(), y, sideWidth, sideHeight), right(c.scale.right() - sideWidth, y, sideWidth, sideHeight);
+        for (const QRectF &other : {c.sources, c.data, c.statistics, c.method}) {
+            const QRectF o = other.adjusted(0, -12, 0, 12);
+            if (o.intersects(left) || o.intersects(right)) return std::nullopt;
+        }
+        if (!clears({left, right}, zoom)) return std::nullopt;
+        return Flanks{left, right};
+    };
+    const bool isWide = free.width() > free.height() * 1.3;
+    const auto fits = [&](double zoom) {
+        const bool beside = sides(zoom).has_value();
+        if (isWide && !beside) return false;
+        const Corners c = corners(zoom);
+        if (!(c.sources.top() > c.data.bottom() + 20 && c.scale.left() > c.timeline.right() + 24)) return false;
+        QRectF numbers = c.statistics;
+        if (!beside) numbers.setHeight(numbers.height() + chartRoom);
+        return clears({c.timeline, taller(c.scale, 2), c.sources, c.method, c.data, numbers}, zoom);
+    };
+    // A slightly smaller globe is better than no panels, and slightly small text better than a small globe.
+    std::optional<double> best;
+    const QRectF whole = area;
+    for (auto [inset, smallest] : {std::pair{0, 1.0}, {10, 1.0}, {20, 1.0}, {30, 1.0}, {30, 0.85}}) {
+        area = whole.adjusted(inset, inset, -inset, -inset);
+        for (int i = 0; !best && 1.6 - i * 0.05 >= smallest - 0.01; ++i)
+            if (fits(1.6 - i * 0.05)) best = 1.6 - i * 0.05;
+        if (best) break;
+    }
+    if (!best) area = whole;
+    zoom = best.value_or(1);
+    const Corners c = corners(zoom);
+    if (best) flanks = sides(zoom);
+    scale = c.scale;
+    timeline = flanks ? c.scale : c.timeline;
+    if (best) {
+        data = c.data;
+        statistics = c.statistics;
+        // In place of the timeline, standing on the same line.
+        sources = flanks ? QRectF(QPointF(c.timeline.left(), c.timeline.bottom() - c.sources.height()), c.sources.size()) : c.sources;
+        method = flanks ? sources->translated(0, -106) : c.method;
+        // Its heading is level with the heading across the globe. The lines reach down to the timeline.
+        if (flanks) chart = QRectF(QPointF(c.scale.left(), method->top()), method->size());
+    } else if (!clears({c.timeline, taller(c.scale, 2)}, 1)) {
+        // On screens too narrow for labels beside the globe, lift it above them.
+        area.setHeight(area.height() - (labelHeight + 24));
+    }
+    radius = std::min(area.width(), area.height()) / 2;
+    center = area.center();
+}
