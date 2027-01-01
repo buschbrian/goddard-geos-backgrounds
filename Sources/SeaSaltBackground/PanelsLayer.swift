@@ -64,7 +64,6 @@ final class PanelsLayer: CALayer {
         day = text(in: statistics, size: 28, alpha: 1)
         time = text(in: statistics, size: 15, weight: .medium, alpha: 1)
         average = text(in: statistics)
-        for (i, line) in [day!, time!, average!].enumerated() { line.put(x: Layout.labelWidth, baseline: upper(i), edge: .right) }
         rows = ["Global mean", "Maximum", "Where", "Area above"].map { name in
             (text(name, in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
         }
@@ -134,7 +133,9 @@ final class PanelsLayer: CALayer {
 
     /// Closes up the rows that are shown large beside the globe and gives their room to the line.
     private func arrange(_ species: Int) {
-        let isLarge = layout?.flanks != nil, width = Layout.labelWidth
+        guard let layout else { return }
+        let isLarge = layout.flanks != nil, width = Layout.labelWidth
+        func isOnLeft(_ r: CGRect?) -> Bool { r.map(layout.isOnLeft) ?? false }
         func upper(_ i: Int, _ rule: Int = 2) -> CGFloat { Layout.upperLine(i, ruleAfter: rule) }
         func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
 
@@ -152,6 +153,7 @@ final class PanelsLayer: CALayer {
         // The names of two layers head their columns. Without room for a row of their own they replace the words about the average, which the cadence also says.
         let names = isLarge ? 3 : 2
         for (i, column) in columns.enumerated() { column.name.put(x: species > 1 && i == 0 ? middle : width, baseline: upper(names), edge: .right) }
+        for (i, line) in [day!, time!, average!].enumerated() { line.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(i)) }
         average.isHidden = species > 1 && !isLarge
         var line = species > 1 ? names : 2
         for (i, row) in rows.enumerated() {
@@ -166,8 +168,8 @@ final class PanelsLayer: CALayer {
         rightRule.isHidden = isLarge
         rightRule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint)
         computed.isHidden = !isLarge
-        computed.put(x: width, baseline: upper(line + 1) - 8, edge: .right)
-        for (i, t) in method.enumerated() { t.put(x: isLarge ? 0 : width, baseline: Layout.lowerLine(i), edge: isLarge ? .left : .right) }
+        computed.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(line + 1) - 8)
+        for (i, t) in method.enumerated() { t.put(at: isOnLeft(layout.method), of: width, baseline: Layout.lowerLine(i)) }
 
         // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
         let top = isLarge ? Layout.lowerLine(0) : upper(line + 1) - 8, bottom = isLarge ? -48 : -Layout.chartRoom
@@ -177,23 +179,25 @@ final class PanelsLayer: CALayer {
         for column in columns { column.line.frame = sparkline }
 
         for (line, part) in zip(Layout.sideLines, large) {
-            part.name.put(x: Layout.side.width, baseline: line.label, edge: .right)
-            part.number.put(x: Layout.side.width, baseline: line.number, edge: .right)
+            part.name.put(at: isOnLeft(layout.flanks?.right), of: Layout.side.width, baseline: line.label)
+            part.number.put(at: isOnLeft(layout.flanks?.right), of: Layout.side.width, baseline: line.number)
         }
-        placeLegend(species)
+        placeLegend(species, isLeft: layout.flanks.map { layout.isOnLeft($0.left) } ?? true)
     }
 
-    private func placeLegend(_ species: Int) {
+    /// The numbers stand on the side of the colors that faces the globe.
+    private func placeLegend(_ species: Int, isLeft: Bool) {
         let foot = Layout.legend.lowerBound, height = Layout.legend.upperBound - foot, width = species > 1 ? height : 22
-        colors.frame = CGRect(x: 0, y: foot, width: width, height: height)
-        measureName.put(x: 0, baseline: Layout.sideLines[0].label)
-        upName.put(x: width + 8, baseline: Layout.sideLines[0].number)
+        let start = isLeft ? 0 : Layout.side.width - width, beside = isLeft ? width + 8 : start - 8, edge = isLeft ? CATextLayerAlignmentMode.left : .right
+        colors.frame = CGRect(x: start, y: foot, width: width, height: height)
+        measureName.put(at: isLeft, of: Layout.side.width, baseline: Layout.sideLines[0].label)
+        upName.put(x: beside, baseline: Layout.sideLines[0].number, edge: edge)
         // Two layers have their ticks across under the square too.
-        legendNote.put(x: 0, baseline: foot - (species > 1 ? 35 : 23))
+        legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
-            mark.across?.put(x: t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
-            mark.up.put(x: width + 8, baseline: foot + min(max(t - 4.5, 0), height - 9))
+            mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
+            mark.up.put(x: beside, baseline: foot + min(max(t - 4.5, 0), height - 9), edge: edge)
         }
     }
 
@@ -219,18 +223,18 @@ final class PanelsLayer: CALayer {
         self.layout = layout
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        data.isHidden = layout.data == nil
-        statistics.isHidden = layout.statistics == nil
+        data.isHidden = layout.data == nil || !layout.shows(.dataset)
+        statistics.isHidden = layout.statistics == nil || !layout.shows(.date)
         if let r = layout.data { data.frame = r.snapped(to: pixelsPerPoint) }
         if let r = layout.statistics { statistics.frame = r.snapped(to: pixelsPerPoint) }
-        how.isHidden = layout.method == nil
-        left.isHidden = layout.flanks == nil
-        right.isHidden = layout.flanks == nil
+        how.isHidden = layout.method == nil || !layout.shows(.method)
+        left.isHidden = layout.flanks == nil || !layout.shows(.legend)
+        right.isHidden = layout.flanks == nil || !layout.shows(.numbers)
         if let r = layout.flanks { (left.frame, right.frame) = (r.left.snapped(to: pixelsPerPoint), r.right.snapped(to: pixelsPerPoint)) }
         arrange(max(arranged.count, 1))
         if let r = layout.method { how.frame = r.snapped(to: pixelsPerPoint) }
         if let r = layout.chart ?? layout.statistics { trend.frame = r.snapped(to: pixelsPerPoint) }
-        trend.isHidden = layout.statistics == nil
+        trend.isHidden = layout.statistics == nil || !layout.shows(.chart)
         CATransaction.commit()
     }
 
@@ -293,7 +297,7 @@ final class PanelsLayer: CALayer {
             CATransaction.commit()
             drawn = nil
         }
-        guard !statistics.isHidden, !moment.isWaiting, let window = moment.window else { return }
+        guard layout?.statistics != nil, !moment.isWaiting, let window = moment.window else { return }
         stats.forEach { $0.prepare(window) }
         let revisions = stats.map(\.revision)
         let shown = window.shown(at: moment.phase), step = shown.step

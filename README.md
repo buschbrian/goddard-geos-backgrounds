@@ -17,7 +17,7 @@ The first run downloads about 800 MB from NASA's public server, which takes abou
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
-A globe icon in the menu bar holds every control. The menu starts with what is on screen, then lists the layers, what to show, and submenus for Appearance, Playback and Data. Keys such as Command-3 for a layer or Command-N for the next one work while the menu is open. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
+A globe icon in the menu bar holds every control. The menu starts with what is on screen, then lists the layers and the 5-day forecast, with submenus for what is on the globe, the data panels, Appearance, Playback and Data. Keys such as Command-3 for a layer or Command-N for the next one work while the menu is open. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
 
@@ -36,8 +36,9 @@ To remove the app, quit it, then delete it and `~/Library/Application Support/Se
 - **Salt and dust together:** one of the layers in the menu. Both use one cube-root scale from 0 to 1, so equal distance along the two scales means equal optical depth. Where they overlap, the coverage adds as if the two were independent and the color is an average that leans toward the one with more, so neither is on top. An overlap shows that both are present, not how much of each. Both are always at the same time, and a field missing from one hides both.
 - **Time:** each field is exact at its own time. Between fields the app estimates how it moved and slides both fields along that path. Blending two fields softens fine detail, so the app restores that contrast on average. That is an estimate, not detail from NASA.
 - **Forecast:** off unless you choose 5-Day Forecast in the menu. See below.
-- **City names:** 38 capitals and other cities, to find your way by, from [Natural Earth](https://www.naturalearthdata.com/)'s populated places (public domain). City Names in the menu turns them off. Data Panels turns off everything beside the globe.
-- **Country borders:** faint lines from [Natural Earth](https://www.naturalearthdata.com/)'s 1:50 million boundary lines on land, version 5.1.2 (public domain). They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA. Country Borders in the menu turns them off.
+- **City names:** 38 capitals and other cities, to find your way by, from [Natural Earth](https://www.naturalearthdata.com/)'s populated places (public domain). City Names, under On the Globe in the menu, turns them off. Add a City there puts your own on the globe: a name you type is sent to Apple's map service to find the place, or you can type a latitude and longitude, which are not sent anywhere. Your cities are kept only on your Mac.
+- **Data panels:** the Data Panels menu turns each part beside the globe on or off, and swaps the left and right sides of the top, middle and bottom rows. Whatever is off, the word Forecast shows whenever a forecast is on screen.
+- **Country borders:** faint lines from [Natural Earth](https://www.naturalearthdata.com/)'s 1:50 million boundary lines on land, version 5.1.2 (public domain). They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA. Country Borders, under On the Globe, turns them off.
 - **Events:** off unless you choose Storms and Wildfires in the menu. Then the globe names storms (salt, water vapor, rain and snow) and wildfires of 5,000 hectares or more (carbon) from NASA's [Earth Observatory Natural Event Tracker](https://eonet.gsfc.nasa.gov/docs/v3) (EONET), and both for all aerosols. At most six show at once. These are reports, not model output. EONET says its places and times are often approximations, for visualization and general information only. A storm moves in a straight line between reports at most 24 hours apart and is never shown past its last one. A fire shows only on the UTC day of its report, and not at the Fast speed, where a day is too short to read. Volcanoes are left out: GEOS-FP uses average volcanic gas from past years and has no way to include a single eruption ([GMAO Office Note 23](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/fpaerosoldocumentation_o9h168lymkj3xde5u4t27n0iv.pdf), section 4.1). A name near something in a field does not prove that the event caused it. Dust has none, because EONET has listed no dust storm since 2018. The list is asked for every six hours, and only while events are on.
 
 ## 5-Day Forecast
@@ -118,7 +119,7 @@ Dust is `DUEXTTAU`, dust optical depth, from the same collection and grid as the
 
     "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
-The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--no-places` to leave out the city names, or `--no-borders` to leave out the country borders.
+The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--no-places` to leave out the city names, or `--no-borders` to leave out the country borders. `--hide legend,chart` leaves out panels, `--swap top,middle,bottom` swaps the sides of a row, and `--city 40.69,-111.88=Millcreek` adds a city.
 
 ## Facts shown on screen
 
@@ -151,7 +152,7 @@ The window of 240 fields and the 40 forecast fields are this app's choice. The s
 - **City names and borders:** made with [Natural Earth](https://www.naturalearthdata.com/), public domain.
 - **Code:** Brian Busch, built with Claude. [MIT License](LICENSE). Apple's metal-cpp 26.4 in `vendor/` keeps its own Apache License 2.0.
 
-The MIT License covers the code only. NASA's data and images are not this project's to license. NASA says its images [generally are not subject to copyright](https://www.nasa.gov/nasa-brand-center/images-and-media/) in the United States and asks to be acknowledged as the source, and GMAO asks users to [name the source of its data](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) in any publication. Please keep these credits if you share a picture or a version of the app. [NOTICE](NOTICE) lists every part.
+The MIT License covers the code only. NASA's data and images are not this project's to license. NASA says its images [generally are not subject to copyright](https://www.nasa.gov/nasa-brand-center/images-and-media/) in the United States and asks to be acknowledged as the source, and GMAO asks users to [name the source of its data](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/) in any publication. GMAO also says that, to follow NASA's Earth Science data policy, GEOS datasets are [shared for use](https://gmao.gsfc.nasa.gov/gmao-products/) by "the research and applications communities, private industry, academia, and the general public." As of December 31, 2026, neither NASA's [catalog entry for GEOS FP](https://cmr.earthdata.nasa.gov/search/concepts/C1634094157-NCCS.umm_json) nor the data server's own description names a license. Please keep these credits if you share a picture or a version of the app. [NOTICE](NOTICE) lists every part.
 
 ### References
 
