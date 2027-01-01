@@ -5,10 +5,7 @@ add_library(geosglobe STATIC
   src/GlobeStill.cpp src/GlobeStill.h)
 set_target_properties(geosglobe PROPERTIES AUTOMOC ON)
 target_include_directories(geosglobe PUBLIC src)
-target_link_libraries(geosglobe PUBLIC saltcore Qt6::Quick Qt6::GuiPrivate)
-if(TARGET geosdata)
-  target_link_libraries(geosglobe PUBLIC geosdata)
-endif()
+target_link_libraries(geosglobe PUBLIC geosdata saltcore Qt6::Quick Qt6::GuiPrivate)
 
 qt_add_resources(geosglobe globe_pictures PREFIX /globe BASE ${CMAKE_CURRENT_SOURCE_DIR}/../Resources FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/black-marble-2016.jpg ${CMAKE_CURRENT_SOURCE_DIR}/../Resources/borders-50m.bin)
@@ -29,10 +26,6 @@ endforeach()
 
 qt_add_executable(globe_test tests/globe_test.cpp)
 set_target_properties(globe_test PROPERTIES AUTOMOC ON)
-if(NOT TARGET geosdata)
-  # Engine and FieldStore in little, until the data part is here.
-  target_sources(globe_test PRIVATE tests/globe_stub.cpp src/Engine.h)
-endif()
 target_link_libraries(globe_test PRIVATE geosglobe Qt6::Test)
 # Vulkan needs no display on this platform of Qt's. OpenGL needs a desktop, so a headless one is started where sway is installed.
 add_test(NAME globe-vulkan COMMAND globe_test)

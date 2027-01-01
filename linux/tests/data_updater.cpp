@@ -421,11 +421,11 @@ private slots:
         const QDateTime noon = at(u"2026-12-15T12:00:00Z"_s);
         const Freshness current{step, 240, noon, noon.addSecs(3600), u"Up to date"_s}, late{step.advanced(-4), 240, noon.addSecs(60), noon.addSecs(900), u"NASA's next fields are late"_s};
         QLocale::setDefault(QLocale::c());
-        const std::vector all{current, late};
+        const std::vector all{current, late}, unchecked{Freshness{step, 100, noon, {}, u"Loading"_s}};
         const auto words = Freshness::summary(all, QTimeZone::UTC);
         QCOMPARE(words->title, u"Data: NASA's next fields are late"_s);
         QCOMPARE(words->times, u"Checked at 12:00, next check at 12:15"_s);
-        QVERIFY(!Freshness::summary({}) && !Freshness::summary({Freshness{step, 100, noon, {}, u"Loading"_s}}));
+        QVERIFY(!Freshness::summary({}) && !Freshness::summary(unchecked));
     }
 
     /// Salt and dust together, both empty: a field missing from one hides both, so the same times come first for each.
