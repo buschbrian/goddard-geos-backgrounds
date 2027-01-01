@@ -57,6 +57,8 @@ final class EventsLayer: CALayer {
     private var stage = 0
     private let globe = CALayer(), heading: TextLine, credit: TextLine
     private var layout: Layout?
+    /// On a small screen with a forecast, the line about the present is where the credit would be.
+    private var isRaised = false
     /// The words beside the globe stay without the panels, and move to the short credit.
     var showsPanels = true {
         didSet { if showsPanels != oldValue, let layout { place(layout) } }
@@ -99,7 +101,7 @@ final class EventsLayer: CALayer {
         // or, on a small screen, over the date and level with the word Forecast.
         let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
         let y = isFull && layout.flanks != nil ? layout.method!.snapped(to: pixelsPerPoint).minY + Layout.lowerLine(4)
-            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + CGFloat(layout.creditLines) * Layout.line
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 40 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
         heading.isHidden = !isFull || layout.flanks != nil
@@ -121,6 +123,11 @@ final class EventsLayer: CALayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        let raised = moment.window?.run != nil && !NowLine.things(moment, look.theme).isEmpty
+        if raised != isRaised, let layout {
+            isRaised = raised
+            place(layout)
+        }
         let elapsed = time.map { min(max($0 - (last ?? $0), 0), 0.25) }
         last = time
         if moment.layers != layers || isStale {

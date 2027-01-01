@@ -14,6 +14,8 @@ final class Engine {
         var saltOpacity: Double
         /// Nil shows every place at night.
         var sun: Sun?
+        /// Set while the sun is that of this moment and not of the data.
+        var now: Date?
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
         var path: Path?
         /// Another layer at the same time, and its own movement.
@@ -479,7 +481,7 @@ final class Engine {
         let time = daylight.time(shown: lit, now: self.now(), secondsPerDay: secondsPerDay, reducesMotion: cutsFlights)
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
-                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade), sun: sunPath.follow(time.map(Sun.init), elapsed: paused ? nil : elapsed),
+                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade), sun: sunPath.follow(time.map(Sun.init), elapsed: paused ? nil : elapsed), now: daylight == .now ? time : nil,
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,
                       run: field?.run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())

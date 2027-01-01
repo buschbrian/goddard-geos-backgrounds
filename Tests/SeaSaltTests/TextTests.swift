@@ -88,10 +88,15 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 }
 
 /// The same with the words that do not belong to a panel.
-@MainActor private func screen(_ engine: Engine, _ layout: Layout, size: CGSize, look: Style = Style(), status: String? = nil, showsPanels: Bool = true, drawn: Bool = false) -> [Seen] {
-    let root = CALayer(), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: look, layout: layout), credit = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: look, layout: layout)
+@MainActor private func screen(_ engine: Engine, _ layout: Layout, size: CGSize, look: Style = Style(), status: String? = nil, showsPanels: Bool = true, drawn: Bool = false, events reported: [NaturalEvent] = []) -> [Seen] {
+    let root = CALayer(), present = NowLine(pixelsPerPoint: 2 * layout.zoom, look: look, layout: layout), events = EventsLayer(pixelsPerPoint: 2 * layout.zoom, look: look), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: look, layout: layout), credit = CreditLine(pixelsPerPoint: 2 * layout.zoom, look: look, layout: layout)
     root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
-    for layer in [word, credit] { layer.frame = root.bounds; root.addSublayer(layer) }
+    for layer in [word, credit, present] + (reported.isEmpty ? [] : [events]) { layer.frame = root.bounds; root.addSublayer(layer) }
+    events.events = reported
+    events.place(layout)
+    events.showsPanels = showsPanels
+    events.update(engine.advance(to: 0), at: nil)
+    present.update(engine.advance(to: 0), showsPanels: showsPanels)
     word.update(engine.advance(to: 0), showsPanels: showsPanels)
     credit.update(engine.advance(to: 0), showsPanels: showsPanels)
     return (showsPanels ? written(engine, layout, size: size, look: look, status: status, drawn: drawn) : []) + seen(in: root, drawn: drawn)
@@ -757,5 +762,92 @@ private let kinds = [CGSize(width: 1512, height: 982), CGSize(width: 1080, heigh
                 }
             }
         }
+    }
+}
+
+private let sunNow = "Sunlight: now, 20:30 UTC"
+@MainActor private func setNow(_ engine: Engine) { (engine.daylight, engine.now) = (.now, { ISO8601DateFormatter().date(from: "2027-01-01T20:30:59Z")! }) }
+
+/// While the globe is lit for this moment and not for the time shown, the screen says so once, whichever panels are off. At no other time is there a word about it.
+@MainActor @Test func theLightOfNowIsNeverUnsaid() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true)
+        setNow(engine)
+        for phase in [0.5, 0.95] {
+            engine.seek(phase)
+            for size in kinds {
+                for bits in 0..<(1 << 8) {
+                    let panels = Panel.allCases.filter { $0 != .details }, hidden = Set(panels.indices.filter { bits & (1 << $0) != 0 }.map { panels[$0] })
+                    let layout = layouts(size, Arrangement(hidden: hidden))[0].layout
+                    for showsPanels in [true, false] {
+                        let all = screen(engine, layout, size: size, showsPanels: showsPanels).map(\.text)
+                        #expect(all.count { $0 == sunNow } == 1 && all.count { $0.lowercased().contains("sun") } == 1, "\(size) \(phase) without \(hidden), panels \(showsPanels): \(all)")
+                    }
+                }
+                for daylight in Daylight.allCases {
+                    engine.daylight = daylight
+                    for theme in Theme.allCases {
+                        for showsPanels in [true, false] {
+                            let all = screen(engine, layouts(size)[0].layout, size: size, look: Style(theme: theme), showsPanels: showsPanels).map(\.text)
+                            #expect(all.contains(sunNow) == (daylight == .now && theme != .day) && all.contains { $0.lowercased().contains("sunlight") } == all.contains(sunNow), "\(size) \(daylight) \(theme): \(all)")
+                        }
+                    }
+                }
+                engine.daylight = .now
+            }
+        }
+    }
+}
+
+/// It touches nothing and moves nothing, so both sides still end together. Only the events credit of a small screen with a forecast makes room.
+@MainActor @Test func theLightOfNowHasAPlaceOfItsOwn() throws {
+    let report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS", "IRWIN", "JTWC"])
+    try inFolder { folder in
+        for show in [Show.allAerosols, .together, .observedRain] {
+            for (name, fields, run, phase) in [("whole", 0..<240, false, 0.5), ("forecast", 0..<240, true, 0.5), ("forecast", 0..<240, true, 0.95), ("loading", 100..<240, false, 0.8), ("loading-forecast", 100..<240, true, 0.95), ("waiting", 207..<240, false, 0.1)] where show != .observedRain || !run {
+                let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue + name), fields: fields, run: run) }, show: show, includesForecast: run)
+                engine.now = { ISO8601DateFormatter().date(from: "2027-01-01T20:30:59Z")! }
+                for size in [screens[0], asked[1], CGSize(width: 1080, height: 1920), CGSize(width: 900, height: 1440), CGSize(width: 1024, height: 640)] {
+                    for (hidden, swapped, text, showsDetails, showsPanels) in [([], [], .standard, false, true), ([], Set(Row.allCases), .large, true, true), ([.date], [], .standard, true, true), ([.sources, .chart], [], .small, false, true),
+                                                                               ([.timeline], [], .standard, false, true), (Set(Panel.allCases), [], .standard, false, true), ([], [], .standard, false, false)] as [(Set<Panel>, Set<Row>, TextSize, Bool, Bool)] {
+                        let layout = layouts(size, Arrangement(hidden: hidden, swapped: swapped, text: text, showsDetails: showsDetails))[0].layout, what = "\(show) \(name) \(phase) \(size) without \(hidden), swapped \(!swapped.isEmpty), panels \(showsPanels)"
+                        @MainActor func all(_ daylight: Daylight) -> [Seen] {
+                            engine.daylight = daylight
+                            engine.seek(phase)
+                            return screen(engine, layout, size: size, showsPanels: showsPanels, drawn: true, events: [report])
+                        }
+                        let off = all(.off), now = all(.now), isSmall = layout.data == nil
+                        #expect(now.count { $0.text == sunNow } == 1, "\(what)")
+                        func rest(_ all: [Seen]) -> [String] { all.filter { $0.text != sunNow && !(isSmall && run && $0.text.hasPrefix("Events:")) }.map(\.description) }
+                        #expect(rest(now) == rest(off), "\(what)")
+                        // What another rule would say without the line is not about the line.
+                        let found = Set(problems(now, layout, size: size)).subtracting(problems(off, layout, size: size))
+                        #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The clock on it goes on each minute, and between minutes nothing is written. Other things of this moment can join it.
+@MainActor @Test func theLightOfNowIsWrittenOnceAMinute() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder)]), line = NowLine(pixelsPerPoint: 2, look: Style(), layout: layouts(asked[1])[0].layout), words = line.sublayers![0] as! CATextLayer
+        var clock = ISO8601DateFormatter().date(from: "2027-01-01T20:30:00Z")!
+        (engine.daylight, engine.now) = (.now, { clock })
+        engine.seek(0.5)
+        @MainActor func update(after seconds: Double) { clock += seconds; line.update(engine.advance(to: 0), showsPanels: true) }
+        update(after: 0)
+        #expect(words.string as? String == sunNow && !line.isHidden)
+        words.string = "marked"
+        for _ in 0..<59 { update(after: 1) }
+        #expect(words.string as? String == "marked")
+        update(after: 1)
+        #expect(words.string as? String == "Sunlight: now, 20:31 UTC")
+        engine.daylight = .shown
+        update(after: 0)
+        #expect(line.isHidden)
+        #expect(NowLine.words(["sunlight", "satellites"], at: clock) == "Sunlight, satellites: now, 20:31 UTC")
     }
 }
