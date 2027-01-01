@@ -16,7 +16,7 @@ struct Sight {
         self.latitude = (cos(a), sin(a))
     }
 
-    private func project(_ p: SIMD3<Double>) -> (point: CGPoint, z: Double) {
+    func project(_ p: SIMD3<Double>) -> (point: CGPoint, z: Double) {
         let x = p.x * longitude.cos - p.z * longitude.sin, east = p.z * longitude.cos + p.x * longitude.sin
         let y = p.y * latitude.cos - east * latitude.sin, z = east * latitude.cos + p.y * latitude.sin
         let k = radius * (Self.distance * Self.distance - 1).squareRoot() / (Self.distance - z)
@@ -34,6 +34,11 @@ struct Sight {
         let (point, z) = project(p), clear = z > 1 / Self.distance ? .infinity : hypot(point.x - center.x, point.y - center.y) - radius
         return clear > 0 ? (point, clear) : nil
     }
+}
+
+extension CGRect {
+    /// Across or up and down, whichever is more. Below 0 they overlap.
+    func gap(to other: CGRect) -> CGFloat { max(minX - other.maxX, other.minX - maxX, minY - other.maxY, other.minY - maxY) }
 }
 
 /// Names of reported events, at their places on the globe. Covers the screen in text points, like the other text.
@@ -119,8 +124,8 @@ final class EventsLayer: CALayer {
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    /// What is kept is for the name of a city visited, which labels make room for.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil) {
+    /// What is kept is for the name of a city visited, which labels make room for. A satellite passes, so a label fades near one and comes back.
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil, satellites: [Shown] = []) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -181,6 +186,8 @@ final class EventsLayer: CALayer {
         }
         for label in held {
             label.text.opacity *= Float(label.alpha)
+            let whole = label.box.union(CGRect(x: label.anchor.x - Self.ring, y: label.anchor.y - Self.ring, width: 2 * Self.ring, height: 2 * Self.ring))
+            for other in satellites { label.text.opacity *= Float(min(max((whole.gap(to: other.box) - 4) / 5, 0), 1)) }
             label.ring.opacity = label.text.opacity
             label.ring.position = label.anchor
             label.text.position = CGPoint(x: label.box.midX, y: label.box.midY)

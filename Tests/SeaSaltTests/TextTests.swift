@@ -45,9 +45,9 @@ private struct Seen: CustomStringConvertible {
 
 private let screens = [(1280, 800), (1440, 900), (1512, 982), (1800, 1169), (1920, 1080), (2560, 1440), (3440, 1440)].map { CGSize(width: $0.0, height: $0.1) }
 
-private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement()) -> [(name: String, layout: Layout)] {
+private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement(), hasNow: Bool = false) -> [(name: String, layout: Layout)] {
     [("bottom Dock", CGRect(x: 0, y: 70, width: size.width, height: size.height - 104)), ("side Dock", CGRect(x: 70, y: 0, width: size.width - 70, height: size.height - 34))]
-        .map { ("\(Int(size.width))x\(Int(size.height)) \($0.0)", Layout(size: size, free: $0.1, arrangement: arrangement)) }
+        .map { ("\(Int(size.width))x\(Int(size.height)) \($0.0)", Layout(size: size, free: $0.1, arrangement: arrangement, hasNow: hasNow)) }
 }
 
 /// Fields whose strongest place needs the longest words, and which fill the globe with wide numbers.
@@ -369,7 +369,7 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
     }
 }
 
-/// The words about satellites touch no other words, with every panel, with none, and where there is no room for panels.
+/// The words about satellites touch no other words and stand apart from them, with every panel, with none, and where there is no room for panels.
 @MainActor @Test func satelliteWordsTouchNothing() throws {
     try inFolder { folder in
         let now = Date(timeIntervalSince1970: 1_798_818_000)
@@ -380,21 +380,26 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
             let moment = engine.advance(to: 0)
             for size in [screens[0], screens[3], screens[6]] + [(1080, 1920), (800, 1280), (1024, 640)].map({ CGSize(width: $0.0, height: $0.1) }) {
                 for arrangement in [Arrangement(), Arrangement(hidden: Set(Panel.allCases)), Arrangement(hidden: [.date]), Arrangement(hidden: [.method, .legend]), Arrangement(swapped: Set(Row.allCases)), Arrangement(text: .large), Arrangement(text: .small)] {
-                    for (name, layout) in layouts(size, arrangement) {
+                    for (name, layout) in layouts(size, arrangement, hasNow: true) {
                         for showsWords in [true, false] {
-                            let root = CALayer(), names = SatellitesLayer(pixelsPerPoint: 2 * layout.zoom), events = EventsLayer(pixelsPerPoint: 2 * layout.zoom), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+                            let root = CALayer(), names = SatellitesLayer(pixelsPerPoint: 2 * layout.zoom), caption = NowCaption(pixelsPerPoint: 2 * layout.zoom), cities = PlacesLayer(pixelsPerPoint: 2 * layout.zoom), events = EventsLayer(pixelsPerPoint: 2 * layout.zoom), word = ForecastWord(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
                             root.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
-                            for layer in [names, events, word] { layer.frame = root.bounds; root.addSublayer(layer) }
+                            for layer in [names, caption, events, word] { layer.frame = root.bounds; root.addSublayer(layer) }
                             names.place(layout)
                             names.setTracks(tracks)
-                            names.update(moment, now: now, at: nil, showsWords: showsWords)
+                            caption.place(layout)
+                            caption.update(["Satellites", "Daylight"], credits: [SatellitesLayer.credit], at: now, day: moment.globeDay)
                             events.place(layout)
                             events.showsCredit = showsWords && layout.shows(.sources)
                             word.update(moment, showsPanels: showsWords)
-                            let mine = seen(in: names, drawn: true), others = seen(in: events, drawn: true) + seen(in: word, drawn: true) + (showsWords ? written(engine, layout, size: size) : [])
+                            cities.isHidden = true
+                            names.arrange(moment, now: now, at: nil, showsWords: showsWords, caption: caption.words, events: nil, places: cities)
+                            let mine = seen(in: caption, drawn: true), beside = showsWords ? written(engine, layout, size: size) : [], others = seen(in: events, drawn: true) + seen(in: word, drawn: true) + beside
                             #expect(mine.count == 2, "\(name)")
+                            // Satellites keep clear of every word. Those that face the globe may end a little before or after.
+                            for b in beside where layout.sources != nil && !names.panels.contains(where: { $0.insetBy(dx: -34, dy: -4).contains(b.ink) }) { Issue.record("\(show) \(phase) \(name) \(arrangement): satellites may cover \(b)") }
                             for a in mine {
-                                for b in others where a.ink.insetBy(dx: -4, dy: -1).intersects(b.ink) { Issue.record("\(show) \(phase) \(name) \(arrangement) \(showsWords): \(a) and \(b)") }
+                                for b in others where a.ink.insetBy(dx: -20, dy: -2).intersects(b.ink) { Issue.record("\(show) \(phase) \(name) \(arrangement) \(showsWords): \(a) and \(b)") }
                                 let r = layout.onScreen(a.ink), x = min(max(layout.center.x, r.minX), r.maxX), y = min(max(layout.center.y, r.minY), r.maxY)
                                 #expect(hypot(x - layout.center.x, y - layout.center.y) > layout.radius + 6, "\(name) \(arrangement): \(a) over the globe")
                                 #expect(CGRect(origin: .zero, size: size).contains(r), "\(name): \(a)")

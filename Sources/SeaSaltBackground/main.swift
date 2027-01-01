@@ -93,7 +93,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     }
     let moment = engine.advance(to: 0)
     // Room for a menu bar and a Dock, as on a real desktop.
-    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement)
+    let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 70 - 34), arrangement: arrangement, hasNow: satellites != nil)
     let labels = LabelsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
     layout.cover(labels, size: size)
     labels.place(layout)
@@ -116,26 +116,25 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     // Before the events, which make room for it.
     cities.isHidden = !showsPlaces
     cities.note = showsHomeValue ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-    var reported: [EventsLayer.Shown] = []
-    if let events {
+    let marks = SatellitesLayer(pixelsPerPoint: scale * layout.zoom, look: style), caption = NowCaption(pixelsPerPoint: scale * layout.zoom, look: style)
+    for layer in [marks, marks.trails, caption] { layout.cover(layer, size: size) }
+    marks.setTracks(satellites)
+    marks.place(layout)
+    caption.place(layout)
+    if marks.knows(now) { caption.update([SatellitesLayer.thing], credits: [SatellitesLayer.credit], at: now, day: moment.globeDay) }
+    overlay.insertSublayer(marks.trails, at: 0)
+    let reports = events.map { events in
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
         names.showsCredit = layout.shows(.sources)
         layout.cover(names, size: size)
         names.place(layout)
-        names.update(moment, at: nil, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
         overlay.addSublayer(names)
-        reported = names.shown
+        return names
     }
-    cities.update(longitude: moment.longitude, view: moment.view, events: reported)
-    if let satellites {
-        let marks = SatellitesLayer(pixelsPerPoint: scale * layout.zoom, look: style)
-        marks.setTracks(satellites)
-        layout.cover(marks, size: size)
-        marks.place(layout)
-        marks.update(moment, now: now, at: nil, names: cities.shown + reported, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
-        overlay.insertSublayer(marks, at: 0)
-    }
+    marks.arrange(moment, now: now, at: nil, caption: caption.words, events: reports, places: cities)
+    overlay.addSublayer(marks)
+    overlay.addSublayer(caption)
     overlay.addSublayer(labels)
     overlay.addSublayer(panels)
     let word = ForecastWord(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)

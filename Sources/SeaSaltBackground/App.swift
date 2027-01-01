@@ -174,7 +174,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
-        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
+        wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, hasNow: NowCaption.isWanted(settings), fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
         wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
@@ -368,6 +368,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showSatellites() {
         let isOn = settings.bool(forKey: "showSatellites")
         satellites.run(isOn)
+        // The caption has its own room under the globe.
+        if wallpapers.contains(where: { $0.hasNow != NowCaption.isWanted(settings) }) { return build() }
         wallpapers.forEach { $0.setSatellites(isOn ? satellites.tracks : nil) }
     }
 

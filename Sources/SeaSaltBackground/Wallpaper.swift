@@ -12,12 +12,15 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let events: EventsLayer
     private let places: PlacesLayer
     private let satellites: SatellitesLayer
+    private let caption: NowCaption
     private var showsPanels = true, showsHomeValue = true
     private let home: Place?
     private let forecast: ForecastWord
     private let layout: Layout
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
+    /// Whether there is room for the words about what is shown as it is now.
+    var hasNow: Bool { layout.now != nil }
     let textSizes: Set<TextSize>, globeSizes: Set<GlobeSize>
     private let engine: Engine
     private let painter: Painter
@@ -31,19 +34,20 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     /// Set once the first pair's movement is ready, so that no frame works it out on the main thread.
     private var isReady = false
 
-    init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, fadeIn: Bool) {
+    init(screen: NSScreen, engine: Engine, painter: Painter, arrangement: Arrangement, own: [Place], cities: CityDensity, hasNow: Bool, fadeIn: Bool) {
         self.engine = engine
         self.painter = painter
         home = own.first(where: \.isHome)
         engine.homeCell = home.map(GridCell.init)
         let size = screen.frame.size, free = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-        layout = Layout(size: size, free: free, arrangement: arrangement)
+        layout = Layout(size: size, free: free, arrangement: arrangement, hasNow: hasNow)
         (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, home: home)
         events = EventsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         places = PlacesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, own: own, cities: cities)
         satellites = SatellitesLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
+        caption = NowCaption(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         forecast = ForecastWord(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, layout: layout)
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
@@ -71,16 +75,19 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         layout.cover(panels, size: size)
         layout.cover(events, size: size)
         layout.cover(places, size: size)
-        layout.cover(satellites, size: size)
-        satellites.isHidden = true
+        for layer in [satellites, satellites.trails, caption] { layout.cover(layer, size: size) }
+        satellites.setTracks(nil)
         satellites.place(layout)
+        caption.place(layout)
         places.place(layout)
         events.isHidden = true
         events.place(layout)
         view.layer?.addSublayer(metal)
-        view.layer?.addSublayer(satellites)
+        view.layer?.addSublayer(satellites.trails)
         view.layer?.addSublayer(places)
         view.layer?.addSublayer(events)
+        view.layer?.addSublayer(satellites)
+        view.layer?.addSublayer(caption)
         view.layer?.addSublayer(labels)
         labels.place(layout)
         view.layer?.addSublayer(panels)
@@ -184,27 +191,31 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
 
     /// Nil hides them.
     func setSatellites(_ tracks: [SatelliteTrack]?) {
-        satellites.isHidden = tracks == nil
-        satellites.setTracks(tracks ?? [])
+        satellites.setTracks(tracks)
         matchSatelliteTimer()
         draw()
     }
 
     /// Only while the desktop shows and no frames follow one another.
     private func matchSatelliteTimer() {
-        let runs = !satellites.isHidden && link == nil && !isClosed && window.occlusionState.contains(.visible)
+        let runs = hasNow && link == nil && !isClosed && window.occlusionState.contains(.visible)
         guard runs != (satelliteTimer != nil) else { return }
         satelliteTimer?.invalidate()
         satelliteTimer = !runs ? nil : .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if let self, let moment = self.lastMoment { self.updateSatellites(moment, at: CACurrentMediaTime()) } }
+            MainActor.assumeIsolated { if let self, let moment = self.lastMoment { self.updateNames(moment, at: nil) } }
         }
         satelliteTimer?.tolerance = 0.5
     }
 
-    private func updateSatellites(_ moment: Engine.Moment, at time: CFTimeInterval?) {
-        guard !satellites.isHidden else { return }
-        satellites.update(moment, now: .now, at: time, every: satelliteStep, names: (places.isHidden ? [] : places.shown) + (events.isHidden ? [] : events.shown),
-                          kept: places.kept(for: moment.view), showsWords: !labels.isHidden)
+    /// The names on the globe, and what is said about those shown as they are now.
+    private func updateNames(_ moment: Engine.Moment, at time: CFTimeInterval?) {
+        let now = Date.now
+        if hasNow {
+            let knows = satellites.knows(now)
+            caption.update(knows ? [SatellitesLayer.thing] : [], credits: knows ? [SatellitesLayer.credit] : [], at: now, day: moment.globeDay)
+        }
+        satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, caption: caption.words,
+                           events: events, places: places)
     }
 
     /// Names still fade for a moment after a visit ends.
@@ -258,15 +269,13 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         painter.present(moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: layout, on: metal, drawable: drawable)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving) }
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
-        events.update(moment, at: moves, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, kept: places.kept(for: moment.view))
-        places.update(longitude: moment.longitude, view: moment.view, events: events.isHidden ? [] : events.shown, at: moves)
         setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
+        updateNames(moment, at: moves)
         forecast.update(moment, showsPanels: !hidden)
         lastMoment = moment
-        updateSatellites(moment, at: moves)
         labels.update(moment, status: engine.status)
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
     }

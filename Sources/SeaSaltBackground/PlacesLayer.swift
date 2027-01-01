@@ -154,7 +154,7 @@ final class PlacesLayer: CALayer {
         return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - height : center.y - 8, width: width, height: reach + height + 8)
     }
 
-    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events come first.
+    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Events and satellites come first.
     /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
     /// During a visit names take turns as in a crowded list, and the city visited comes first.
     func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
@@ -196,7 +196,7 @@ final class PlacesLayer: CALayer {
                 if fades[i].isOn { held.append((whole, 1)) }
                 strength = min(strength, fades[i].value)
             } else { for other in held where strength > 0 {
-                let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
+                let gap = whole.gap(to: other.box)
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
             if !takesTurns {

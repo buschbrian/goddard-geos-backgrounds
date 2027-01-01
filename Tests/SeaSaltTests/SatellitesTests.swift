@@ -90,26 +90,28 @@ private let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.wi
 private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     Engine.Moment(phase: 0.5, longitude: longitude, view: city.map { Flight.View(place: $0) }, saltOpacity: 1)
 }
-@MainActor private func words(_ layer: CALayer) -> [String] {
-    (layer.sublayers ?? []).compactMap { $0 as? CATextLayer }.filter { !$0.isHidden }.compactMap { $0.string as? String }
+@MainActor private func update(_ marks: SatellitesLayer, _ moment: Engine.Moment, now: Date, at time: Double? = nil, _ places: PlacesLayer? = nil) {
+    let none = PlacesLayer(pixelsPerPoint: 1)
+    none.isHidden = true
+    marks.arrange(moment, now: now, at: time, events: nil, places: places ?? none)
 }
 
 @MainActor @Test func aSatelliteIsDrawnOnlyOnThisSide() throws {
     let marks = layer(try SatelliteFeed.decode(reply(["noaa20"], from: start, minutes: 20)))
     let radius = layout.radius / layout.zoom, middle = layout.center.x / layout.zoom
-    func look(_ longitude: Double) -> SatellitesLayer.Shown? { marks.update(view(longitude), now: start + 600, at: nil); return marks.shown.first }
+    func look(_ longitude: Double) -> SatellitesLayer.Shown? { update(marks, view(longitude), now: start + 600); return marks.shown.first }
     #expect(abs(look(0)!.anchor.x - middle) < 1e-6 && look(0)!.opacity == 1)
     #expect(look(180) == nil && look(140) == nil && look(-140) == nil)
     // Above the edge it is seen past it, which nothing on the ground is.
     let past = try #require(look(-90))
     #expect(past.anchor.x > middle + radius * 1.1 && past.anchor.x < middle + radius * 1.14)
     // The rest of the trail goes with it.
-    marks.update(view(180), now: start + 600, at: nil)
-    #expect(marks.sublayers![0].sublayers!.allSatisfy { $0.isHidden })
+    update(marks, view(180), now: start + 600)
+    #expect((marks.sublayers![0].sublayers! + marks.trails.sublayers!).allSatisfy { $0.isHidden })
     // Closer, the disc is a window.
-    marks.update(view(0, of: Place("Here", 0, 0)), now: start + 600, at: nil)
+    update(marks, view(0, of: Place("Here", 0, 0)), now: start + 600)
     #expect(marks.shown.count == 1)
-    marks.update(view(40, of: Place("There", 0, 40)), now: start + 600, at: nil)
+    update(marks, view(40, of: Place("There", 0, 40)), now: start + 600)
     #expect(marks.shown.isEmpty)
 }
 
@@ -124,26 +126,115 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
 
 @MainActor @Test func theCaptionSaysNowOnlyWithAPositionForNow() throws {
     let marks = layer(try SatelliteFeed.decode(Data(contentsOf: file)))
-    marks.update(view(0), now: start + 620, at: nil)
-    #expect(words(marks) == ["Satellites now, 15:10 UTC", "Positions: NASA Satellite Situation Center"])
+    #expect(marks.knows(start) && marks.knows(start + 1_200))
     for now in [start - 1, start + 1_201, start + 86_400] {
-        marks.update(view(0), now: now, at: nil)
-        #expect(words(marks).isEmpty && marks.shown.isEmpty)
+        update(marks, view(0), now: now)
+        #expect(!marks.knows(now) && marks.shown.isEmpty)
     }
-    let none = layer([])
-    none.update(view(0), now: start, at: nil)
-    #expect(words(none).isEmpty)
+    #expect(!layer([]).knows(start))
+    marks.setTracks(nil)
+    #expect(!marks.knows(start))
+}
+
+@MainActor @Test func theCaptionNamesWhatIsNowAndBothDates() {
+    let caption = NowCaption(pixelsPerPoint: 1), now = start + 2_530
+    caption.place(Layout(size: size, free: CGRect(origin: .zero, size: size), hasNow: true))
+    func words() -> [String] { caption.isHidden ? [] : caption.sublayers!.compactMap { ($0 as? CATextLayer)?.string as? String } }
+    caption.update([], at: now, day: "16 Dec 2026")
+    #expect(words().isEmpty && caption.words.isEmpty)
+    caption.update(["Satellites"], credits: [SatellitesLayer.credit], at: now, day: "16 Dec 2026")
+    #expect(words() == ["Satellites now, 1 Jan 2027, 15:42 UTC", "The globe shows 16 Dec 2026. Positions: NASA Satellite Situation Center"] && caption.words.count == 2)
+    caption.update(["Satellites", "Daylight"], credits: [SatellitesLayer.credit], at: now, day: nil)
+    #expect(words() == ["Satellites and daylight now, 1 Jan 2027, 15:42 UTC", "Positions: NASA Satellite Situation Center"])
+    caption.update(["Daylight"], at: now, day: "17 Dec 2026")
+    #expect(words() == ["Daylight now, 1 Jan 2027, 15:42 UTC", "The globe shows 17 Dec 2026"])
+    caption.update([], at: now, day: "17 Dec 2026")
+    #expect(words().isEmpty)
+}
+
+/// What is wrong where marks, trails and names meet. Nothing is drawn over a mark, and a trail is one line from its mark that ends away from cities.
+@MainActor private func problems(_ marks: SatellitesLayer, names: [EventsLayer.Shown], margin: CGFloat) -> [String] {
+    var out: [String] = []
+    func around(_ p: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r) }
+    let shown = marks.shown, names = names.filter { $0.opacity > 0 }
+    for a in shown {
+        for n in names where n.box.union(around(n.anchor, 7)).intersects(around(a.anchor, 9)) { out.append("\(n.name) on \(a.id)") }
+        for b in shown { if let box = b.box, box.intersects(around(a.anchor, 9)) { out.append("name of \(b.id) on \(a.id)") } }
+        guard let end = a.trail.last else { continue }
+        if a.trail[0] != a.anchor { out.append("\(a.id): trail begins elsewhere") }
+        for n in names where hypot(n.anchor.x - end.x, n.anchor.y - end.y) < 7 + margin { out.append("trail of \(a.id) ends at \(n.name)") }
+        for (p, q) in zip(a.trail, a.trail.dropFirst()) {
+            for k in 0...8 {
+                let at = CGPoint(x: p.x + (q.x - p.x) * Double(k) / 8, y: p.y + (q.y - p.y) * Double(k) / 8)
+                for n in names where n.box.insetBy(dx: 1 - margin, dy: 1 - margin).contains(at) { out.append("trail of \(a.id) under \(n.name)") }
+                for b in shown { if let box = b.box, box.contains(at) { out.append("trail of \(a.id) under the name of \(b.id)") } }
+            }
+        }
+    }
+    // The lines on the screen are those trails, each piece from the end of the one before.
+    let lines = marks.trails.sublayers!.filter { !$0.isHidden && $0.bounds.height == 2 }, pieces = shown.flatMap { zip($0.trail, $0.trail.dropFirst()).map { ($0, $1) } }
+    if lines.count != pieces.count { out.append("\(lines.count) lines for \(pieces.count) pieces") }
+    for (line, (p, q)) in zip(lines, pieces) where hypot(line.position.x - (p.x + q.x) / 2, line.position.y - (p.y + q.y) / 2) > 0.01 || abs(line.bounds.width - hypot(p.x - q.x, p.y - q.y)) > 0.01 { out.append("a loose piece") }
+    return out
+}
+
+/// The whole globe from every side, at many times and tilts, with cities, storms, a closer look and both sides of the screen.
+@MainActor @Test func nothingCoversASatelliteAndTrailsAreWhole() throws {
+    let tracks = try SatelliteFeed.decode(Data(contentsOf: file)), window = FieldWindow(newest: ModelStep(date: start - 5_400)!), dates = window.oldest.date.timeIntervalSince1970...(window.oldest.date.timeIntervalSince1970 + 40 * 86_400)
+    // A storm every 20 degrees, known throughout.
+    let storms = [-40.0, 0, 40].flatMap { latitude in stride(from: -180.0, to: 180, by: 20).map { longitude in
+        let at = NaturalEvent.point(latitude: latitude, longitude: longitude)
+        return NaturalEvent(id: "\(latitude) \(longitude)", name: "Storm \(Int(longitude))", kind: .storm, hectares: 0, spans: [.init(start: dates.lowerBound, end: dates.upperBound, fixes: [.init(time: dates.lowerBound, place: at), .init(time: dates.upperBound, place: at)])])
+    } }
+    var checked = 0, trails = 0, named = 0, clear = 0, met = 0
+    for tilt in [Tilt.south, .equator, .north, .arctic] {
+        for arrangement in [Arrangement(), Arrangement(swapped: Set(Row.allCases), text: .large)] {
+            let layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement, hasNow: true), look = Style(tilt: tilt)
+            for hasStorms in [false, true] {
+                let marks = SatellitesLayer(pixelsPerPoint: 1, look: look), places = PlacesLayer(pixelsPerPoint: 1, look: look), events = EventsLayer(pixelsPerPoint: 1, look: look)
+                for layer in [marks, places, events] { layout.cover(layer, size: size) }
+                marks.setTracks(tracks)
+                marks.place(layout)
+                places.place(layout)
+                events.place(layout)
+                events.events = hasStorms ? storms : []
+                for longitude in stride(from: -180.0, to: 180, by: 15) {
+                    for now in stride(from: 300.0, through: 1_200, by: 75) {
+                        for city in [nil, Place("Here", 20, longitude)] where city == nil || now == 600 {
+                            var moment = view(longitude, of: city)
+                            moment.window = window
+                            marks.arrange(moment, now: start + now, at: nil, events: events, places: places)
+                            let names = places.shown + events.shown, found = problems(marks, names: names, margin: 7)
+                            #expect(found.isEmpty, "\(tilt) \(longitude) \(now): \(found)")
+                            checked += marks.shown.count
+                            trails += marks.shown.filter { !$0.trail.isEmpty }.count
+                            let strong = hasStorms ? [] : marks.shown.filter { $0.opacity == 1 }
+                            (clear, named) = (clear + strong.count, named + strong.filter { $0.box != nil }.count)
+                            if hasStorms { met += events.shown.filter { $0.opacity == 0 }.count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print("SATELLITES \(checked) marks, \(trails) trails, \(named) of \(clear) clear marks named, \(met) events made room")
+    #expect(checked > 5_000 && trails > checked / 2 && Double(named) > Double(clear) * 0.8 && met > 50)
 }
 
 /// Half an hour of turning at the Normal speed with cities, drawn as the desktop draws it.
 @MainActor @Test func satelliteNamesGiveWayAndDoNotFlicker() throws {
     let tracks = try SatelliteFeed.decode(Data(contentsOf: file)), marks = layer(tracks), places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: .equator))
+    layout.cover(marks, size: size)
     places.place(layout)
-    var since: [String: Double] = [:], before: [String: SatellitesLayer.Shown] = [:], came = 0, short = 0
+    var since: [String: Double] = [:], before: [String: SatellitesLayer.Shown] = [:], came = 0, short = 0, crossed = 0
     for frame in 0..<28_800 {
-        let time = Double(frame) / 60, moment = view(-1.5 * time)
-        places.update(longitude: moment.longitude, at: time)
-        marks.update(moment, now: start + 300 + time, at: time, names: places.shown)
+        let time = Double(frame) / 60
+        update(marks, view(-1.5 * time), now: start + 300 + time, at: time, places)
+        // A trail draws back as a name comes, and a name fades as a trail comes, so they may meet for a third of a second.
+        let found = problems(marks, names: places.shown, margin: 0), other = found.filter { !$0.hasPrefix("trail of") }
+        #expect(other.isEmpty, "\(time): \(other)")
+        crossed = found.isEmpty ? 0 : crossed + 1
+        #expect(crossed <= 22, "\(time): \(found)")
         let named = marks.shown.filter { $0.box != nil }
         for (i, a) in named.enumerated() {
             for b in named[..<i] { #expect(!a.box!.intersects(b.box!)) }
@@ -154,6 +245,7 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
         for (id, old) in before where old.box != nil && !named.contains(where: { $0.id == id }) { if time - since[id]! < 1 { short += 1 } }
         before = Dictionary(uniqueKeysWithValues: marks.shown.map { ($0.id, $0) })
     }
+    print("SATELLITES \(short) of \(came) names stayed for less than a second")
     #expect(came > 20 && Double(short) < Double(came) * 0.1, "\(short) of \(came) stayed for less than a second")
 }
 
@@ -237,7 +329,7 @@ private final class StandIn: URLProtocol, @unchecked Sendable {
     for name in Set(Satellite.all.map { $0.name.hasPrefix("COSMIC-2") ? "COSMIC-2" : $0.name }) { #expect(text.contains(name), "\(name)") }
 }
 
-/// The work added to each frame, with a real reply: SATELLITES_FILE=reply.json
+/// The work for the names of satellites and cities in each frame, with a real reply: SATELLITES_FILE=reply.json
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SATELLITES_FILE"] != nil)) func costOfSatellites() throws {
     let begun = DispatchTime.now().uptimeNanoseconds
     let tracks = try SatelliteFeed.decode(Data(contentsOf: URL(filePath: ProcessInfo.processInfo.environment["SATELLITES_FILE"]!)))
@@ -247,9 +339,8 @@ private final class StandIn: URLProtocol, @unchecked Sendable {
     var costs: [Double] = []
     for frame in 0..<14_400 {
         let time = Double(frame) / 120, moment = view(-1.5 * time), now = Date(timeIntervalSince1970: tracks[0].times[0] + 600 + time)
-        places.update(longitude: moment.longitude, at: time)
         let start = DispatchTime.now().uptimeNanoseconds
-        marks.update(moment, now: now, at: time, names: places.shown)
+        update(marks, moment, now: now, at: time, places)
         costs.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
     }
     costs.sort()

@@ -45,6 +45,10 @@ struct Layout {
     /// Beside the middle of the globe, at the edges of the screen, where there is room. The first is the legend's, and the second the numbers', whichever side each is on.
     let flanks: (left: CGRect, right: CGRect)?
 
+    /// Under the globe, for what is shown as it is now and not on the date of the globe. Nil when nothing is.
+    let now: CGRect?
+    static let nowSize = CGSize(width: 440, height: 34)
+
     let arrangement: Arrangement
     func shows(_ panel: Panel) -> Bool { !arrangement.hidden.contains(panel) }
     /// Words keep to the edge of the screen they are at.
@@ -97,7 +101,8 @@ struct Layout {
     }
 
     /// free is the part of the screen not covered by the menu bar or Dock.
-    init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
+    /// hasNow makes room under the globe. The globe is then a little smaller inside the same outline, so the words around it stay where they are.
+    init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement(), hasNow: Bool = false) {
         self.arrangement = arrangement
         var area = free.insetBy(dx: 14, dy: 14)
         func clears(_ rects: [CGRect], _ zoom: CGFloat) -> Bool {
@@ -180,7 +185,11 @@ struct Layout {
                 area.size.height -= strip
             }
         }
-        radius = min(area.width, area.height) / 2
-        center = CGPoint(x: area.midX, y: area.midY)
+        // Without words beside the globe, others are right under it. There it stands a line higher, so as not to read on from them.
+        let outline = min(area.width, area.height) / 2, lift: CGFloat = beside == nil ? 20 : 0
+        let room = hasNow ? (Self.nowSize.height + 10 + lift) * zoom : 0
+        radius = outline - room / 2
+        center = CGPoint(x: area.midX, y: area.midY + room / 2)
+        now = hasNow ? CGRect(x: area.midX / zoom - Self.nowSize.width / 2, y: (area.midY - outline) / zoom + lift, width: Self.nowSize.width, height: Self.nowSize.height) : nil
     }
 }

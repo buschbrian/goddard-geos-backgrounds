@@ -1,48 +1,60 @@
 import AppKit
 import simd
 
-extension Theme {
-    /// Satellites and the words about them have a color of their own, because they follow another clock than the globe.
-    var satellite: CGColor { self == .day ? CGColor(srgbRed: 0.36, green: 0.10, blue: 0.50, alpha: 1) : CGColor(srgbRed: 0.80, green: 1, blue: 0.55, alpha: 1) }
-}
-
-/// Satellites over the globe where they are now, whatever date the globe shows, with the words that say so.
+/// Satellites over the globe where they are now, whatever date the globe shows. NowCaption says so.
 /// Covers the screen in text points, like the other text.
 final class SatellitesLayer: CALayer {
+    /// What the caption calls them, and where they are from.
+    static let thing = "Satellites", credit = "Positions: NASA Satellite Situation Center"
     /// A trail of five minutes.
     static let pieces = 10, pieceSeconds = 30.0
-    private static let fadeTime = 0.35, reach: CGFloat = 9
+    /// Half of a mark with its rim, and from its middle to its name.
+    private static let half: CGFloat = 9, reach: CGFloat = 12
+    private static let fadeTime = 0.35
 
-    private final class Mark {
-        let satellite: Satellite, body = CALayer(), name = CALayer(), gives = CALayer(), trail = (0..<SatellitesLayer.pieces).map { _ in CALayer() }
-        /// Now, and back along the trail. Nil where nothing is known.
-        var places: [SIMD3<Double>?] = []
-        var anchor = CGPoint.zero, strength = 0.0, isRising = false
-        /// The name has a place, above its satellite or below, and how far it has faded in.
-        var isNamed = false, isAbove = true, alpha = 0.0, box = CGRect.null
-        init(_ satellite: Satellite) { self.satellite = satellite }
+    /// Where a name stands, and whether it has its second line. Above and below it slides across its satellite as the globe turns, as the names
+    /// of cities do, unless only a name that starts or ends there has room.
+    private struct Spot: Equatable {
+        enum Side { case above, below, right, left }
+        var side: Side, lean: Double? = nil, isShort: Bool
     }
-    /// Without a box the name has no room.
-    struct Shown { let id: String, anchor: CGPoint, opacity: Double, box: CGRect? }
+    private final class Mark {
+        let satellite: Satellite, body = CALayer(), name = CALayer(), gives = CALayer()
+        let trail = (0..<SatellitesLayer.pieces).map { _ in (rim: CALayer(), line: CALayer()) }
+        /// Now, and back along the trail. Nil where nothing is known.
+        var places: [SIMD3<Double>?] = [], ahead: SIMD3<Double>?
+        /// On the screen, back from the mark as far as the trail is in sight.
+        var path: [CGPoint] = []
+        /// How much of the trail is drawn, in pieces, and how much there is room for.
+        var length = 0.0, goal = 0.0
+        var anchor = CGPoint.zero, strength = 0.0, heading = 0.0
+        var spot: Spot?, last = Spot(side: .above, isShort: false), alpha = 0.0, box = CGRect.null
+        init(_ satellite: Satellite) { self.satellite = satellite }
+        var bodyBox: CGRect { CGRect(x: anchor.x - half, y: anchor.y - half, width: 2 * half, height: 2 * half) }
+    }
+    /// Without a box the name has no room. The trail is from the mark to its end.
+    struct Shown { let id: String, anchor: CGPoint, opacity: Double, box: CGRect?, trail: [CGPoint] }
 
     private let look: Style, pixelsPerPoint: CGFloat, nameArt: NameArt, givesArt: NameArt
-    private let marks = Satellite.all.map(Mark.init), globe = CALayer(), caption: TextLine, credit: TextLine
+    private let marks = Satellite.all.map(Mark.init), globe = CALayer()
+    /// Goes under the names of cities and events. The marks go over them.
+    let trails = CALayer()
     private var layout: Layout?, center = CGPoint.zero, radius = 0.0
     private var tracks: [String: SatelliteTrack] = [:]
     /// The time the satellites stand at.
-    private var stands: Double?, last: CFTimeInterval?, minute: Int?
+    private var stands: Double?, last: CFTimeInterval?
+    /// Where the words beside the globe are.
+    private(set) var panels: [CGRect] = []
     private var wordsAt: (isShown: Bool, layers: Int)?, taken: [CGRect] = []
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
         (self.pixelsPerPoint, self.look) = (pixelsPerPoint, look)
-        let ink = look.theme.satellite
+        let ink = look.theme.now
         nameArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: 13, weight: .semibold), ink: ink)
         givesArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .systemFont(ofSize: 12, weight: .medium), ink: ink)
-        caption = TextLine(size: Layout.text, weight: .medium, alpha: 1, scale: pixelsPerPoint, theme: look.theme)
-        credit = TextLine(size: Layout.text, scale: pixelsPerPoint, theme: look.theme)
         super.init()
-        caption.foregroundColor = ink
         globe.allowsGroupOpacity = false
+        trails.allowsGroupOpacity = false
         addSublayer(globe)
         let picture = drawBody()
         func show(_ layer: CALayer, _ picture: CGImage?) {
@@ -50,25 +62,24 @@ final class SatellitesLayer: CALayer {
             layer.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture?.width ?? 0) / pixelsPerPoint, height: CGFloat(picture?.height ?? 0) / pixelsPerPoint)
         }
         for mark in marks {
-            for piece in mark.trail { piece.backgroundColor = ink }
+            for piece in mark.trail { (piece.rim.backgroundColor, piece.line.backgroundColor) = (look.theme.pageColor, ink) }
             show(mark.body, picture)
             show(mark.name, nameArt.name(mark.satellite.name))
             show(mark.gives, givesArt.name(mark.satellite.gives))
         }
-        // Names are over every trail.
-        for part in marks.flatMap(\.trail) + marks.map(\.body) + marks.flatMap({ [$0.name, $0.gives] }) {
+        for part in marks.flatMap({ $0.trail.map(\.rim) }) + marks.flatMap({ $0.trail.map(\.line) }) {
+            part.isHidden = true
+            trails.addSublayer(part)
+        }
+        // Marks are over every name.
+        for part in marks.flatMap({ [$0.name, $0.gives] }) + marks.map(\.body) {
             part.isHidden = true
             globe.addSublayer(part)
-        }
-        credit.say("Positions: NASA Satellite Situation Center")
-        for words in [caption, credit] {
-            words.isHidden = true
-            addSublayer(words)
         }
     }
     override init(layer: Any) {
         let other = layer as! SatellitesLayer
-        (look, pixelsPerPoint, nameArt, givesArt, caption, credit) = (other.look, other.pixelsPerPoint, other.nameArt, other.givesArt, TextLine(layer: other.caption), TextLine(layer: other.credit))
+        (look, pixelsPerPoint, nameArt, givesArt) = (other.look, other.pixelsPerPoint, other.nameArt, other.givesArt)
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -80,16 +91,38 @@ final class SatellitesLayer: CALayer {
         wordsAt = nil
     }
 
-    func setTracks(_ all: [SatelliteTrack]) {
-        tracks = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    /// Nil hides them.
+    func setTracks(_ all: [SatelliteTrack]?) {
+        (isHidden, trails.isHidden) = (all == nil, all == nil)
+        tracks = Dictionary(uniqueKeysWithValues: (all ?? []).map { ($0.id, $0) })
         stands = nil
     }
 
-    var shown: [Shown] { marks.filter { $0.strength > 0 }.map { Shown(id: $0.satellite.id, anchor: $0.anchor, opacity: $0.strength, box: $0.alpha > 0 ? $0.box : nil) } }
+    /// Without a position for now, nothing may say that there is one.
+    func knows(_ now: Date) -> Bool { !isHidden && tracks.values.contains { $0.place(at: now.timeIntervalSince1970) != nil } }
 
-    /// Now is the real time. The moment gives only the view. The satellites move on every so many seconds, and turn with the globe each time.
-    /// Without a time there is no later frame, so names do not fade in. Names of cities and events come first.
-    func update(_ moment: Engine.Moment, now: Date, at time: CFTimeInterval?, every step: Double = 0.25, names: [EventsLayer.Shown] = [], kept: CGRect? = nil, showsWords: Bool = true) {
+    /// The marks, for other names to keep clear of.
+    var bodies: [EventsLayer.Shown] { isHidden ? [] : marks.filter { $0.strength > 0 }.map { .init(name: "", anchor: $0.anchor, box: $0.bodyBox, opacity: 1) } }
+    var shown: [Shown] {
+        isHidden ? [] : marks.filter { $0.strength > 0 }.map { mark in
+            Shown(id: mark.satellite.id, anchor: mark.anchor, opacity: mark.strength, box: mark.alpha > 0 ? mark.box : nil, trail: Self.cut(mark.path, mark.length))
+        }
+    }
+
+    /// Everything named on the globe. Marks stand first. Then events, cities and the names of satellites make room, in that order.
+    func arrange(_ moment: Engine.Moment, now: Date, at time: CFTimeInterval?, every step: Double = 0.25, secondsPerDay: Double = 8, showsWords: Bool = true, caption: [CGRect] = [],
+                 events: EventsLayer?, places: PlacesLayer) {
+        let kept = places.kept(for: moment.view)
+        stand(moment, now: now, every: step, showsWords: showsWords, caption: caption)
+        events?.update(moment, at: time, secondsPerDay: secondsPerDay, kept: kept, satellites: bodies)
+        let reported = events.map { $0.isHidden ? [] : $0.shown } ?? []
+        places.update(longitude: moment.longitude, view: moment.view, events: reported + bodies, at: time)
+        name(moment, at: time, names: (places.isHidden ? [] : places.shown) + reported, kept: kept)
+    }
+
+    /// Puts the marks where they are now, which is the real time. The moment gives only the view. The satellites move on every so many seconds,
+    /// and turn with the globe each time.
+    private func stand(_ moment: Engine.Moment, now: Date, every step: Double, showsWords: Bool, caption: [CGRect]) {
         guard !isHidden, let layout else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -100,142 +133,202 @@ final class SatellitesLayer: CALayer {
             for mark in marks {
                 let track = tracks[mark.satellite.id]
                 mark.places = track?.place(at: now) == nil ? [] : (0...Self.pieces).map { track?.place(at: now - Double($0) * Self.pieceSeconds) }
+                mark.ahead = track?.place(at: now + Self.pieceSeconds)
             }
         }
-        // Without a position for now, nothing says that there is one.
-        let knows = marks.contains { !$0.places.isEmpty }
-        if caption.isHidden == knows { (caption.isHidden, credit.isHidden) = (!knows, !knows) }
-        tell(now, layout, showsWords: showsWords, layers: moment.layers.count)
-        globe.opacity = Float(moment.view?.opacity ?? 1)
+        findPanels(layout, showsWords: showsWords, layers: moment.layers.count)
+        taken = panels + caption
+        (globe.opacity, trails.opacity) = (Float(moment.view?.opacity ?? 1), Float(moment.view?.opacity ?? 1))
 
         let zoom = moment.view?.zoom ?? 1
         let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: moment.view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: zoom)
         // The whole globe has room around it. Closer, the disc is a window, and satellites end at its edge.
         let edge = radius * (1 + max(0.25 - (zoom - 1), 0))
-        func spot(_ place: SIMD3<Double>?) -> (point: CGPoint, strength: Double)? {
-            guard let place, let (point, clear) = sight.seeAbove(place) else { return nil }
-            let words = taken.map { hypot(max($0.minX - point.x, 0, point.x - $0.maxX), max($0.minY - point.y, 0, point.y - $0.maxY)) }.min() ?? .infinity
-            let strength = min(clear / 4, (edge - hypot(point.x - center.x, point.y - center.y)) / 8, (words - 2) / 6, 1)
-            return strength > 0 ? (point, strength) : nil
-        }
+        func inside(_ p: CGPoint) -> Double { edge - hypot(p.x - center.x, p.y - center.y) }
         for mark in marks {
-            let spots = mark.places.map(spot), at = spots.first ?? nil
-            (mark.anchor, mark.strength) = at ?? (mark.anchor, 0)
-            if let at, spots.count > 1, let before = spots[1] { mark.isRising = at.point.y > before.point.y }
-            mark.body.isHidden = at == nil
-            mark.body.position = mark.anchor
+            mark.path.removeAll(keepingCapacity: true)
+            mark.strength = 0
+            if let first = mark.places.first ?? nil, let (point, clear) = sight.seeAbove(first) {
+                let spot = CGRect(origin: point, size: .zero), words = taken.map { hypot(max($0.minX - spot.minX, 0, spot.minX - $0.maxX), max($0.minY - spot.minY, 0, spot.minY - $0.maxY)) }.min() ?? .infinity
+                mark.anchor = point
+                mark.strength = max(min(clear / 4, inside(point) / 8, (words - 2) / 6, 1), 0)
+                // Back to where it first is out of sight, so that no piece is loose.
+                for place in mark.places { if let place, let at = sight.seeAbove(place), inside(at.point) > 0 { mark.path.append(at.point) } else { break } }
+                // Along its way over the ground, as the trail is.
+                let before = mark.path.count > 1 ? mark.path[1] : nil, after = before == nil ? mark.ahead.map(sight.project)?.point : nil
+                if let before { mark.heading = atan2(point.y - before.y, point.x - before.x) } else if let after { mark.heading = atan2(after.y - point.y, after.x - point.x) }
+            }
+            mark.body.isHidden = mark.strength <= 0
             mark.body.opacity = Float(mark.strength)
-            for (i, piece) in mark.trail.enumerated() {
-                // Without its satellite a trail would be a stray line.
-                guard at != nil, i + 1 < spots.count, let a = spots[i], let b = spots[i + 1] else { piece.isHidden = true; continue }
-                let length = hypot(a.point.x - b.point.x, a.point.y - b.point.y)
-                piece.isHidden = false
-                piece.bounds = CGRect(x: 0, y: 0, width: length, height: 2)
-                piece.position = CGPoint(x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2)
-                piece.setAffineTransform(CGAffineTransform(rotationAngle: atan2(a.point.y - b.point.y, a.point.x - b.point.x)))
-                piece.opacity = Float(min(a.strength, b.strength, mark.strength) * 0.9 * (1 - Double(i) / Double(Self.pieces)))
-            }
+            mark.body.position = mark.anchor
+            mark.body.setAffineTransform(CGAffineTransform(rotationAngle: mark.heading))
         }
-        let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity
+    }
+
+    /// The names of satellites and their trails, clear of the names there are. Without a time there is no later frame, so nothing fades in.
+    private func name(_ moment: Engine.Moment, at time: CFTimeInterval?, names: [EventsLayer.Shown], kept: CGRect?) {
+        guard !isHidden else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, fade = passed < 0 || passed > 0.9 ? 1 : passed / Self.fadeTime
         last = time
-        name(fade: passed < 0 || passed > 0.9 ? 1 : passed / Self.fadeTime, isMoving: moment.view?.isMoving ?? false,
-             around: names.filter { $0.opacity > 0 }.map { $0.box.union(CGRect(x: $0.anchor.x - 6, y: $0.anchor.y - 6, width: 12, height: 12)) } + [kept].compactMap { $0 } + taken)
+        let others = names.filter { $0.opacity > 0 }.map { $0.box.union(CGRect(x: $0.anchor.x - 7, y: $0.anchor.y - 7, width: 14, height: 14)) } + [kept].compactMap { $0 }
+        // A trail ends before a name, a city's dot or other words, which would cut it in two or make it look like their own line.
+        for mark in marks {
+            let free = Self.room(mark.path, others.map { $0.insetBy(dx: -8, dy: -8) } + taken.map { $0.insetBy(dx: -3, dy: -3) })
+            mark.goal = mark.strength > 0 && Self.extent(Self.cut(mark.path, free)) >= 14 ? free : 0
+            let step = fade * Double(Self.pieces)
+            mark.length = mark.strength <= 0 ? 0 : mark.goal > mark.length ? min(mark.length + step, mark.goal) : max(mark.length - 3 * step, mark.goal)
+        }
+        choose(fade: fade, isMoving: moment.view?.isMoving ?? false, around: others + taken)
+        for mark in marks { draw(mark) }
     }
 
-    /// A name gives way to what is there, and comes back above or below its satellite once there is room.
-    private func name(fade: Double, isMoving: Bool, around others: [CGRect]) {
-        let bodies = marks.filter { $0.strength > 0 }.map { (mark: $0, box: CGRect(x: $0.anchor.x - 7, y: $0.anchor.y - 7, width: 14, height: 14)) }
+    /// A name gives way to what is there, and comes back beside its satellite once there is room.
+    private func choose(fade: Double, isMoving: Bool, around others: [CGRect]) {
+        let seen = marks.filter { $0.strength > 0 }, ways = seen.map { (id: $0.satellite.id, way: Self.cut($0.path, max($0.length, $0.goal))) }
         var held = others
-        // Those that have a place keep it before others look for one.
-        for mark in marks.filter(\.isNamed) + marks.filter({ !$0.isNamed }) {
-            func box(above: Bool) -> CGRect {
-                let width = max(nameArt.width(mark.satellite.name), givesArt.width(mark.satellite.gives)), height = nameArt.height + givesArt.height
-                return CGRect(x: mark.anchor.x - width * (along(mark) + 1) / 2, y: above ? mark.anchor.y + Self.reach : mark.anchor.y - Self.reach - height, width: width, height: height)
-            }
+        // As far to the sides as the satellites, and no higher than the globe or the words beside it.
+        let top = max(center.y + radius + 8, layout?.data?.maxY ?? 0), foot = center.y - radius - 8
+        let limit = CGRect(x: center.x - radius * 1.15, y: foot, width: 2.3 * radius, height: top - foot).intersection(bounds.insetBy(dx: 12, dy: 0))
+        // Those that have a place keep it, and those that leave are gone, before others look for one.
+        for mark in marks.filter({ $0.spot != nil }) + marks.filter({ $0.spot == nil && $0.alpha > 0 }) + marks.filter({ $0.spot == nil && $0.alpha == 0 }) {
             /// It needs more room to come than to stay.
-            func fits(_ box: CGRect, _ room: CGFloat) -> Bool {
-                let whole = box.insetBy(dx: -room, dy: -room), reach = radius + 8
-                return mark.strength > 0.5 && !isMoving && CGRect(x: center.x - reach, y: center.y - reach, width: 2 * reach, height: 2 * reach).contains(box)
-                    && !held.contains(where: whole.intersects) && !bodies.contains { $0.mark !== mark && $0.box.intersects(whole) }
+            func fits(_ spot: Spot, _ room: CGFloat) -> Bool {
+                let box = box(of: mark, spot), whole = box.insetBy(dx: -room, dy: -room), apart = box.insetBy(dx: -2 * room, dy: -2 * room)
+                return mark.strength > 0.9 && !isMoving && limit.contains(box) && !held.contains(where: whole.intersects)
+                    && !seen.contains { $0 !== mark && $0.bodyBox.intersects(apart) } && !ways.contains { way in
+                        // Its own trail starts right beside it.
+                        let gap = way.id == mark.satellite.id ? room / 3 : room * 2 / 3
+                        return Self.room(way.way, [box.insetBy(dx: -gap, dy: -gap)]) < Double(way.way.count)
+                    }
             }
-            if mark.isNamed, !fits(box(above: mark.isAbove), 3) { mark.isNamed = false }
-            if !mark.isNamed {
+            if let spot = mark.spot, !fits(spot, 5) { mark.spot = nil }
+            if mark.spot == nil {
                 mark.alpha = max(mark.alpha - fade, 0)
-                // First on the side away from its trail.
-                if mark.alpha == 0, let side = [mark.isRising, !mark.isRising].first(where: { fits(box(above: $0), 10) }) { (mark.isNamed, mark.isAbove) = (true, side) }
+                if mark.alpha == 0 {
+                    // First on the side away from its trail, and with one line only where there is no room for two.
+                    let isRising = sin(mark.heading) >= 0, first: Spot.Side = isRising ? .above : .below, second: Spot.Side = isRising ? .below : .above
+                    let spots: [(Spot.Side, Double?)] = [(first, nil), (second, nil), (.right, nil), (.left, nil), (first, -1), (first, 1), (second, -1), (second, 1)]
+                    mark.spot = [false, true].lazy.flatMap { short in spots.map { Spot(side: $0.0, lean: $0.1, isShort: short) } }.first { fits($0, 9) }
+                    mark.last = mark.spot ?? mark.last
+                }
             }
-            if mark.isNamed { mark.alpha = min(mark.alpha + fade, 1) }
-            mark.box = box(above: mark.isAbove)
+            if mark.spot != nil { mark.alpha = min(mark.alpha + fade, 1) }
+            mark.box = box(of: mark, mark.last)
             if mark.alpha > 0 { held.append(mark.box) }
-            let opacity = min(mark.alpha, mark.strength)
-            for (layer, art, words, y) in [(mark.name, nameArt, mark.satellite.name, mark.box.maxY - nameArt.height / 2), (mark.gives, givesArt, mark.satellite.gives, mark.box.minY + givesArt.height / 2)] {
-                layer.isHidden = opacity <= 0
-                layer.opacity = Float(opacity)
-                // Each line slides across its satellite as the globe turns, as the names of cities do.
-                layer.position = CGPoint(x: mark.anchor.x - art.width(words) * along(mark) / 2, y: y)
+        }
+    }
+
+    private func along(_ mark: Mark) -> Double { min(max((mark.anchor.x - center.x) / radius, -1), 1) }
+    private func box(of mark: Mark, _ spot: Spot) -> CGRect {
+        let named = nameArt.width(mark.satellite.name), width = spot.isShort ? named : max(named, givesArt.width(mark.satellite.gives))
+        let height = nameArt.height + (spot.isShort ? 0 : givesArt.height), p = mark.anchor
+        let x = spot.lean.map { $0 < 0 ? p.x - Self.half : p.x + Self.half - width } ?? p.x - width * (along(mark) + 1) / 2
+        return switch spot.side {
+        case .above: CGRect(x: x, y: p.y + Self.reach, width: width, height: height)
+        case .below: CGRect(x: x, y: p.y - Self.reach - height, width: width, height: height)
+        case .right: CGRect(x: p.x + Self.reach + 2, y: p.y - height / 2, width: width, height: height)
+        case .left: CGRect(x: p.x - Self.reach - 2 - width, y: p.y - height / 2, width: width, height: height)
+        }
+    }
+
+    private func draw(_ mark: Mark) {
+        let opacity = min(mark.alpha, mark.strength), box = mark.box, spot = mark.last
+        for (layer, art, words, y) in [(mark.name, nameArt, mark.satellite.name, box.maxY - nameArt.height / 2), (mark.gives, givesArt, mark.satellite.gives, box.minY + givesArt.height / 2)] {
+            layer.isHidden = opacity <= 0 || spot.isShort && layer === mark.gives
+            layer.opacity = Float(opacity)
+            let width = art.width(words), x = spot.side == .right || spot.lean == -1 ? box.minX + width / 2 : spot.side == .left || spot.lean == 1 ? box.maxX - width / 2 : mark.anchor.x - width * along(mark) / 2
+            layer.position = CGPoint(x: x, y: y)
+        }
+        let way = Self.cut(mark.path, mark.length)
+        for (i, piece) in mark.trail.enumerated() {
+            let isHidden = i + 1 >= way.count
+            (piece.rim.isHidden, piece.line.isHidden) = (isHidden, isHidden)
+            guard !isHidden else { continue }
+            let (a, b) = (way[i], way[i + 1]), turn = CGAffineTransform(rotationAngle: atan2(a.y - b.y, a.x - b.x))
+            for (layer, width) in [(piece.rim, 5.0), (piece.line, 2.0)] {
+                layer.bounds = CGRect(x: 0, y: 0, width: hypot(a.x - b.x, a.y - b.y), height: width)
+                layer.position = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                layer.setAffineTransform(turn)
+                layer.opacity = Float(mark.strength * (layer === piece.rim ? 0.5 : 1) * (1 - 0.9 * Double(i) / mark.length))
             }
         }
     }
-    private func along(_ mark: Mark) -> Double { min(max((mark.anchor.x - center.x) / radius, -1), 1) }
 
-    // MARK: Words
+    // MARK: Trails
 
-    /// The time now, under the date of the globe where there is one, and where the positions are from.
-    private func tell(_ now: Double, _ layout: Layout, showsWords: Bool, layers: Int) {
-        if minute != Int(now / 60) {
-            minute = Int(now / 60)
-            caption.say(String(format: "Satellites now, %02d:%02d UTC", minute! / 60 % 24, minute! % 60))
+    /// The start of a path, as long as so many of its pieces.
+    private static func cut(_ path: [CGPoint], _ length: Double) -> [CGPoint] {
+        guard length > 0, path.count > 1 else { return [] }
+        let whole = min(Int(length), path.count - 1), part = length - Double(whole)
+        guard part > 0, whole + 1 < path.count else { return Array(path[0...whole]) }
+        let (a, b) = (path[whole], path[whole + 1])
+        return path[0...whole] + [CGPoint(x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part)]
+    }
+    private static func extent(_ path: [CGPoint]) -> Double { zip(path, path.dropFirst()).map { hypot($0.x - $1.x, $0.y - $1.y) }.reduce(0, +) }
+
+    /// How many pieces of a path come before it enters any of the boxes. All of its points if none do.
+    private static func room(_ path: [CGPoint], _ boxes: [CGRect]) -> Double {
+        for i in path.indices.dropLast() {
+            let (a, b) = (path[i], path[i + 1])
+            let first = boxes.compactMap { box -> Double? in
+                var (from, to) = (0.0, 1.0)
+                for (p, d, low, high) in [(a.x, b.x - a.x, box.minX, box.maxX), (a.y, b.y - a.y, box.minY, box.maxY)] {
+                    if abs(d) < 1e-9 { if p < low || p > high { return nil } else { continue } }
+                    let (s, t) = ((low - p) / d, (high - p) / d)
+                    (from, to) = (max(from, min(s, t)), min(to, max(s, t)))
+                }
+                return from <= to ? from : nil
+            }.min()
+            if let first { return Double(i) + first }
         }
+        return Double(path.count)
+    }
+
+    // MARK: Words and pictures
+
+    /// The words beside the globe, which satellites and their names keep clear of.
+    private func findPanels(_ layout: Layout, showsWords: Bool, layers: Int) {
         guard wordsAt?.isShown != showsWords || wordsAt?.layers != layers else { return }
         wordsAt = (showsWords, layers)
-        func shows(_ panel: Panel) -> Bool { showsWords && layout.shows(panel) }
-        let block: CGRect, lines: (CGFloat, CGFloat)
-        if layout.flanks != nil, let date = layout.statistics {
-            func line(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 2) }
-            (block, lines) = (date, !shows(.date) ? (line(1), line(2)) : layers > 1 ? (16, -1) : (line(7), line(8)))
-        } else if let method = layout.method, shows(.method) || shows(.legend) {
-            // Across from the events, above how it is made.
-            (block, lines) = (method, (method.height + 39, method.height + 18))
-        } else if layout.method != nil {
-            (block, lines) = (layout.scale, (Layout.dateLine + 24, Layout.dateLine + 6))
-        } else {
-            // Above the date and the line for the events.
-            (block, lines) = (layout.timeline, (layout.timeline.height + 54, layout.timeline.height + 36))
-        }
-        let isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, edge = isLeft ? CATextLayerAlignmentMode.left : .right
-        caption.put(x: x, baseline: block.minY + lines.0, edge: edge)
-        credit.put(x: x, baseline: block.minY + lines.1, edge: edge)
-
-        // What satellites and their names keep clear of.
-        taken = [caption.frame.union(credit.frame)]
+        panels = []
         /// The side that faces the globe is free as far as lines of words end before it.
         func take(_ panel: Panel, _ r: CGRect?, above: CGFloat = 0, below: CGFloat = 0, free: CGFloat = 0) {
-            guard shows(panel), let r else { return }
-            taken.append(CGRect(x: layout.isOnLeft(r) ? r.minX : r.minX + free, y: r.minY - below, width: r.width - free, height: r.height + below + above))
+            guard showsWords, layout.shows(panel), let r else { return }
+            panels.append(CGRect(x: layout.isOnLeft(r) ? r.minX : r.minX + free, y: r.minY - below, width: r.width - free, height: r.height + below + above))
         }
+        let isBeside = layout.flanks != nil
         take(.dataset, layout.data, free: 14)
-        take(.date, layout.statistics)
-        take(.numbers, layout.flanks?.right ?? layout.statistics, free: layout.flanks == nil ? 0 : 30)
+        // With the numbers beside the globe, the words under the date end above the foot of their room.
+        take(.date, layout.statistics, below: !isBeside ? 0 : layers > 1 ? -20 : -56)
+        take(.numbers, layout.flanks?.right ?? layout.statistics, free: isBeside ? 30 : 0)
         take(.chart, layout.chart ?? layout.statistics, below: layout.chart == nil ? Layout.chartRoom : 0)
-        take(.legend, layout.flanks?.left ?? layout.scale(bars: layers), free: layout.flanks == nil ? 0 : 30)
+        take(.legend, layout.flanks?.left ?? layout.scale(bars: layers), free: isBeside ? 30 : 0)
         take(.method, layout.method, free: 14)
-        take(.sources, layout.sources, above: layout.flanks == nil ? 52 : 0, free: 14)
+        take(.sources, layout.sources, above: isBeside ? 0 : 52, free: 14)
         take(.timeline, layout.timeline, above: layout.sources == nil ? 30 : 0)
     }
 
-    // MARK: Pictures
-
-    /// A body between two panels, with a rim in the color of the page.
+    /// A body between two panels, with a nose that points the way it goes, here to the right. The rim is in the color of the page.
     private func drawBody() -> CGImage? {
-        let halo = NameArt.halo, side = 2 * (8 + halo)
+        let halo = NameArt.halo, side = 2 * (9 + halo)
         return nameArt.picture(CGSize(width: side, height: side)) { c in
             c.translateBy(x: side / 2, y: side / 2)
-            c.rotate(by: .pi / 5)
-            let parts = [CGRect(x: -8, y: -2.25, width: 5, height: 4.5), CGRect(x: -2, y: -3, width: 4, height: 6), CGRect(x: 3, y: -2.25, width: 5, height: 4.5)]
-            c.setFillColor(look.theme.pageColor.copy(alpha: 0.8)!)
-            c.fill(parts.reduce(CGRect.null) { $0.union($1.insetBy(dx: -halo, dy: -halo)) }.insetBy(dx: 0, dy: 0.5))
-            c.setFillColor(look.theme.satellite)
-            c.fill(parts + [CGRect(x: -3, y: -0.5, width: 6, height: 1)])
+            let shape = CGMutablePath()
+            shape.addLines(between: [CGPoint(x: 8.5, y: 0), CGPoint(x: 3, y: 3), CGPoint(x: -4, y: 3), CGPoint(x: -4, y: -3), CGPoint(x: 3, y: -3)])
+            shape.closeSubpath()
+            for y in [-9.0, 4] { shape.addRect(CGRect(x: -2.75, y: y, width: 4.5, height: 5)) }
+            shape.addRect(CGRect(x: -1, y: -5, width: 1, height: 10))
+            c.setLineJoin(.round)
+            c.addPath(shape)
+            c.setStrokeColor(look.theme.pageColor.copy(alpha: 0.85)!)
+            c.setLineWidth(2 * halo)
+            c.strokePath()
+            c.addPath(shape)
+            c.setFillColor(look.theme.now)
+            c.fillPath()
         }
     }
 }
