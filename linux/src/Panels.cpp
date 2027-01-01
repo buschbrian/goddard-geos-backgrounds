@@ -190,7 +190,7 @@ Panels::Panels(const Look &chosen) : look(chosen) {
     last = text(G::Dates);
     markDate = text(G::Dates);
     note = text(G::Dates);
-    credit = text(G::Labels);
+    credit = text(G::Credit);
     banner = text(G::Labels, u("Forecast"), 30, medium);
     banner->hidden = true;
     title = text(G::Labels, {}, 14, medium, 1);
@@ -394,9 +394,10 @@ bool Panels::update(const ScreenState &state, const Statistics &statistics) {
     const bool dates = labels && (layout->shows(Panel::Timeline) || moment.isWaiting || moment.loaded);
     // The word Forecast is on screen whenever a forecast is, with or without the date panel that says it.
     const bool isSaid = labels && (!layout->statistics || layout->shows(Panel::Date));
+    // The short credit is there whenever the full one is not.
     const std::array<double, Piece::GroupCount> next{labels ? moment.captions : 0, dates ? moment.captions : 0,
                                                      state.showsPanels ? moment.captions : 0, state.showsPanels && counts ? moment.captions : 0,
-                                                     !isSaid && moment.run ? 1.0 : 0};
+                                                     !isSaid && moment.run ? 1.0 : 0, labels && layout->hasFullCredit() ? 0.0 : 1};
     if (next != groups) {
         if ((next[Piece::Statistics] > 0) != (groups[Piece::Statistics] > 0)) numbers.reset();
         groups = next;
@@ -770,6 +771,7 @@ void Panels::showLabels(std::optional<float> shared) {
     say(sources[2], u("Global Modeling and Assimilation Office"));
     say(sources[3], earthCredit(look));
     say(sources[4], u("This app is not made or endorsed by NASA"));
+    say(credit, u("GEOS-FP: NASA Goddard · ") + earthCredit(look));
     const float end = shared.value_or(species::top(s));
     const auto values = isShared ? species::sharedTicks() : species::ticks(s);
     for (size_t i = 0; i < ticks.size(); ++i)
@@ -810,13 +812,14 @@ void Panels::placeLabels() {
     put(last, o, l.right(), below(l, Layout::dateLine), E::Right);
     const bool datesOnLeft = layout->isOnLeft(l);
     put(note, o, datesOnLeft ? l.left() : l.right(), below(l, Layout::noteLine), datesOnLeft ? E::Left : E::Right);
-    put(credit, o, datesOnLeft ? l.left() : l.right(), below(l, Layout::noteLine - 16), datesOnLeft ? E::Left : E::Right);
-    hide(credit, layout->sources.has_value());
+    const QRectF block = layout->sources.value_or(l);
+    const bool creditOnLeft = layout->isOnLeft(block);
+    put(credit, o, creditOnLeft ? block.left() : block.right(), layout->creditLine(), creditOnLeft ? E::Left : E::Right);
     const QPointF credits = layout->sources ? snapped(layout->sources->topLeft()) : QPointF();
     const bool creditsOnLeft = !layout->sources || layout->isOnLeft(*layout->sources);
     for (int i = 0; i < 5; ++i) {
         put(sources[i], credits, creditsOnLeft ? 0 : layout->sources->width(), Layout::lowerLine(i), creditsOnLeft ? E::Left : E::Right);
-        hide(sources[i], !layout->sources || !layout->shows(Panel::Sources));
+        hide(sources[i], !layout->hasFullCredit());
     }
     const QPointF side = layout->flanks ? snapped(layout->flanks->second.topLeft()) : QPointF();
     const double number0 = Layout::sideNumber[0];
@@ -956,7 +959,6 @@ void Panels::updateLabels(const Moment &moment, const std::optional<QString> &st
         say(markDate, moment.window ? moment.window->newest.dayLabel() : QString());
         say(first, moment.window ? moment.window->oldest().dayLabel() : QString());
         say(last, moment.window ? moment.window->last().dayLabel() : QString());
-        say(credit, u("GEOS-FP: NASA Goddard · ") + earthCredit(look));
         const bool beside = moment.isWaiting && hasLegend;
         std::optional<QString> problem = status;
         if (problem && problem->startsWith(u("Loading"))) problem.reset();

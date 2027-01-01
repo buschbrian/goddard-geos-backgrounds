@@ -68,6 +68,7 @@ private:
     int cityVersion = 0;
     EventNames eventNames;
     bool showsEvents = false;
+    QString eventCredit;
     int list = 0;
     QElapsedTimer clock;
     std::optional<Inputs> last;

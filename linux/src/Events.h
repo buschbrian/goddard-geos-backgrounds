@@ -33,6 +33,7 @@ struct NaturalEvent {
     Kind kind;
     double hectares;                // burned area, only to choose between fires. It is not shown
     std::vector<Span> spans;
+    QStringList sources = {};       // who reported it, as EONET abbreviates them, such as GDACS
 
     static constexpr double day = 86'400;
     /// A label comes and goes over this much of the data's time, always inside the time of the reports.
@@ -57,6 +58,8 @@ namespace eventfeed {
 inline constexpr qsizetype largest = 4'000'000, longestName = 60;
 /// Entries without a usable name, place or date are left out. Throws FeedError if there are none at all.
 std::vector<NaturalEvent> decode(const QByteArray &, const QDateTime &now = QDateTime::currentDateTimeUtc());
+/// Names those who reported the events, the most frequent first. The best wording that fits, where names count for more than the other words.
+QString credit(const std::vector<const NaturalEvent *> &, const std::function<bool(const QString &)> &fits);
 Task<QByteArray> fetch();
 }
 
