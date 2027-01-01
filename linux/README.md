@@ -13,7 +13,7 @@ On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBU
     curl -LO https://raw.githubusercontent.com/buschbrian/goddard-geos-backgrounds/main/linux/packaging/PKGBUILD
     makepkg -si
 
-Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, CMake, Ninja and a C++20 compiler:
+Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, the Vulkan headers, CMake, Ninja and a C++20 compiler:
 
     cmake -G Ninja -S linux -B linux/build
     cmake --build linux/build

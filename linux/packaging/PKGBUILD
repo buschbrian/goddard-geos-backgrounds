@@ -7,7 +7,7 @@ arch=(x86_64 aarch64)
 url="https://github.com/buschbrian/goddard-geos-backgrounds"
 license=(MIT)
 depends=(gcc-libs glibc layer-shell-qt qt6-base qt6-declarative wayland)
-makedepends=(cmake git ninja qt6-shadertools)
+makedepends=(cmake git ninja qt6-shadertools vulkan-headers)
 optdepends=(
   'inter-font: the typeface it is designed with'
   'upower: fewer frames on battery'
