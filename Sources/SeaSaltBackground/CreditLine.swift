@@ -28,8 +28,14 @@ final class CreditLine: CALayer {
 
     /// Names the source of the layer on screen.
     static func words(_ look: Style, _ species: Species) -> String { parts(look, species).joined(separator: separator) }
-    /// For a narrow window under the glass.
-    static func fewWords(_ look: Style, _ species: Species) -> String { ([species.isModel ? "NASA GEOS-FP" : "NASA IMERG, GIBS"] + (look.showsLights ? ["Black Marble"] : [])).joined(separator: separator) }
+    /// Under the glass, from the most words to the fewest, for the room a window has. Each says what kind of data it is, and a forecast is called experimental in all of them.
+    static func underGlass(_ look: Style, _ species: Species, isForecast: Bool) -> [String] {
+        let data = species.isModel ? "Model: NASA GEOS-FP" : "Satellite estimate: NASA IMERG", lights = look.showsLights ? ["Black Marble"] : []
+        let head = isForecast ? ["Forecast, experimental"] : []
+        let all = [head + parts(look, species), head + [data + (species.isModel ? "" : ", GIBS")] + lights + ["Natural Earth"], head + [data] + lights, head + [data],
+                   [isForecast ? "Experimental forecast: " + (species.isModel ? "GEOS-FP" : "IMERG") : data]].map { $0.joined(separator: separator) }
+        return all.enumerated().filter { $0.offset == 0 || $0.element != all[$0.offset - 1] }.map(\.element)
+    }
     /// The data, then the map.
     private static func parts(_ look: Style, _ species: Species) -> [String] { [species.credit.short, LabelsLayer.earthCredit(look).replacing(". ", with: separator)] }
     private static let separator = " · "

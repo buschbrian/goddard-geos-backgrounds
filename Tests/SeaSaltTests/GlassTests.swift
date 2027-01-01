@@ -122,12 +122,22 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
         for globe in Globe.allCases {
             let look = Style(theme: theme, globe: globe), line = TextLine(size: 11, scale: 2, theme: theme)
             for species in Species.allCases {
-                for words in [CreditLine.words(look, species), CreditLine.fewWords(look, species)] {
-                    #expect(words.contains("NASA") && words.contains("Black Marble") == look.showsLights)
-                    #expect(words.contains("GEOS-FP") == species.isModel && words.contains("IMERG") == !species.isModel)
+                for isForecast in [false, true] where species.hasForecast || !isForecast {
+                    let all = CreditLine.underGlass(look, species, isForecast: isForecast), what = "\(theme) \(globe) \(species) \(isForecast): \(all)"
+                    #expect(all[0] == (isForecast ? "Forecast, experimental · " : "") + CreditLine.words(look, species), "\(what)")
+                    for words in all {
+                        // No width leaves a bare name: each says what kind of data it is, and a forecast is always called experimental.
+                        #expect(words.contains(species.isModel ? (isForecast ? "orecast" : "Model: ") : "Satellite estimate: "), "\(what)")
+                        #expect(words.lowercased().contains("experimental") == isForecast, "\(what)")
+                        #expect(words.contains("GEOS-FP") == species.isModel && words.contains("IMERG") == !species.isModel, "\(what)")
+                        #expect(!words.contains("Black Marble") || look.showsLights, "\(what)")
+                    }
+                    // With room for them, the lights and the map are credited too.
+                    for words in all.prefix(2) { #expect(words.contains("NASA") && words.contains("Black Marble") == look.showsLights && words.contains("Natural Earth"), "\(what)") }
+                    #expect(zip(all, all.dropFirst()).allSatisfy { line.width(of: $0) > line.width(of: $1) }, "\(what)")
+                    // The smallest window that gets the glass has room for the fewest words.
+                    #expect(line.width(of: all[all.count - 1]) < 380 / 2, "\(what)")
                 }
-                // The smallest window that gets the glass has room for the few words.
-                #expect(line.width(of: CreditLine.fewWords(look, species)) < 380 / 2)
             }
         }
     }

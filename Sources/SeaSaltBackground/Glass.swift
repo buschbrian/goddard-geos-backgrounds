@@ -61,7 +61,9 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     private var prepared: Style?
     /// The credit, and what it was last written for.
     private(set) var credit: TextLine?
-    private var credited: (look: Style, species: Species, size: CGSize, scale: CGFloat)?
+    private var credited: (look: Style, species: Species, isForecast: Bool, size: CGSize, scale: CGFloat)?
+    /// Whether the field last drawn was a forecast, which the credit then says.
+    private var isForecast = false
 
     init(engine: Engine, painter: Painter) {
         (self.engine, self.painter) = (engine, painter)
@@ -155,13 +157,13 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         CATransaction.commit()
     }
 
-    /// In the middle of the status bar, where that program keeps no words of its own. A third of the width is free there.
+    /// In the middle of the status bar, where that program keeps no words of its own. A third of the width is free there, and the most words that fit it are said.
     private func sayCredit(_ look: Style, _ species: Species) {
         let size = window.frame.size, scale = window.backingScaleFactor
-        if let credited, credited == (look, species, size, scale) { return }
-        credited = (look, species, size, scale)
-        let line = TextLine(size: 11, alpha: TextLine.quiet, scale: scale, theme: look.theme), words = CreditLine.words(look, species)
-        line.say(line.width(of: words) < size.width / 3 ? words : CreditLine.fewWords(look, species))
+        if let credited, credited == (look, species, isForecast, size, scale) { return }
+        credited = (look, species, isForecast, size, scale)
+        let line = TextLine(size: 11, alpha: TextLine.quiet, scale: scale, theme: look.theme), all = CreditLine.underGlass(look, species, isForecast: isForecast)
+        line.say(all.first { line.width(of: $0) < size.width / 3 } ?? all[all.count - 1])
         line.put(x: size.width / 2, baseline: 7, edge: .center)
         credit?.removeFromSuperlayer()
         view.layer?.addSublayer(line)
@@ -232,6 +234,10 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         guard let screen else { return }
         drawn = pane
         let moment = engine.advance(to: time)
+        if (moment.run != nil) != isForecast {
+            isForecast = moment.run != nil
+            if let credited { sayCredit(credited.look, moment.species) }
+        }
         painter.present(pane, moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: screen.layout, drawable: drawable)
     }
 }

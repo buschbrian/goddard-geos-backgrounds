@@ -734,9 +734,9 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
         for theme in [Theme.night, .day] {
             let look = Style(theme: theme, globe: globe)
             for species in Species.allCases {
-                let words = CreditLine.words(look, species), few = CreditLine.fewWords(look, species)
+                let words = CreditLine.words(look, species), glass = CreditLine.underGlass(look, species, isForecast: species.hasForecast)
                 #expect(words.components(separatedBy: " · ") == [species.credit.short] + (look.showsLights ? ["Lights: NASA Black Marble"] : []) + ["Map: Natural Earth"], "\(words)")
-                #expect(few.components(separatedBy: " · ").count == (look.showsLights ? 2 : 1) && !(words + few).contains(". "), "\(few)")
+                #expect(glass[0].components(separatedBy: " · ").count == (species.hasForecast ? 1 : 0) + (look.showsLights ? 3 : 2) && !(words + glass.joined()).contains(". "), "\(glass)")
             }
         }
     }
