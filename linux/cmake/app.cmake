@@ -25,3 +25,5 @@ foreach(name IN ITEMS omarchy desktop)
   add_test(NAME ${name} COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/${name}_test.sh $<TARGET_FILE:goddard-geos-backgrounds>)
   set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL ON)
 endforeach()
+# A still of an empty globe, which needs Vulkan but no desktop.
+add_test(NAME still COMMAND goddard-geos-backgrounds --snapshot still.png 640x400@1.5 0.5 no-fields)

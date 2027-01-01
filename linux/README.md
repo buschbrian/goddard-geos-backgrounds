@@ -1,0 +1,127 @@
+# Goddard GEOS Backgrounds for Linux
+
+The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from.
+
+It is made for [Omarchy](https://omarchy.org) 4 first. It should run on any desktop with the `wlr-layer-shell` protocol, such as Hyprland, sway, niri, river, Wayfire, labwc, COSMIC and KDE Plasma. **GNOME does not have that protocol, so it does not work there.** Nor does it on X11.
+
+**It has not yet run on a real Omarchy machine.** [What is tested](#what-is-tested) says what has been tried and where.
+
+## Install
+
+On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBUILD). In an empty folder:
+
+    curl -LO https://raw.githubusercontent.com/buschbrian/goddard-geos-backgrounds/main/linux/packaging/PKGBUILD
+    makepkg -si
+
+Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, CMake, Ninja and a C++20 compiler:
+
+    cmake -G Ninja -S linux -B linux/build
+    cmake --build linux/build
+    sudo cmake --install linux/build
+
+The words are set in Inter if it is installed (`inter-font` on Arch), or else in the system's sans-serif.
+
+## On Omarchy
+
+    goddard-geos-backgrounds omarchy on
+
+This turns on a small Omarchy plugin and adds a menu under Appearance, Background, Goddard GEOS. The plugin starts the globe and hides Omarchy's own background only while the globe is on screen. If the globe quits or crashes, or you turn the plugin off, your background comes back. Choosing a theme works as before.
+
+The menu entries go into `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between two marked lines. The rest of that file is not changed, and if it cannot be read as a menu it is left alone.
+
+    goddard-geos-backgrounds omarchy off
+
+takes all of it out again. Do that before you remove the package.
+
+The plugin comes with the package, linked into `~/.config/omarchy/plugins`, so it always matches the program. It is updated with the package and not by `omarchy plugin update`.
+
+A theme with a video background may cover the globe.
+
+## On other desktops
+
+Where the desktop starts `graphical-session.target`:
+
+    systemctl --user enable --now goddard-geos-backgrounds
+
+Otherwise start `goddard-geos-backgrounds` from the desktop's own startup file, such as `exec goddard-geos-backgrounds` in sway's. Stop any other wallpaper program first, because two on the same layer cover each other.
+
+Hyprland and sway tell the program how much room bars take. On other desktops, tell it yourself, in logical pixels for the top, right, bottom and left: `goddard-geos-backgrounds margins 30 0 0 0`.
+
+## Control it
+
+The same program gives commands to the running copy. `goddard-geos-backgrounds help` lists them all.
+
+| Command | |
+|---|---|
+| `layer dust` | salt, dust, together, carbon, sulfate-nitrate, all-aerosols, vapor, rain or turns |
+| `next`, `layers` | the next layer already downloaded, and what each layer has |
+| `forecast on` | NASA's 5-day forecast, experimental and for research |
+| `theme day`, `colors neon`, `globe outlines`, `from north` | the look |
+| `places`, `borders`, `events`, `panels` | each takes `on`, `off` or `toggle` |
+| `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back |
+| `city add "Salt Lake City" 40.76 -111.89` | a city of your own, also `city remove NAME` and `city list` |
+| `pause`, `resume`, `speed slow`, `turn off` | the motion |
+| `check`, `remove dust` | look for new data now, and delete a layer that is not in use |
+| `status`, `status --json` | what is on screen |
+| `quit` | |
+
+In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
+
+Cities are added by their coordinates only. Names are not sent to any service.
+
+Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
+
+To draw a still without a desktop, which needs Vulkan, if only in software:
+
+    goddard-geos-backgrounds --snapshot out.png 1920x1080@2 0.5
+
+The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still).
+
+## Downloads and space
+
+- **A layer** is about 800 MB to download the first time and 400 MB on disk. Sulfate and nitrate is 1.6 GB to download, and carbon 2.4 GB. Nothing is downloaded before you choose the layer. Sea salt is chosen at the start, and `turns` loads them all, about 8 GB.
+- **After that** it is about 27 MB a day for most layers, and about 130 MB a day more for a forecast.
+- It waits on a network that NetworkManager marks as metered, and when less than 1 GB would stay free.
+- The data is in `~/.local/share/goddard-geos-backgrounds`.
+
+## Power
+
+It draws 60 frames a second, and every frame of a 120 Hz or faster screen on power. On battery it keeps to 60, or to every frame after `full-rate on`. The power-saver profile gets 30 or 15, and the slowest speed 30.
+
+It draws nothing while paused or while nobody can see it. On Hyprland that is when windows cover nearly all of the room between the bars. Other desktops tell it themselves, usually when one opaque window covers the screen.
+
+It needs a GPU with Vulkan or OpenGL. In software it works, but takes several processor cores.
+
+## What is tested
+
+In containers, with software drawing and no GPU:
+
+- The program under a headless sway: size at scale 1 and 1.5, two outputs at once, outputs added and removed, no clicks or keys taken, every kind of command, one copy only, and no processor time while paused or covered.
+- Stills, compared by eye with the Mac app's.
+- The Omarchy plugin in a real Quickshell, with a stand-in for `omarchy-shell`. Omarchy's own plugin checks and menu reader accept it.
+
+Not tested yet:
+
+- A real Omarchy machine: the plugin inside Omarchy's shell, the menu on screen, theme changes, and themes with video.
+- Real Hyprland. What it says about bars and windows was tested with saved answers only.
+- Real GPUs, screens faster than 60 Hz, battery and power profiles, sleep and wake, and the systemd unit.
+- KDE Plasma, niri, COSMIC and the others named above.
+
+Reports of what works and what does not are welcome.
+
+## Build and test
+
+`ctest --test-dir linux/build --output-on-failure` runs the tests. None of them ask NASA's server. The desktop tests need sway, grim, jq and foot, and the plugin's needs Quickshell. They are skipped where those are missing. `PICTURES=folder` keeps the pictures.
+
+| Part | Where |
+|---|---|
+| Decoding, colors, motion and statistics, shared with the Mac app | `../Sources/SaltCore` |
+| Fields, downloads and loop timing | `src/Engine.cpp`, `Updater.cpp`, `Track.cpp`, `NASAFeed.cpp` |
+| Globe | `src/Globe*`, `shaders` |
+| Panels and names | `src/Panels*`, `src/Places*` |
+| Windows, commands and settings | `src/App.cpp`, `Wallpaper.cpp`, `Control.cpp`, `Desktop.cpp`, `Settings.cpp` |
+| Omarchy plugin | `omarchy` |
+
+## Credit and license
+
+As in [the main README](../README.md#credit-and-license) and [NOTICE](../NOTICE). The code is under the [MIT License](../LICENSE), which does not cover NASA's data and images. This project is not made or endorsed by NASA or Omarchy.
