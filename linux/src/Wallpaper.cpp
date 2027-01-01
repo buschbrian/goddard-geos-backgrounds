@@ -1,0 +1,112 @@
+#include "Wallpaper.h"
+#include "GlobeItem.h"
+#include "Layout.h"
+#include "PanelsItem.h"
+#include "PlacesItem.h"
+#include "ScreenState.h"
+#include "Settings.h"
+#include <LayerShellQt/Window>
+#include <chrono>
+
+static double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+Wallpaper::Wallpaper(QScreen *screen, Engine &engine, QObject *parent)
+    : QObject(parent), engine(engine), globe(new GlobeItem(window.contentItem())), places(new PlacesItem(window.contentItem())), panels(new PanelsItem(window.contentItem())) {
+    window.setScreen(screen);
+    window.setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
+    window.setTitle("Goddard GEOS Backgrounds");
+    window.resize(screen->size());
+    using Shell = LayerShellQt::Window;
+    Shell *shell = Shell::get(&window);
+    shell->setScope("goddard-geos-backgrounds");
+    shell->setLayer(Shell::LayerBackground);
+    shell->setAnchors({Shell::AnchorTop, Shell::AnchorBottom, Shell::AnchorLeft, Shell::AnchorRight});
+    shell->setExclusiveZone(-1);
+    shell->setKeyboardInteractivity(Shell::KeyboardInteractivityNone);
+    shell->setScreen(screen);
+
+    next.setSingleShot(true);
+    next.setTimerType(Qt::PreciseTimer);
+    connect(&next, &QTimer::timeout, this, &Wallpaper::draw);
+    connect(&window, &QQuickWindow::frameSwapped, this, &Wallpaper::follow, Qt::QueuedConnection);
+    window.installEventFilter(this);
+}
+
+Wallpaper::~Wallpaper() = default;
+
+double Wallpaper::framesPerSecond(double screen, bool slow, bool saving, bool lowPower) {
+    if (lowPower) return slow ? 15 : 30;
+    if (slow) return 30;
+    return screen >= 119 && !saving ? screen : 60;
+}
+
+double Wallpaper::refresh() const { return window.screen() && window.screen()->refreshRate() > 1 ? window.screen()->refreshRate() : 60; }
+
+void Wallpaper::setFrameRate(bool saving, bool lowPower) { rate = framesPerSecond(refresh(), engine.secondsPerDay > 20, saving, lowPower); }
+
+void Wallpaper::setFacts(const ScreenFacts &facts) {
+    if (facts == now) return;
+    now = facts;
+    wake();
+}
+
+void Wallpaper::apply(const Settings &settings, const Look &chosen) {
+    look = chosen;
+    showsBorders = settings.showBorders;
+    showsPlaces = settings.showPlaces;
+    showsPanels = settings.showPanels;
+    window.setColor(look.pageColor());
+    if (!window.isVisible()) window.show();
+    wake();
+}
+
+void Wallpaper::setEvents(std::optional<std::vector<NaturalEvent>> events) {
+    places->setEvents(std::move(events));
+    wake();
+}
+
+bool Wallpaper::isRunning() const { return !engine.paused && !now.isCovered && window.isExposed(); }
+
+void Wallpaper::wake() { if (!next.isActive()) next.start(0); }
+
+bool Wallpaper::eventFilter(QObject *, QEvent *event) {
+    // A compositor that stops its frame callbacks is told to Qt as not exposed, and exposed again when they return.
+    if (event->type() == QEvent::Expose || event->type() == QEvent::Resize || event->type() == QEvent::DevicePixelRatioChange) wake();
+    return false;
+}
+
+void Wallpaper::draw() {
+    if (!window.isExposed() || window.width() <= 0) return;
+    // Callbacks come a little early or late, so the motion follows the screen's own clock as long as it keeps up with the real one.
+    const double real = seconds(), step = 1 / std::min(rate, refresh()), expected = frameTime + step;
+    frameTime = std::abs(real - expected) < step ? expected + (real - expected) * 0.1 : real;
+    last = real;
+
+    ScreenState state;
+    state.engine = &engine;
+    state.moment = engine.advance(frameTime);
+    state.look = look;
+    state.size = window.size();
+    state.free = QRectF(QPointF(), state.size).marginsRemoved(now.reserved.value_or(QMargins()));
+    state.scale = window.effectiveDevicePixelRatio();
+    const Layout layout(state.size, state.free);
+    state.center = layout.center;
+    state.radius = layout.radius;
+    state.showsBorders = showsBorders;
+    state.showsPlaces = showsPlaces;
+    state.showsPanels = showsPanels;
+    state.status = engine.status();
+    for (QQuickItem *item : {static_cast<QQuickItem *>(globe), static_cast<QQuickItem *>(places), static_cast<QQuickItem *>(panels)}) item->setSize(state.size);
+    globe->setState(state);
+    places->setState(state);
+    panels->setState(state);
+    // The next frame is asked for when this one has been shown.
+    if (isRunning()) window.update();
+}
+
+void Wallpaper::follow() {
+    if (!drawn++) emit shown();
+    if (!isRunning()) return;
+    const double wait = rate >= refresh() * 0.9 ? 0 : 1 / rate - 0.5 / refresh() - (seconds() - last);
+    next.start(std::max(0, int(wait * 1000)));
+}

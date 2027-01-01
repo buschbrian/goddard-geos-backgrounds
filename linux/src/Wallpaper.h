@@ -1,0 +1,63 @@
+#pragma once
+// One borderless surface per screen, on the background layer and below every window. It takes no clicks and no keys.
+#include "Desktop.h"
+#include "Engine.h"
+#include "Events.h"
+#include "Look.h"
+#include <QQuickWindow>
+#include <QTimer>
+
+class GlobeItem;
+class PanelsItem;
+class PlacesItem;
+struct Settings;
+
+class Wallpaper : public QObject {
+    Q_OBJECT
+public:
+    Wallpaper(QScreen *, Engine &, QObject *parent = nullptr);
+    ~Wallpaper() override;
+
+    /// Every frame a fast screen can show. The slowest speed looks the same with fewer.
+    static double framesPerSecond(double screen, bool slow, bool saving, bool lowPower);
+    /// Saving holds a fast screen to about 60.
+    void setFrameRate(bool saving, bool lowPower);
+    void setFacts(const ScreenFacts &);
+    void apply(const Settings &, const Look &);
+    /// Nothing hides them.
+    void setEvents(std::optional<std::vector<NaturalEvent>>);
+
+    /// One picture now, and the next ones if nothing stands in the way.
+    void wake();
+
+    bool isRunning() const;
+    QScreen *screen() const { return window.screen(); }
+    const ScreenFacts &facts() const { return now; }
+    QSize size() const { return window.size(); }
+    double scale() const { return window.effectiveDevicePixelRatio(); }
+    double frameRate() const { return rate; }
+    quint64 frames() const { return drawn; }
+
+signals:
+    void shown();
+
+protected:
+    bool eventFilter(QObject *, QEvent *) override;
+
+private:
+    void draw();
+    void follow();
+    double refresh() const;
+
+    Engine &engine;
+    QQuickWindow window;
+    GlobeItem *globe;
+    PlacesItem *places;
+    PanelsItem *panels;
+    QTimer next;
+    ScreenFacts now;
+    Look look;
+    bool showsBorders = true, showsPlaces = true, showsPanels = true;
+    double rate = 60, last = 0, frameTime = 0;
+    quint64 drawn = 0;
+};

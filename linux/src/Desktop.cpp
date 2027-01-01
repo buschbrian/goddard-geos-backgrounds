@@ -1,0 +1,123 @@
+#include "Desktop.h"
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegion>
+#include <QStandardPaths>
+#include <QtEndian>
+
+static QRect box(const QJsonObject &r) { return {r["x"].toInt(), r["y"].toInt(), r["width"].toInt(), r["height"].toInt()}; }
+
+DesktopFacts hyprlandFacts(const QByteArray &monitors, const QByteArray &clients) {
+    constexpr int gap = 16;
+    DesktopFacts all;
+    const QJsonArray windows = QJsonDocument::fromJson(clients).array();
+    for (const auto &value : QJsonDocument::fromJson(monitors).array()) {
+        const QJsonObject monitor = value.toObject();
+        const double scale = std::max(monitor["scale"].toDouble(1), 0.1);
+        QSize size(qRound(monitor["width"].toInt() / scale), qRound(monitor["height"].toInt() / scale));
+        if (monitor["transform"].toInt() % 2) size.transpose();
+        const QJsonArray r = monitor["reserved"].toArray();
+        const QMargins reserved(r[0].toInt(), r[1].toInt(), r[2].toInt(), r[3].toInt());
+        const QRect free = QRect(QPoint(monitor["x"].toInt(), monitor["y"].toInt()), size) - reserved;
+        const int shown = monitor["activeWorkspace"]["id"].toInt(), special = monitor["specialWorkspace"]["id"].toInt();
+        QRegion open(free);
+        for (const auto &one : windows) {
+            const QJsonObject window = one.toObject();
+            const int workspace = window["workspace"]["id"].toInt();
+            if (!window["mapped"].toBool(true) || window["hidden"].toBool() || workspace == 0 || (workspace != shown && workspace != special)) continue;
+            const QJsonArray at = window["at"].toArray(), extent = window["size"].toArray();
+            open -= QRect(at[0].toInt(), at[1].toInt(), extent[0].toInt(), extent[1].toInt()) + QMargins(gap, gap, gap, gap);
+        }
+        qint64 left = 0;
+        for (const QRect &part : open) left += qint64(part.width()) * part.height();
+        all[monitor["name"].toString()] = {reserved, left * 100 <= qint64(free.width()) * free.height()};
+    }
+    return all;
+}
+
+DesktopFacts swayFacts(const QByteArray &outputs, const QByteArray &workspaces) {
+    DesktopFacts all;
+    QHash<QString, QRect> screens;
+    for (const auto &output : QJsonDocument::fromJson(outputs).array()) screens[output["name"].toString()] = box(output["rect"].toObject());
+    for (const auto &workspace : QJsonDocument::fromJson(workspaces).array()) {
+        const QString name = workspace["output"].toString();
+        if (!workspace["visible"].toBool() || !screens.contains(name)) continue;
+        const QRect screen = screens[name], free = box(workspace["rect"].toObject());
+        all[name].reserved = QMargins(free.left() - screen.left(), free.top() - screen.top(), screen.right() - free.right(), screen.bottom() - free.bottom());
+    }
+    return all;
+}
+
+/// One question, one answer. Both compositors reply within a millisecond or so.
+static QByteArray hyprland(const QString &path, const QByteArray &question) {
+    QLocalSocket socket;
+    socket.connectToServer(path);
+    if (!socket.waitForConnected(200)) return {};
+    socket.write(question);
+    while (socket.waitForReadyRead(200)) {}
+    return socket.readAll();
+}
+
+static QByteArray swayMessage(quint32 type, const QByteArray &text = {}) {
+    const quint32 head[]{quint32(text.size()), type};
+    return "i3-ipc" + QByteArray(reinterpret_cast<const char *>(head), 8) + text;
+}
+
+static QByteArray sway(const QString &path, quint32 type) {
+    QLocalSocket socket;
+    socket.connectToServer(path);
+    if (!socket.waitForConnected(200)) return {};
+    socket.write(swayMessage(type));
+    QByteArray reply;
+    while (reply.size() < 14 || reply.size() < 14 + qFromUnaligned<quint32>(reply.constData() + 6)) {
+        if (!socket.waitForReadyRead(200)) return {};
+        reply += socket.readAll();
+    }
+    return reply.mid(14);
+}
+
+Desktop::Desktop(QObject *parent) : QObject(parent) {
+    soon.setSingleShot(true);
+    connect(&soon, &QTimer::timeout, this, &Desktop::ask);
+    connect(&events, &QLocalSocket::connected, this, [this] {
+        if (kind == Kind::Sway) events.write(swayMessage(2, R"(["workspace","output","window"])"));
+        ask();
+    });
+    connect(&events, &QLocalSocket::readyRead, this, [this] {
+        const QByteArray news = events.readAll();
+        // Titles and focus come often and change nothing here.
+        static const QByteArrayList idle{"activewindow", "activewindowv2", "windowtitle", "windowtitlev2", "activelayout", "submap", "urgent", "bell"};
+        if (kind == Kind::Hyprland) {
+            const auto lines = news.split('\n');
+            if (std::ranges::all_of(lines, [](const QByteArray &line) { return line.isEmpty() || idle.contains(line.first(std::max<qsizetype>(line.indexOf(">>"), 0))); })) return;
+        }
+        // Once a window or bar has settled.
+        if (!soon.isActive()) soon.start(150);
+    });
+    connect(&events, &QLocalSocket::disconnected, this, [this] { QTimer::singleShot(2000, this, &Desktop::listen); });
+
+    const QString signature = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"), swaySocket = qEnvironmentVariable("SWAYSOCK");
+    if (!signature.isEmpty()) {
+        kind = Kind::Hyprland;
+        commands = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/hypr/" + signature + "/.socket.sock";
+    } else if (!swaySocket.isEmpty()) {
+        kind = Kind::Sway;
+        commands = swaySocket;
+    }
+    listen();
+}
+
+void Desktop::listen() {
+    if (kind == Kind::Unknown) return;
+    events.connectToServer(kind == Kind::Hyprland ? QFileInfo(commands).path() + "/.socket2.sock" : commands);
+}
+
+void Desktop::ask() {
+    const DesktopFacts next = kind == Kind::Hyprland ? hyprlandFacts(hyprland(commands, "j/monitors"), hyprland(commands, "j/clients"))
+                                                     : swayFacts(sway(commands, 3), sway(commands, 1));
+    if (next == now) return;
+    now = next;
+    emit changed();
+}

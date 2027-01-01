@@ -1,0 +1,269 @@
+// The program's own parts: settings, commands, the socket, what the desktop tells, and the words about downloads.
+#include "App.h"
+#include "FieldStore.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest>
+
+static const ModelStep newest = *ModelStep::at(QDateTime::fromString("2026-12-31T13:30:00Z", Qt::ISODate));
+
+class AppTest : public QObject {
+    Q_OBJECT
+    QTemporaryDir home;
+
+    /// This many of the 240 fields. The files are empty but have the right size.
+    static void fill(Species s, int count) {
+        QDir().mkpath(FieldStore::defaultFolder(s));
+        const ModelStep last{newest.index, species::timeOffset(s)};
+        for (int i = 0; i < count; i++) {
+            QFile file(FieldStore::defaultFolder(s) + "/" + last.advanced(-i).fileName());
+            QVERIFY(file.open(QFile::WriteOnly) && file.resize(FieldStore::fileSize));
+        }
+    }
+    static QJsonArray windows(std::initializer_list<QRect> all, int workspace = 1) {
+        QJsonArray list;
+        for (const QRect &r : all) list << QJsonObject{{"mapped", true}, {"hidden", false}, {"at", QJsonArray{r.x(), r.y()}}, {"size", QJsonArray{r.width(), r.height()}}, {"workspace", QJsonObject{{"id", workspace}}}};
+        return list;
+    }
+    static QByteArray bytes(const QJsonArray &a) { return QJsonDocument(a).toJson(); }
+
+private slots:
+    void initTestCase() {
+        for (const char *name : {"CONFIG_HOME", "DATA_HOME", "RUNTIME_DIR"}) {
+            const QString folder = home.filePath(name);
+            QDir().mkpath(folder);
+            QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            qputenv(("XDG_" + QByteArray(name)).constData(), folder.toUtf8());
+        }
+        for (const char *name : {"HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"}) qunsetenv(name);
+    }
+
+    void settingsAreKept() {
+        const QString file = home.filePath("kept.conf");
+        {
+            Settings s(file);
+            QVERIFY(s.show == Show::Salt && s.secondsPerDay == 8 && s.showBorders && !s.showEvents && !s.turnsGlobe && !s.margins);
+            s.show = Show::SulfateNitrate;
+            s.theme = ThemeChoice::Match;
+            s.colors = Palette::ByLayer;
+            s.from = Tilt::Antarctic;
+            s.turnsGlobe = false;
+            s.margins = QMargins(4, 1, 2, 3);
+            s.save();
+        }
+        Settings s(file);
+        QVERIFY(s.show == Show::SulfateNitrate && s.theme == ThemeChoice::Match && s.from == Tilt::Antarctic && s.turnsGlobe == false && s.margins == QMargins(4, 1, 2, 3));
+        QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
+    }
+
+    void aBrokenSettingFallsBack() {
+        const QString path = home.filePath("broken.conf");
+        QFile file(path);
+        QVERIFY(file.open(QFile::WriteOnly));
+        file.write("[General]\nshow=cheese\ntheme=\nsecondsPerDay=-3\nmargins=1 2\n");
+        file.close();
+        Settings s(path);
+        QVERIFY(s.show == Show::Salt && s.theme == ThemeChoice::Night && s.secondsPerDay == 8 && !s.margins);
+    }
+
+    void framesFollowTheMac() {
+        QCOMPARE(Wallpaper::framesPerSecond(144, false, false, false), 144);
+        QCOMPARE(Wallpaper::framesPerSecond(119.88, false, false, false), 119.88);
+        QCOMPARE(Wallpaper::framesPerSecond(144, false, true, false), 60);
+        QCOMPARE(Wallpaper::framesPerSecond(75, false, false, false), 60);
+        QCOMPARE(Wallpaper::framesPerSecond(144, true, false, false), 30);
+        QCOMPARE(Wallpaper::framesPerSecond(144, false, false, true), 30);
+        QCOMPARE(Wallpaper::framesPerSecond(60, true, true, true), 15);
+    }
+
+    void hyprlandTellsWhatIsCovered() {
+        // A 2880x1800 screen at 1.5 is 1920x1200, with a 26 pixel bar, to the right of a turned 1080p one.
+        const QJsonArray monitors{
+            QJsonObject{{"name", "eDP-1"}, {"x", 1080}, {"y", 0}, {"width", 2880}, {"height", 1800}, {"scale", 1.5}, {"transform", 0}, {"reserved", QJsonArray{0, 26, 0, 0}},
+                        {"activeWorkspace", QJsonObject{{"id", 1}}}, {"specialWorkspace", QJsonObject{{"id", 0}}}},
+            QJsonObject{{"name", "DP-2"}, {"x", 0}, {"y", 0}, {"width", 1920}, {"height", 1080}, {"scale", 1}, {"transform", 1}, {"reserved", QJsonArray{0, 0, 0, 40}},
+                        {"activeWorkspace", QJsonObject{{"id", 2}}}, {"specialWorkspace", QJsonObject{{"id", -99}}}}};
+        const auto facts = [&](const QJsonArray &w) { return hyprlandFacts(bytes(monitors), bytes(w)); };
+        QVERIFY(!facts({})["eDP-1"].isCovered);
+        QCOMPARE(facts({})["eDP-1"].reserved, QMargins(0, 26, 0, 0));
+        QCOMPARE(facts({})["DP-2"].reserved, QMargins(0, 0, 0, 40));
+        // Two tiles with Omarchy's gaps.
+        const auto tiles = windows({{1092, 38, 941, 1150}, {2047, 38, 941, 1150}});
+        QVERIFY(facts(tiles)["eDP-1"].isCovered && !facts(tiles)["DP-2"].isCovered);
+        QVERIFY(!facts(windows({{1092, 38, 941, 1150}}))["eDP-1"].isCovered);
+        // The same tiles on a workspace that is not shown, and hidden ones.
+        QVERIFY(!facts(windows({{1092, 38, 1896, 1150}}, 7))["eDP-1"].isCovered);
+        QJsonArray hidden = windows({{1092, 38, 1896, 1150}});
+        QJsonObject one = hidden[0].toObject();
+        one["hidden"] = true;
+        QVERIFY(!facts({one})["eDP-1"].isCovered);
+        // A turned screen is 1080 wide and 1920 tall, here under a special workspace.
+        QVERIFY(facts(windows({{12, 12, 1056, 1856}}, -99))["DP-2"].isCovered);
+        QVERIFY(hyprlandFacts("nonsense", "").isEmpty());
+    }
+
+    void swayTellsTheFreeArea() {
+        const auto facts = swayFacts(R"([{"name":"HEADLESS-1","rect":{"x":100,"y":0,"width":1800,"height":1000}}])",
+                                     R"([{"output":"HEADLESS-1","visible":false,"rect":{"x":0,"y":0,"width":1,"height":1}},{"output":"HEADLESS-1","visible":true,"rect":{"x":100,"y":30,"width":1800,"height":920}}])");
+        QCOMPARE(facts["HEADLESS-1"].reserved, QMargins(0, 30, 0, 50));
+        QVERIFY(!facts["HEADLESS-1"].isCovered);
+    }
+
+    void hyprlandEventsAreHeard() {
+        QDir().mkpath(home.filePath("RUNTIME_DIR/hypr/test"));
+        QLocalServer commands, events;
+        bool isFull = false;
+        connect(&commands, &QLocalServer::newConnection, [&] {
+            QLocalSocket *socket = commands.nextPendingConnection();
+            connect(socket, &QLocalSocket::readyRead, socket, [&, socket] {
+                socket->write(socket->readAll() == "j/monitors" ? QByteArray(R"([{"name":"DP-1","x":0,"y":0,"width":1000,"height":1000,"scale":1,"reserved":[0,10,0,0],"activeWorkspace":{"id":1}}])")
+                                                                : isFull ? bytes(windows({{0, 0, 1000, 1000}})) : "[]");
+                socket->disconnectFromServer();
+            });
+        });
+        QVERIFY(commands.listen(home.filePath("RUNTIME_DIR/hypr/test/.socket.sock")) && events.listen(home.filePath("RUNTIME_DIR/hypr/test/.socket2.sock")));
+        qputenv("HYPRLAND_INSTANCE_SIGNATURE", "test");
+        // Its questions wait for an answer, so the compositor here needs a thread of its own.
+        QThread thread;
+        commands.moveToThread(&thread);
+        Desktop *desktop = nullptr;
+        desktop = new Desktop(this);
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        thread.start();
+        QTRY_COMPARE(desktop->facts("DP-1").reserved, QMargins(0, 10, 0, 0));
+        QVERIFY(!desktop->facts("DP-1").isCovered);
+        QLocalSocket *told = events.nextPendingConnection();
+        QVERIFY(told);
+        QSignalSpy changed(desktop, &Desktop::changed);
+        isFull = true;
+        told->write("activewindow>>kitty,nvim\n");
+        QTest::qWait(300);
+        QCOMPARE(changed.count(), 0);
+        told->write("openwindow>>80,1,kitty,kitty\nfullscreen>>1\n");
+        QTRY_VERIFY(desktop->facts("DP-1").isCovered);
+        delete desktop;
+        QMetaObject::invokeMethod(&commands, [&] { commands.close(); commands.moveToThread(qApp->thread()); }, Qt::BlockingQueuedConnection);
+        thread.quit();
+        thread.wait();
+    }
+
+    void sizesFollowFromTheData() {
+        QCOMPARE(LayerState::downloadBytes(Species::Salt), 240LL * (721 * 1152 * 4 + (721 + 1152) * 8));
+        QStringList sizes;
+        for (Species s : species::all()) sizes << LayerState::size(LayerState::downloadBytes(s));
+        QCOMPARE(sizes, QStringList({"800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB"}));
+        QVERIFY(LayerState::size(FieldStore::fileSize * 240) == "400 MB" && LayerState::size(3'300'000) == "5 MB" && LayerState::size(10) == "1 MB");
+    }
+
+    void commandsAreObeyed() {
+        fill(Species::Salt, 240);
+        fill(Species::Vapor, 240);
+        fill(Species::Dust, 60);
+        fill(Species::Rain, 237);
+        App app;
+        const auto run = [&](const QString &line) { return app.run(line.split(' ', Qt::SkipEmptyParts)); };
+        const auto now = [&](const char *key) { return QJsonDocument::fromJson(run("status --json").text.toUtf8())[key]; };
+        QCOMPARE(now("layer").toString(), "salt");
+        QCOMPARE(now("layers")["salt"]["state"].toString(), "Downloaded up to 31 Dec, 400 MB on disk");
+        QCOMPARE(now("layers")["dust"]["state"].toString(), "Partly downloaded, 60 of 240 fields, about 600 MB to go");
+        QCOMPARE(now("layers")["carbon"]["state"].toString(), "Not downloaded yet, about 2.4 GB");
+        QCOMPARE(now("layers")["together"]["state"].toString(), "Partly downloaded, 300 of 480 fields, about 600 MB to go");
+        QVERIFY(run("status").text.startsWith("Sea salt\n2 Dec to 31 Dec 2026 12:00"));
+
+        // Next passes what is not here.
+        QStringList seen;
+        for (int i = 0; i < 4; i++) { QVERIFY(run("next").ok); seen << now("layer").toString(); }
+        QCOMPARE(seen, QStringList({"vapor", "rain", "salt", "vapor"}));
+
+        QVERIFY(run("layer sulfate-nitrate").ok && now("layer") == "sulfate-nitrate");
+        QVERIFY(!run("layer cheese").ok && run("layer").text.contains("turns") && now("layer") == "sulfate-nitrate");
+        QVERIFY(run("theme day").ok && now("theme") == "day" && run("colors by-layer").ok && now("colors") == "byLayer" && run("colors neon").ok && run("globe dark").ok && run("from north").ok);
+        QVERIFY(now("colors") == "neon" && now("globe") == "dark" && now("from") == "north");
+        QVERIFY(run("speed fast").ok && now("secondsPerDay") == 2 && !run("speed 9").ok);
+        QVERIFY(run("places off").ok && run("borders off").ok && run("panels toggle").ok && run("forecast on").ok && !now("places").toBool() && !now("borders").toBool() && !now("panels").toBool() && now("forecast").toBool());
+        QVERIFY(!run("places maybe").ok && !run("places").ok);
+        QVERIFY(run("pause").ok && now("paused").toBool() && run("status").text.startsWith("Paused: ") && run("pause toggle").ok && !now("paused").toBool() && run("pause").ok && run("resume").ok && !now("paused").toBool());
+        QVERIFY(run("turn off").ok && !now("turnsGlobe").toBool() && run("turn auto").ok && now("turnsGlobe").toBool());
+        QVERIFY(run("margins 30 0 10 5").ok && !run("margins 30").ok && !run("margins a b c d").ok && run("margins auto").ok);
+        QVERIFY(run("first-day").ok && run("newest-day").ok && run("check").ok);
+        QVERIFY(!run("").ok && !run("dance").ok && run("dance").text.contains("first-day") && run("help").ok);
+
+        // The next start finds the same.
+        Settings again;
+        QVERIFY(again.show == Show::SulfateNitrate && again.theme == ThemeChoice::Day && again.secondsPerDay == 2 && !again.showPlaces && again.includeForecast);
+    }
+
+    void onlyWhatIsNotInUseIsRemoved() {
+        App app;
+        QVERIFY(app.run({"layer", "salt"}).ok);
+        QVERIFY(!app.run({"remove", "salt"}).ok && !app.run({"remove", "carbon"}).ok && !app.run({"remove"}).ok);
+        const Reply reply = app.run({"remove", "dust"});
+        QVERIFY2(reply.ok && reply.text.startsWith("Removed 100 MB") && reply.text.contains("about 800 MB"), qPrintable(reply.text));
+        QTRY_VERIFY(QDir(FieldStore::defaultFolder(Species::Dust)).isEmpty());
+        QCOMPARE(QDir(FieldStore::defaultFolder(Species::Salt)).count(), 242u);
+    }
+
+    /// Every entry of the Omarchy menu is a command that works, and its mark says so afterwards.
+    void theOmarchyMenuMatches() {
+        QFile file(SOURCE "/omarchy/menu.jsonc");
+        QVERIFY(file.open(QFile::ReadOnly));
+        const auto menu = QJsonDocument::fromJson("{" + file.readAll().trimmed().chopped(1) + "}").object();
+        QVERIFY(menu.size() > 40);
+        App app;
+        int actions = 0, marks = 0;
+        for (auto row = menu.begin(); row != menu.end(); ++row) {
+            QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));
+            QStringList words = row.value()["action"].toString().split(' ');
+            if (words.takeFirst() != "goddard-geos-backgrounds" || words == QStringList{"quit"}) continue;
+            if (words == QStringList{"next"}) QVERIFY(app.run({"layer", "salt"}).ok);
+            if (words.last() == "toggle" && words.first() != "pause") { words.last() = "off"; QVERIFY(app.run(words).ok); words.last() = "toggle"; }
+            QVERIFY2(app.run(words).ok, qPrintable(row.key()));
+            actions++;
+            const QString mark = row.value()["checked"].toString();
+            if (!mark.isEmpty()) QVERIFY2(QProcess::execute("bash", {"-c", mark}) == 0 && ++marks, qPrintable(row.key()));
+            if (words[0] == "layer") {
+                const auto show = show::named(words[1]);
+                QVERIFY(show);
+                QCOMPARE(row.value()["label"].toString().toLower(), show::name(*show).toLower());
+            }
+        }
+        QVERIFY(actions > 35 && marks > 30);
+    }
+
+    void oneCopyAnswers() {
+        const QString path = home.filePath("RUNTIME_DIR/test.sock");
+        int asked = 0;
+        auto answer = [&](const QStringList &words) { asked++; return Reply{words[0] == "yes", words.join('+')}; };
+        auto first = std::make_unique<Control>(answer, path);
+        QVERIFY(first->listen());
+        Control second(answer, path);
+        QVERIFY(!second.listen());
+
+        QLocalSocket socket, watcher;
+        const auto say = [&](const QByteArray &line) {
+            socket.connectToServer(path);
+            socket.write(line);
+            QTest::qWaitFor([&] { return socket.state() == QLocalSocket::UnconnectedState; });
+            return socket.readAll();
+        };
+        QCOMPARE(say("[\"yes\",\"a b\"]\n"), "0yes+a b");
+        QCOMPARE(say("[\"no\"]\n"), "1no");
+        QCOMPARE(say("rubbish\n"), "1Not a command");
+        QCOMPARE(asked, 2);
+        watcher.connectToServer(path);
+        watcher.write("[\"watch\"]\n");
+        QTest::qWait(50);
+        QCOMPARE(watcher.readAll(), "");
+        first->announceDrawing();
+        QTRY_COMPARE(watcher.readAll(), "drawing\n");
+        first.reset();
+        QTRY_COMPARE(watcher.state(), QLocalSocket::UnconnectedState);
+        QVERIFY(second.listen());
+    }
+};
+QTEST_MAIN(AppTest)
+#include "app_test.moc"

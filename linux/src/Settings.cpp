@@ -1,0 +1,76 @@
+#include "Settings.h"
+#include <QStandardPaths>
+
+namespace themeChoice {
+QString raw(ThemeChoice t) { return t == ThemeChoice::Match ? QStringLiteral("match") : look::raw(Theme(t)); }
+std::optional<ThemeChoice> named(const QString &word) { return chosen(Settings::themes(), raw, word); }
+}
+
+const std::vector<Settings::Speed> &Settings::speeds() {
+    static const std::vector<Speed> all{{"fast", "Fast, 2 seconds a day", 2}, {"normal", "Normal, 8 seconds a day", 8}, {"slow", "Slow, 40 seconds a day", 40}};
+    return all;
+}
+const std::vector<ThemeChoice> &Settings::themes() {
+    static const std::vector all{ThemeChoice::Night, ThemeChoice::Dusk, ThemeChoice::Day, ThemeChoice::Match};
+    return all;
+}
+const std::vector<Palette> &Settings::palettes() {
+    static const std::vector all{Palette::ByLayer, Palette::Neon, Palette::Aurora, Palette::Ember, Palette::Soft};
+    return all;
+}
+const std::vector<Globe> &Settings::globes() {
+    static const std::vector all{Globe::Lights, Globe::Dark, Globe::Outlines};
+    return all;
+}
+const std::vector<Tilt> &Settings::tilts() {
+    static const std::vector all{Tilt::Arctic, Tilt::North, Tilt::Equator, Tilt::South, Tilt::Antarctic};
+    return all;
+}
+
+QString Settings::defaultFile() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/goddard-geos-backgrounds/settings.conf";
+}
+
+Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
+    auto word = [&](const char *key) { return file.value(key).toString(); };
+    auto flag = [&](const char *key, bool standard) { return file.value(key, standard).toBool(); };
+    show = show::named(word("show")).value_or(show);
+    theme = themeChoice::named(word("theme")).value_or(theme);
+    colors = look::palette(word("colors")).value_or(colors);
+    globe = look::globe(word("globe")).value_or(globe);
+    from = look::tilt(word("from")).value_or(from);
+    if (double seconds = file.value("secondsPerDay").toDouble(); seconds > 0) secondsPerDay = std::max(seconds, 1.0);
+    showPlaces = flag("showPlaces", showPlaces);
+    showBorders = flag("showBorders", showBorders);
+    showPanels = flag("showPanels", showPanels);
+    showEvents = flag("showEvents", showEvents);
+    includeForecast = flag("includeForecast", includeForecast);
+    fullRateOnBattery = flag("fullRateOnBattery", fullRateOnBattery);
+    if (file.contains("turnsGlobe")) turnsGlobe = flag("turnsGlobe", true);
+    if (auto sides = word("margins").split(' ', Qt::SkipEmptyParts); sides.size() == 4)
+        margins = QMargins(sides[3].toInt(), sides[0].toInt(), sides[1].toInt(), sides[2].toInt());
+    save();
+}
+
+Look Settings::look(bool prefersLight) const {
+    return {theme == ThemeChoice::Match ? (prefersLight ? Theme::Day : Theme::Night) : Theme(theme), colors, globe, from};
+}
+
+void Settings::save() {
+    file.setValue("show", show::raw(show));
+    file.setValue("theme", themeChoice::raw(theme));
+    file.setValue("colors", look::raw(colors));
+    file.setValue("globe", look::raw(globe));
+    file.setValue("from", look::raw(from));
+    file.setValue("secondsPerDay", secondsPerDay);
+    file.setValue("showPlaces", showPlaces);
+    file.setValue("showBorders", showBorders);
+    file.setValue("showPanels", showPanels);
+    file.setValue("showEvents", showEvents);
+    file.setValue("includeForecast", includeForecast);
+    file.setValue("fullRateOnBattery", fullRateOnBattery);
+    if (turnsGlobe) file.setValue("turnsGlobe", *turnsGlobe); else file.remove("turnsGlobe");
+    if (margins) file.setValue("margins", QString("%1 %2 %3 %4").arg(margins->top()).arg(margins->right()).arg(margins->bottom()).arg(margins->left()));
+    else file.remove("margins");
+    file.sync();
+}

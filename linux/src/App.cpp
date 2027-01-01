@@ -1,0 +1,266 @@
+#include "App.h"
+#include "FieldStore.h"
+#include "LayerState.h"
+#include "Track.h"
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkInformation>
+#include <QStyleHints>
+#include <algorithm>
+
+const QString App::help = R"(goddard-geos-backgrounds                      start, if no copy runs
+goddard-geos-backgrounds COMMAND              tell the running copy
+
+  layer NAME        salt, dust, together, carbon, sulfate-nitrate, all-aerosols, vapor, rain, turns
+  next              the next layer that is already downloaded
+  layers            every layer, and how much of it is here
+  theme NAME        night, dusk, day, match
+  colors NAME       byLayer, neon, aurora, ember, soft
+  globe NAME        lights, dark, outlines
+  from NAME         arctic, north, equator, south, antarctic
+  places, borders, panels, events, forecast    on, off or toggle
+  pause             on, off or toggle. Alone it is on
+  resume
+  speed NAME        fast, normal, slow
+  turn              on, off or toggle the turn of the globe. auto follows the desktop's reduced motion
+  full-rate         on, off or toggle the smoothest motion on battery
+  first-day, newest-day
+  check             look for new data now
+  remove NAME       delete the downloaded data of a layer that is not in use
+  margins T R B L   room for bars, in logical pixels, where the desktop does not tell. auto asks the desktop
+  status [--json]
+  quit
+
+goddard-geos-backgrounds watch                say "drawing" and "gone" as the globe comes and goes
+goddard-geos-backgrounds omarchy on|off       the Omarchy plugin and its menu entries
+goddard-geos-backgrounds --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [options]
+goddard-geos-backgrounds --version)";
+
+static std::vector<std::shared_ptr<FieldStore>> stores() {
+    std::vector<std::shared_ptr<FieldStore>> all;
+    for (Species s : species::all()) all.push_back(std::make_shared<FieldStore>(s, FieldStore::defaultFolder(s)));
+    return all;
+}
+
+App::App() : control([this](const QStringList &words) { return run(words); }), engine(stores(), settings.show, settings.includeForecast), updater(engine) {}
+App::~App() = default;
+
+bool App::start() {
+    if (!control.listen()) return false;
+    engine.secondsPerDay = settings.secondsPerDay;
+    connect(&power, &Power::changed, this, &App::matchPower);
+    connect(&desktop, &Desktop::changed, this, &App::matchScreens);
+    connect(&events, &EventStore::changed, this, &App::showEvents);
+    connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &App::apply);
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *screen) {
+        std::erase_if(wallpapers, [&](auto &w) { return w->screen() == screen; });
+    });
+    for (Species s : engine.layers()) engine[s].prepareMotion(engine.phase());
+    showScreens();
+
+    connect(&updater, &Updater::changed, this, [this] { if (engine.paused) wake(); });
+    updater.start();
+    events.run(settings.showEvents);
+    // Wi-Fi needs a moment after waking.
+    connect(&power, &Power::woke, this, [this] { QTimer::singleShot(8000, this, [this] { updater.checkSoon(); }); });
+    if (QNetworkInformation::loadDefaultBackend())
+        connect(QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this, [this](auto reach) {
+            if (reach == QNetworkInformation::Reachability::Online) updater.checkSoon();
+        });
+    return true;
+}
+
+void App::showScreens() {
+    for (Species s : engine.layers()) if (engine[s].motions.isPreparing()) return QTimer::singleShot(20, this, &App::showScreens);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, &App::add);
+    for (QScreen *screen : qGuiApp->screens()) add(screen);
+}
+
+void App::add(QScreen *screen) {
+    // Without any output Qt has a screen with no name, to have one at all.
+    if (screen->name().isEmpty()) return;
+    auto &wallpaper = wallpapers.emplace_back(std::make_unique<Wallpaper>(screen, engine));
+    connect(wallpaper.get(), &Wallpaper::shown, this, [this] { control.announceDrawing(); });
+    matchPower();
+    matchScreens();
+    wallpaper->setEvents(settings.showEvents ? std::optional(events.events()) : std::nullopt);
+    apply();
+}
+
+void App::apply() {
+    const Look look = settings.look(qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Light);
+    for (auto &wallpaper : wallpapers) wallpaper->apply(settings, look);
+}
+
+void App::matchPower() {
+    engine.turnsGlobe = settings.turnsGlobe.value_or(!power.reducedMotion);
+    for (auto &wallpaper : wallpapers) wallpaper->setFrameRate(power.onBattery && !settings.fullRateOnBattery, power.savesPower);
+}
+
+void App::matchScreens() {
+    for (auto &wallpaper : wallpapers) {
+        ScreenFacts facts = desktop.facts(wallpaper->screen()->name());
+        if (settings.margins) facts.reserved = settings.margins;
+        wallpaper->setFacts(facts);
+    }
+}
+
+void App::showEvents() { for (auto &wallpaper : wallpapers) wallpaper->setEvents(settings.showEvents ? std::optional(events.events()) : std::nullopt); }
+void App::wake() { for (auto &wallpaper : wallpapers) wallpaper->wake(); }
+
+LayerState App::state(Show show) {
+    const auto loading = updater.loading();
+    return LayerState(engine, show, show == engine.show() || (loading && show::species(show) == std::vector{*loading}));
+}
+
+template <class T, class Raw> static QString list(const std::vector<T> &all, Raw raw) {
+    QStringList names;
+    for (T one : all) names << raw(one);
+    return names.join(", ");
+}
+
+Reply App::run(const QStringList &words) {
+    const QString command = words.value(0), value = words.value(1);
+    const auto refused = [&](const QString &why) { return Reply{false, command + ": " + why}; };
+    const auto done = [&](auto &&...changes) { (changes(), ...); settings.save(); wake(); return Reply{}; };
+    /// on, off or toggle.
+    const auto flip = [&](bool now) -> std::optional<bool> {
+        if (value == "on") return true;
+        if (value == "off") return false;
+        if (value == "toggle") return !now;
+        return {};
+    };
+    const auto choose = [&](Show show) {
+        return done([&] { settings.show = show; engine.setShow(show); updater.checkNow(); });
+    };
+
+    if (command == "layer") {
+        const auto show = chosen(show::all(), [](Show s) { return show::raw(s); }, value);
+        return show ? choose(*show) : refused(list(show::all(), [](Show s) { return show::raw(s); }));
+    }
+    if (command == "next") {
+        const auto show = nextShow(engine);
+        return show ? choose(*show) : refused("no other layer is downloaded");
+    }
+    if (command == "layers") {
+        QStringList lines;
+        for (Show show : show::all()) lines << QString("%1 %2 %3").arg(show == engine.show() ? "*" : " ", show::raw(show).leftJustified(16), state(show).words());
+        return {true, lines.join('\n')};
+    }
+    if (command == "theme") {
+        const auto theme = themeChoice::named(value);
+        return theme ? done([&] { settings.theme = *theme; apply(); }) : refused(list(Settings::themes(), themeChoice::raw));
+    }
+    if (command == "colors") {
+        const auto raw = [](Palette p) { return look::raw(p); };
+        const auto colors = chosen(Settings::palettes(), raw, value);
+        return colors ? done([&] { settings.colors = *colors; apply(); }) : refused(list(Settings::palettes(), raw));
+    }
+    if (command == "globe") {
+        const auto raw = [](Globe g) { return look::raw(g); };
+        const auto globe = chosen(Settings::globes(), raw, value);
+        return globe ? done([&] { settings.globe = *globe; apply(); }) : refused(list(Settings::globes(), raw));
+    }
+    if (command == "from") {
+        const auto raw = [](Tilt t) { return look::raw(t); };
+        const auto from = chosen(Settings::tilts(), raw, value);
+        return from ? done([&] { settings.from = *from; apply(); }) : refused(list(Settings::tilts(), raw));
+    }
+    for (auto [name, setting] : {std::pair{"places", &Settings::showPlaces}, {"borders", &Settings::showBorders}, {"panels", &Settings::showPanels},
+                                 {"events", &Settings::showEvents}, {"forecast", &Settings::includeForecast}, {"full-rate", &Settings::fullRateOnBattery}}) {
+        if (command != name) continue;
+        const auto on = flip(settings.*setting);
+        if (!on) return refused("on, off or toggle");
+        const bool isNew = settings.*setting != *on;
+        settings.*setting = *on;
+        if (setting == &Settings::showEvents) { events.run(*on); showEvents(); }
+        if (setting == &Settings::includeForecast && isNew) { engine.setIncludesForecast(*on); updater.checkNow(); }
+        return done([&] { matchPower(); }, [&] { apply(); });
+    }
+    if (command == "pause" || command == "resume") {
+        const auto on = command == "resume" ? false : value.isEmpty() ? true : flip(engine.paused);
+        if (!on) return refused("on, off or toggle");
+        engine.paused = *on;
+        wake();
+        return {};
+    }
+    if (command == "speed") {
+        for (const auto &speed : Settings::speeds()) if (speed.raw == value) return done([&] { settings.secondsPerDay = engine.secondsPerDay = speed.seconds; matchPower(); });
+        return refused("fast, normal, slow");
+    }
+    if (command == "turn") {
+        const auto on = flip(engine.turnsGlobe);
+        if (!on && value != "auto") return refused("on, off, toggle or auto");
+        // Back to the usual, it follows the desktop's reduced motion again.
+        return done([&] { settings.turnsGlobe = on == !power.reducedMotion ? std::nullopt : on; matchPower(); });
+    }
+    if (command == "first-day") return done([&] { engine.jumpToStart(); });
+    if (command == "newest-day") return done([&] { engine.jumpToNewestDay(); });
+    if (command == "check") { updater.checkNow(); return {}; }
+    if (command == "margins") {
+        std::vector<int> sides;
+        for (const auto &word : words.mid(1)) { bool ok; if (int n = word.toInt(&ok); ok && n >= 0) sides.push_back(n); }
+        if (value != "auto" && (sides.size() != 4 || words.size() != 5)) return refused("top, right, bottom and left, or auto");
+        return done([&] { settings.margins = value == "auto" ? std::nullopt : std::optional(QMargins(sides[3], sides[0], sides[1], sides[2])); matchScreens(); });
+    }
+    if (command == "remove") {
+        const auto layer = chosen(species::all(), species::raw, value);
+        if (!layer) return refused(list(species::all(), species::raw));
+        const auto shown = show::species(engine.show()), fading = engine.layers();
+        if (std::ranges::find(shown, *layer) != shown.end() || std::ranges::find(fading, *layer) != fading.end()) return refused(species::raw(*layer) + " is on screen. Choose another layer first");
+        const qint64 bytes = engine.store(*layer).bytesOnDisk();
+        if (bytes == 0) return refused("nothing of " + species::raw(*layer) + " is downloaded");
+        updater.stopAndRemove(*layer);
+        return {true, QString("Removed %1. To see it again, about %2 is downloaded from NASA").arg(LayerState::size(bytes), LayerState::size(LayerState::downloadBytes(*layer)))};
+    }
+    if (command == "status") return {true, value == "--json" ? QString::fromUtf8(QJsonDocument(json()).toJson()).trimmed() : this->words()};
+    if (command == "quit") { QTimer::singleShot(0, qGuiApp, &QGuiApplication::quit); return {}; }
+    return {false, command == "help" ? help : "Not a command: " + command + "\n\n" + help};
+}
+
+static QString plain(QString label) { return label.replace("  ", " "); }
+
+/// What the Mac's menu starts with.
+QString App::words() {
+    QStringList names, lines;
+    for (Species s : engine.layers()) names << (names.isEmpty() ? species::name(s) : species::name(s).toLower());
+    lines << (engine.paused ? "Paused: " : "") + names.join(" and ");
+    const auto window = engine.window();
+    lines << (window ? plain(window->oldest().dayLabel() + " to " + window->newest.label()) : "No data yet");
+    lines << engine.statuses();
+    std::vector<Freshness> fresh;
+    for (Species s : show::species(engine.show())) fresh.push_back(updater.freshness(s));
+    if (const auto summary = Freshness::summary(fresh)) lines << summary->first + ". " + summary->second;
+    if (engine.includesForecast() && window) {
+        const auto layers = engine.layers();
+        lines << "Forecast: " + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()
+            : window->run ? plain("to " + window->last().label() + ", run started " + window->run->label())
+            : engine.nextRun() ? QString("starts when the loop restarts") : engine.forecastStatus.value_or("No forecast to show yet"));
+    }
+    if (settings.showEvents && !events.has(engine.layers(), window, engine.paused ? INFINITY : engine.secondsPerDay)) lines << "Storms and wildfires: none now";
+    return lines.join('\n');
+}
+
+QJsonObject App::json() {
+    QJsonObject layers;
+    for (Show show : show::all()) {
+        const LayerState one = state(show);
+        layers[show::raw(show)] = QJsonObject{{"state", one.words()}, {"fields", one.have}, {"of", one.all}, {"bytesOnDisk", one.bytes}};
+    }
+    QJsonArray screens;
+    for (auto &wallpaper : wallpapers) {
+        const QMargins bars = wallpaper->facts().reserved.value_or(QMargins());
+        screens << QJsonObject{{"name", wallpaper->screen()->name()}, {"width", wallpaper->size().width()}, {"height", wallpaper->size().height()}, {"scale", wallpaper->scale()},
+                               {"margins", QJsonArray{bars.top(), bars.right(), bars.bottom(), bars.left()}}, {"framesPerSecond", wallpaper->frameRate()},
+                               {"frames", qint64(wallpaper->frames())}, {"covered", wallpaper->facts().isCovered}, {"drawing", wallpaper->isRunning()}};
+    }
+    const auto window = engine.window();
+    return {{"version", QCoreApplication::applicationVersion()}, {"status", words()}, {"layer", show::raw(engine.show())}, {"paused", engine.paused}, {"phase", engine.phase()},
+            {"first", window ? QJsonValue(window->oldest().date().toString(Qt::ISODate)) : QJsonValue()}, {"last", window ? QJsonValue(window->last().date().toString(Qt::ISODate)) : QJsonValue()},
+            {"forecast", settings.includeForecast}, {"forecastRun", window && window->run ? QJsonValue(window->run->name()) : QJsonValue()},
+            {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)},
+            {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
+            {"events", settings.showEvents}, {"fullRateOnBattery", settings.fullRateOnBattery}, {"onBattery", power.onBattery}, {"savesPower", power.savesPower},
+            {"layers", layers}, {"screens", screens}};
+}

@@ -1,0 +1,70 @@
+#!/bin/bash
+# goddard-geos-backgrounds omarchy on|off
+# Turns the plugin in this folder on or off, and adds its entries to a person's own Omarchy menu file or takes them out again.
+set -euo pipefail
+
+id=goddard-geos-backgrounds
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$HOME/.config/omarchy/plugins/$id
+menu=$HOME/.config/omarchy/extensions/omarchy-menu.jsonc
+first="  // >>> $id: added by \"$id omarchy on\", taken out by \"omarchy off\""
+last="  // <<< $id"
+
+fail() { echo "$id: $*" >&2; exit 1; }
+
+# The menu as Omarchy reads it: whole-line comments and trailing commas do not count.
+entries() { perl -0pe 's/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g' -- "$1" | jq -eS 'if type == "object" then . else error("not an object") end' 2>/dev/null; }
+
+without_ours() { awk -v first="$first" -v last="$last" '$0 == first { skip = 1 } !skip { print } $0 == last { skip = 0 }' "$1"; }
+
+# Everything else in the file must read the same before and after, or the file stays as it is.
+write_menu() {
+  local action=$1 work before after
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' RETURN
+  if [[ -e $menu ]]; then without_ours "$menu" >"$work/plain"; else [[ $action == on ]] || return 0; printf '{\n}\n' >"$work/plain"; fi
+  grep -qv '^[[:space:]]*\(//.*\)\?$' "$work/plain" || printf '{\n}\n' >>"$work/plain"
+  before=$(entries "$work/plain") && [[ $(jq -r '.items | type' <<<"$before") != object ]] ||
+    { echo "$menu could not be read as a menu, so it was left alone. The entries are in $here/menu.jsonc" >&2; return 0; }
+  if [[ $action == on ]]; then
+    # Right after the opening brace, where a comma before them is never missing.
+    FIRST=$first LAST=$last perl -0pe 'BEGIN { local $/; open my $f, "<", shift @ARGV or die; $ours = <$f> }
+      s/\A((?:\s*\/\/[^\n]*\n|\s)*\{)[ \t]*\n?/$1\n$ENV{FIRST}\n$ours$ENV{LAST}\n/' "$here/menu.jsonc" "$work/plain" >"$work/new"
+    after=$(entries "$work/new") || after=
+    [[ $(jq -S "with_entries(select(.key | startswith(\"appearance.background.geos\") | not))" <<<"$after") == \
+       $(jq -S "with_entries(select(.key | startswith(\"appearance.background.geos\") | not))" <<<"$before") ]] ||
+      { echo "The entries could not be added to $menu. They are in $here/menu.jsonc" >&2; return 0; }
+  else
+    cp "$work/plain" "$work/new"
+  fi
+  cmp -s "$work/new" "$menu" && return 0
+  mkdir -p "$(dirname "$menu")"
+  # Written through, so that a link into someone's dotfiles stays a link.
+  cat "$work/new" >"$menu"
+}
+
+command -v omarchy >/dev/null && command -v jq >/dev/null || fail "Omarchy is not here"
+case ${1:-} in
+on)
+  [[ ! -e $plugin || -L $plugin ]] || fail "$plugin is already there, from another way of installing"
+  mkdir -p "$(dirname "$plugin")"
+  ln -sfn "$here" "$plugin"
+  omarchy-shell shell rescanPlugins >/dev/null
+  # The shell answers before it has looked.
+  for _ in {1..50}; do
+    omarchy-shell shell listPlugins | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null && break
+    sleep 0.1
+  done
+  omarchy plugin enable "$id"
+  write_menu on
+  echo "On. Its menu is under Appearance, Background, Goddard GEOS"
+  ;;
+off)
+  omarchy plugin disable "$id" || true
+  [[ ! -L $plugin ]] || rm -f "$plugin"
+  omarchy-shell -q shell rescanPlugins
+  write_menu off
+  echo "Off. Omarchy's own background is back"
+  ;;
+*) fail "omarchy on, or omarchy off" ;;
+esac

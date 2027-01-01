@@ -1,0 +1,15 @@
+[Unit]
+Description=Goddard GEOS Backgrounds
+Documentation=https://github.com/buschbrian/goddard-geos-backgrounds
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/goddard-geos-backgrounds
+Restart=on-failure
+RestartSec=5
+Slice=background.slice
+
+[Install]
+WantedBy=graphical-session.target

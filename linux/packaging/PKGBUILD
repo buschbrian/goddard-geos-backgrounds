@@ -1,0 +1,40 @@
+# A -git package, built from the newest commit. Put this file in an empty folder and run makepkg -si there.
+pkgname=goddard-geos-backgrounds-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NASA GEOS-FP model output moving over the globe, as a live Wayland desktop background"
+arch=(x86_64 aarch64)
+url="https://github.com/buschbrian/goddard-geos-backgrounds"
+license=(MIT)
+depends=(gcc-libs glibc layer-shell-qt qt6-base qt6-declarative wayland)
+makedepends=(cmake git ninja qt6-shadertools)
+optdepends=(
+  'inter-font: the typeface it is designed with'
+  'upower: fewer frames on battery'
+  'power-profiles-daemon: fewer frames in the power-saver profile'
+  'jq: adding its entries to the Omarchy menu'
+)
+provides=(goddard-geos-backgrounds)
+conflicts=(goddard-geos-backgrounds)
+source=("$pkgname::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+  cd "$pkgname"
+  printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cmake -G Ninja -S "$pkgname/linux" -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -Wno-dev
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  # The package's own name holds the licenses.
+  mv "$pkgdir/usr/share/licenses/goddard-geos-backgrounds" "$pkgdir/usr/share/licenses/$pkgname"
+}
