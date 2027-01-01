@@ -6,8 +6,8 @@ parts below, which keep their own terms.
 
 - vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified. Its
   license is vendor/metal-cpp/LICENSE.txt, and metal-cpp-LICENSE.txt in the app.
-- Resources/black-marble-2016.jpg: NASA Earth Observatory images by Joshua
-  Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
+- Resources/black-marble-2016.jpg: NASA's Black Marble, NASA Earth
+  Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
   NASA says its images generally are not subject to copyright in the United
   States, and asks to be acknowledged as the source.
 - Resources/borders-50m.bin: from Natural Earth's 1:50m boundary lines on
@@ -21,6 +21,9 @@ parts below, which keep their own terms.
   Center through the online data portal in the NASA Center for Climate
   Simulation. GMAO asks users to name the source in any publication.
 - Storm and wildfire reports, downloaded when chosen: NASA Earth Observatory
-  Natural Event Tracker (EONET).
+  Natural Event Tracker (EONET), which lists reports from the Global Disaster
+  Alert and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
+  Integrated Reporting of Wildfire Information (IRWIN) and others.
+- Places typed by name, looked up when asked for: Apple's map service.
 
 This project is not made or endorsed by NASA.

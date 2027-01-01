@@ -77,17 +77,31 @@ final class Engine {
     /// About what is on screen.
     var status: String? { layers.lazy.compactMap { self.tracks[$0]!.status }.first }
     /// About every layer in use.
-    var statuses: [String] { show.species.compactMap { tracks[$0]!.status } }
+    var statuses: [String] { choice.species.compactMap { tracks[$0]!.status } }
     /// Shown in the menu only.
     var forecastStatus: String?
 
+    /// What is chosen in the subject. One that the subject does not have brings its own subject.
     var show: Show {
+        get { choice.show }
+        set { choice = Choice(newValue, in: choice.subject, last: choice.last) }
+    }
+    var choice: Choice {
         didSet {
-            let chosen = show == .together ? show.species : [show.species.contains(species) ? species : show.species[0]]
+            let chosen = show != .together && choice.species.contains(species) ? [species] : first(of: choice)
             wanted = chosen == layers ? nil : chosen
             forecastStatus = nil
             if wanted != nil { prepareMotion(of: chosen, at: phase) }
         }
+    }
+    /// Taking turns starts with the first layer that has its data.
+    private func first(of choice: Choice) -> [Species] {
+        choice.show == .together ? choice.species : [choice.species.first { tracks[$0]?.isReady ?? false } ?? choice.species[0]]
+    }
+    /// The choice with another subject, as it was left. The first time, that is its first layer already here, so that it starts no download if it can.
+    func choice(in subject: Subject) -> Choice {
+        let here = subject.shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
+        return Choice(choice.last[subject] ?? here ?? subject.shows[0], in: subject, last: choice.last)
     }
     /// Chosen from the menu. What is on screen fades out first.
     private var wanted: [Species]?
@@ -129,12 +143,17 @@ final class Engine {
     var statistics: StatsCache { track.statistics }
     var window: FieldWindow? { track.window }
 
-    init(stores: [FieldStore], show: Show = .salt, includesForecast: Bool = false) {
+    convenience init(stores: [FieldStore], show: Show = .salt, includesForecast: Bool = false) {
+        self.init(stores: stores, choice: Choice(show), includesForecast: includesForecast)
+    }
+
+    init(stores: [FieldStore], choice: Choice, includesForecast: Bool = false) {
         let tracks = Dictionary(uniqueKeysWithValues: stores.map { ($0.species, Track(store: $0, includesForecast: includesForecast)) })
         self.includesForecast = includesForecast
         self.tracks = tracks
-        self.show = show
-        layers = show == .together ? show.species : [show.species.first { tracks[$0]?.isReady ?? false } ?? show.species[0]]
+        self.choice = choice
+        layers = []
+        layers = first(of: choice)
         if layers.count > 1 { align() }
         settle()
         // Begun here, it goes on while the app sets up its drawing.
@@ -243,7 +262,7 @@ final class Engine {
 
     subscript(species: Species) -> Track { tracks[species]! }
     /// Layers not chosen now, in the order of the menu.
-    var others: [Species] { Species.allCases.filter { !show.species.contains($0) && tracks[$0] != nil } }
+    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling
@@ -293,7 +312,7 @@ final class Engine {
 
     /// Deletes a layer's data, forecasts included. Does nothing to a layer in use.
     func remove(_ species: Species) throws {
-        guard !show.species.contains(species), !layers.contains(species) else { return }
+        guard !choice.species.contains(species), !layers.contains(species) else { return }
         let folder = self[species].store.folder
         let result = Result { try FileManager.default.removeItem(at: folder) }
         // Reads the folder again, whatever is left in it.
@@ -304,8 +323,8 @@ final class Engine {
 
     /// The layer after this one, if it has its data.
     private var next: [Species] {
-        if show == .together { return show.species }
-        let turns = show.species
+        if show == .together { return choice.species }
+        let turns = choice.species
         guard let i = turns.firstIndex(of: species) else { return [species] }
         return [(1...turns.count).map { turns[(i + $0) % turns.count] }.first { tracks[$0]?.isReady ?? false } ?? species]
     }

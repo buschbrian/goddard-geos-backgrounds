@@ -118,7 +118,6 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     if let events {
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
-        names.showsCredit = layout.shows(.sources)
         layout.cover(names, size: size)
         names.place(layout)
         names.update(moment, at: nil, kept: showsPlaces ? cities.kept(for: moment.view) : nil)
@@ -132,6 +131,9 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     layout.cover(word, size: size)
     word.update(moment, showsPanels: true)
     overlay.addSublayer(word)
+    let credit = CreditLine(pixelsPerPoint: scale * layout.zoom, look: style, layout: layout)
+    layout.cover(credit, size: size)
+    overlay.addSublayer(credit)
     let painter = try Painter(earth: App.earth, borders: App.borders, widestGlobe: min(size.width, size.height) * scale, format: .bgra8Unorm, style: style)
     painter.style = style
     painter.showsBorders = showsBorders

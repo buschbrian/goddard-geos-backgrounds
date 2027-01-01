@@ -24,6 +24,8 @@ struct NaturalEvent: Equatable, Sendable {
     /// Burned area, only to choose between fires. It is not shown.
     let hectares: Double
     let spans: [Span]
+    /// Who reported it, as EONET abbreviates them, such as GDACS.
+    let sources: [String]
 
     static let day = 86_400.0
     /// A label comes and goes over this much of the data's time, always inside the time of the reports.
@@ -101,7 +103,7 @@ enum EventFeed {
     }
     private struct Item: Decodable {
         struct Tag: Decodable { let id: String }
-        struct Source: Decodable { let url: String? }
+        struct Source: Decodable { let id: String?, url: String? }
         struct Geometry: Decodable { let date: String, type: String, coordinates: [Double], magnitudeValue: Double?, magnitudeUnit: String? }
         let id: String, title: String, categories: [Tag], sources: [Lossy<Source>]?, geometry: [Lossy<Geometry>]
     }
@@ -126,7 +128,8 @@ enum EventFeed {
             let spans = NaturalEvent.spans(kind, fixes)
             guard !spans.isEmpty, kind != .fire || hectares >= smallestFire else { return nil }
             seen.insert(item.id)
-            return NaturalEvent(id: item.id, name: name, kind: kind, hectares: hectares, spans: spans)
+            return NaturalEvent(id: item.id, name: name, kind: kind, hectares: hectares, spans: spans,
+                                sources: item.sources?.compactMap { $0.value?.id }.filter { $0.wholeMatch(of: /[A-Za-z0-9_]{1,12}/) != nil } ?? [])
         }
         guard !events.isEmpty else { throw FeedError.badReply("The list of events was empty") }
         return events.sorted { ($0.kind.rawValue, -$0.hectares, $0.id) < ($1.kind.rawValue, -$1.hectares, $1.id) }
@@ -145,6 +148,17 @@ enum EventFeed {
         // Ends after a whole place where it can.
         let start = name.prefix(longestName - 1)
         return (start.lastIndex(of: ",").map { start[..<$0] } ?? start).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// Names those who reported the events, the most frequent first. The best wording that fits, where names count for more than the other words.
+    static func credit(_ events: [NaturalEvent], fits: (String) -> Bool) -> String {
+        let counts = events.flatMap(\.sources).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        let names = counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+        for shown in stride(from: min(names.count, 3), to: 0, by: -1) {
+            let more = names.count - shown, who = "Events: " + names.prefix(shown).joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+            if let words = ["\(who) via NASA EONET, approximate", "\(who), NASA EONET, approximate", "\(who) via NASA EONET"].first(where: fits) { return words }
+        }
+        return "Events: NASA EONET reports, approximate"
     }
 
     static func fetch() async throws -> Data {

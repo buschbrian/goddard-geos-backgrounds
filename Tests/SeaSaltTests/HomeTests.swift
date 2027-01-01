@@ -376,3 +376,26 @@ private func pieces(_ path: CGPath) -> Int {
     #expect(Species.rain.here(0.04) == "0.04" && Species.rain.here(0.004) == "<0.01" && Species.rain.here(0) == "0.00" && Species.rain.here(12.34) == "12.3")
     #expect(Species.salt.here(0.0004) == "<0.001" && Species.salt.here(0.0123) == "0.012" && Species.vapor.here(8.25) == "8.2")
 }
+
+/// Near the edge of the globe a name is faint, also in the second after a visit.
+@MainActor @Test func aNameNearTheEdgeStaysFaintAfterAVisit() {
+    let home = Place("Home", 0, 0, isHome: true)
+    var faint = 0
+    for longitude in stride(from: 60.0, to: 90, by: 0.25) {
+        func layer() -> PlacesLayer {
+            let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: .equator), own: [home], cities: .own)
+            places.place(Layout(size: CGSize(width: 1512, height: 982), free: CGRect(x: 0, y: 70, width: 1512, height: 875)))
+            return places
+        }
+        func strength(_ places: PlacesLayer) -> Double { places.shown.first?.opacity ?? 0 }
+        let usual = layer(), visited = layer()
+        usual.update(longitude: longitude, at: 0)
+        let most = strength(usual)
+        guard most > 0.05, most < 0.9 else { continue }
+        faint += 1
+        for i in 0...40 { visited.update(longitude: longitude, view: Flight.View(place: home, share: 0, zoom: 1, isLeaving: true), at: Double(i) / 30) }
+        visited.update(longitude: longitude, at: 41.0 / 30)
+        #expect(strength(visited) <= most + 0.001, "\(longitude): \(strength(visited)) of \(most)")
+    }
+    #expect(faint > 0)
+}

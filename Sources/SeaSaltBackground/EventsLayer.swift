@@ -56,10 +56,10 @@ final class EventsLayer: CALayer {
     private var last: CFTimeInterval?
     private var stage = 0
     private let globe = CALayer(), heading: TextLine, credit: TextLine
-    private var hasRoom = true
-    /// The words beside the globe. The names on it stay.
-    var showsCredit = true {
-        didSet { (heading.isHidden, credit.isHidden) = (!hasRoom || !showsCredit, !showsCredit) }
+    private var layout: Layout?
+    /// The words beside the globe stay without the panels, and move to the short credit.
+    var showsPanels = true {
+        didSet { if showsPanels != oldValue, let layout { place(layout) } }
     }
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
@@ -94,15 +94,20 @@ final class EventsLayer: CALayer {
     func place(_ layout: Layout) {
         center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
         radius = layout.radius / layout.zoom
-        // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
-        let isLine = layout.flanks != nil || layout.sources == nil
-        let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
+        self.layout = layout
+        // With the full credit: the last line of how it is made, or a block above the sources. Without it: over the short credit,
+        // or, on a small screen, over the date and level with the word Forecast.
+        let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
+        let y = isFull && layout.flanks != nil ? layout.method!.snapped(to: pixelsPerPoint).minY + Layout.lowerLine(4)
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + 16
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
-        hasRoom = !isLine
-        heading.isHidden = !hasRoom || !showsCredit
-        credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
+        heading.isHidden = !isFull || layout.flanks != nil
+        sayCredit()
     }
+
+    /// It may reach a little into the clear space beside its column.
+    private func sayCredit() { credit.say(EventFeed.credit(wanted) { credit.width(of: $0) <= Layout.labelWidth + 4 }) }
 
     private var strength = 1.0
     var shown: [Shown] {
@@ -123,6 +128,7 @@ final class EventsLayer: CALayer {
             (layers, isStale) = (moment.layers, false)
             let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
             wanted = events.filter { kinds.contains($0.kind) }
+            sayCredit()
             gone.removeAll()
             for i in held.indices.reversed() {
                 if let same = wanted.first(where: { $0.id == held[i].event!.id && $0.name == held[i].event!.name }) { held[i].event = same } else { release(i) }

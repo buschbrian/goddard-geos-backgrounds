@@ -1,0 +1,10 @@
+set(SYSTEMD_USER_UNIT_DIR ${CMAKE_INSTALL_PREFIX}/lib/systemd/user CACHE PATH "Where systemd looks for user units")
+set(shared ${CMAKE_INSTALL_DATADIR}/goddard-geos-backgrounds)
+
+configure_file(packaging/goddard-geos-backgrounds.service.in goddard-geos-backgrounds.service @ONLY)
+install(TARGETS goddard-geos-backgrounds)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/goddard-geos-backgrounds.service DESTINATION ${SYSTEMD_USER_UNIT_DIR})
+install(FILES omarchy/manifest.json omarchy/Service.qml omarchy/menu.jsonc DESTINATION ${shared}/omarchy)
+install(PROGRAMS omarchy/setup DESTINATION ${shared}/omarchy)
+install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES ../LICENSE ../NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/goddard-geos-backgrounds)
