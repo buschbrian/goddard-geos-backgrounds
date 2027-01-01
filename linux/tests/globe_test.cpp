@@ -254,6 +254,17 @@ private slots:
             rhi->finish();
             return QImage(reinterpret_cast<const uchar *>(result.data.constData()), pixels.width(), pixels.height(), QImage::Format_RGBX8888).copy();
         };
+        // Refused, it is never said to have been drawn.
+        {
+            GlobeItem refused(window.contentItem());
+            refused.refuses = [](const char *what) { return !qstrcmp(what, "globe"); };
+            refused.setState(s);
+            grab();
+            QTRY_VERIFY(refused.isReady(s.look));
+            grab();
+            QVERIFY(!refused.hasDrawn());
+        }
+        complaints.clear();
         GlobeItem globe(window.contentItem());
         QSignalSpy ready(&globe, &GlobeItem::readyChanged), frames(&control, &QQuickRenderControl::sceneChanged);
         globe.setState(s);
@@ -261,6 +272,7 @@ private slots:
         QVERIFY(!grab().isNull());
         QTRY_VERIFY(globe.isReady(s.look));
         QCOMPARE(grab(), still.draw(s));
+        QVERIFY(globe.hasDrawn());
 
         // Nothing new, so no frame is asked for.
         frames.clear();
@@ -282,6 +294,61 @@ private slots:
         QCOMPARE(grab(), still.draw(s));
     }
 
+    /// A layer without a texture of its own is not drawn at all, and never as zeros.
+    void aRefusedFieldIsNotReadAsZero() {
+        for (auto &still : stills) {
+            if (!still) continue;
+            GlobeFrame frame = GlobeFrame::of(screen({400, 320}, 1, {200, 150}, 130));
+            frame.saltOpacity = 1;
+            frame.mix = 0.5f;
+            frame.first = made(SALT_LAYER_SEA_SALT, 0.5f);
+            frame.second = made(SALT_LAYER_DUST, 0.5f);
+            frame.second->idA = frame.first.idA;
+            frame.second->idB = frame.first.idB;
+            GlobeFrame none = frame;
+            none.saltOpacity = 0;
+            const QImage without = draw(*still, none);
+            QVERIFY(without != draw(*still, frame));
+            for (int refused : {1, 2, 7}) {   // the later time of the first layer, and fields of the second
+                GlobeRenderer renderer(still->rhi.get());
+                int asked = 0;
+                renderer.refuses = [&](const char *what) { return !qstrcmp(what, "field") && asked++ == refused; };
+                static const GlobePictures pictures = GlobePictures::read(4096, true, true);
+                renderer.setLand(pictures.land, pictures.landSize);
+                renderer.setLights(pictures.lights);
+                QCOMPARE(still->draw(renderer, frame), without);
+            }
+            complaints.clear();
+        }
+    }
+
+    /// What was not made whole is not used later, and a refused globe is not a picture.
+    void aRefusedPipelineIsNotUsed() {
+        for (auto &still : stills) {
+            if (!still) continue;
+            static const GlobePictures pictures = GlobePictures::read(4096, true, true);
+            GlobeFrame frame = GlobeFrame::of(screen({400, 320}, 1, {200, 150}, 130));
+            frame.borderWidth = 1;
+            GlobeFrame bare = frame;
+            bare.borderWidth = 0;
+            GlobeRenderer renderer(still->rhi.get());
+            renderer.setLand(pictures.land, pictures.landSize);
+            renderer.setLights(pictures.lights);
+            renderer.refuses = [](const char *what) { return !qstrcmp(what, "lines"); };
+            const QImage without = still->draw(renderer, bare);
+            QCOMPARE(still->draw(renderer, frame), without);
+            QCOMPARE(still->draw(renderer, frame), without);
+            renderer.refuses = {};
+            QVERIFY(still->draw(renderer, frame) != without);
+
+            GlobeRenderer refused(still->rhi.get());
+            refused.refuses = [](const char *what) { return !qstrcmp(what, "globe"); };
+            QVERIFY(still->draw(refused, frame).isNull());
+            QVERIFY(still->draw(refused, frame).isNull());
+        }
+        complaints.clear();
+    }
+
     // Against stills of the Mac app, where they are. GEOS_STILLS may hold some without city names.
     void mac_data() {
         QTest::addColumn<QString>("name"); QTest::addColumn<int>("backend");
@@ -293,8 +360,10 @@ private slots:
         QFETCH(QString, name); QFETCH(int, backend);
         if (!stills[backend]) QSKIP("Not on this platform");
         const QString ref = qEnvironmentVariable("GEOS_REF", "/ref"), data = ref + "/data/";
-        const QImage mac(qEnvironmentVariable("GEOS_STILLS", ref + "/mac") + "/" + name + ".png");
-        if (mac.isNull()) QSKIP("No stills from the Mac app here");
+        const QString macStills = qEnvironmentVariable("GEOS_STILLS", ref + "/mac");
+        const QImage mac(macStills + "/" + name + ".png");
+        if (!QDir(macStills).exists()) QSKIP("No stills from the Mac app here");
+        QVERIFY2(!mac.isNull(), qPrintable("There are stills here, but not " + name));
         ScreenState s = name == "salt-tall" ? screen({1080, 1920}, 1, {540, 942}, 526) : name == "salt-small" ? screen({1024, 768}, 1, {512, 318}, 270)
             : name == "dust-2x" ? screen({1512, 982}, 2, {756, 473}, 425) : screen({1800, 1169}, 1, {900, 566.5}, 518.5);
         Show show = Show::Salt;

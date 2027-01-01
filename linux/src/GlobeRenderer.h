@@ -6,6 +6,7 @@
 #include <rhi/qrhi.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -26,14 +27,17 @@ public:
     explicit GlobeRenderer(QRhi *);
     ~GlobeRenderer();
 
+    /// For tests, in place of a GPU that is out of memory or refuses: "field", "lines" or "globe".
+    std::function<bool(const char *)> refuses;
+
     void setLand(const QByteArray &map, QSize);
     /// The city lights are most of the memory. A null image frees them. Without them a globe that wants them has dark land.
     void setLights(const QImage &);
 
     /// Before the pass: uploads what is new and draws the borders' own texture. The frame must live until the QRhi frame ends. toClip is from pixels, and opacity is of the whole picture.
     void prepare(QRhiCommandBuffer *, const GlobeFrame &, const QMatrix4x4 &toClip, float opacity, QRhiRenderTarget *);
-    /// Inside the pass.
-    void draw(QRhiCommandBuffer *, QSize target);
+    /// Inside the pass. False if the GPU refused the globe, and nothing was drawn.
+    bool draw(QRhiCommandBuffer *, QSize target);
 
 private:
     using Texture = std::unique_ptr<QRhiTexture>;
@@ -42,6 +46,7 @@ private:
     struct Pool { std::array<Slot, 2> fields; std::array<Slot, 3> motions; };
 
     void dropLights();
+    bool allowed(const char *what) const { return !refuses || !refuses(what); }
     QRhiResourceUpdateBatch *batch();
     Texture makeTexture(QRhiTexture::Format, QSize, QRhiTexture::Flags = {});
     template <size_t N> QRhiTexture *upload(std::array<Slot, N> &, int64_t id, const Halves &);
@@ -65,6 +70,7 @@ private:
     std::array<std::unique_ptr<QRhiGraphicsPipeline>, 4> pipelines;
     std::vector<quint32> pipelineKey;
     QRhiGraphicsPipeline *current = nullptr;   // this frame's, or null to draw nothing
+    bool isRefused = false;
     std::unique_ptr<QRhiTextureRenderTarget> lineTarget;
     std::unique_ptr<QRhiRenderPassDescriptor> linePass;
     std::unique_ptr<QRhiGraphicsPipeline> linePipeline;

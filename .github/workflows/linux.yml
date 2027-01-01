@@ -34,4 +34,4 @@ jobs:
         with:
           name: desktop
           path: pictures
-          if-no-files-found: ignore
+          if-no-files-found: error

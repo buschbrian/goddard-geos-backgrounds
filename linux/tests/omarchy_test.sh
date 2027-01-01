@@ -11,12 +11,18 @@ source "$(dirname "$0")/headless.sh"
 export HOME=$work/home XDG_DATA_HOME=$work/data CALLS=$work/calls ENABLED=$work/enabled
 export PATH=$work/bin:$PATH
 fail() { echo "FAILED: $*" >&2; cat "$CALLS" "$work"/*.log >&2 2>/dev/null || true; exit 1; }
+# What pgrep finds of this run of the test only, told by the runtime folder it was started with. A person may have the program running.
+ours() {
+  local one
+  for one in $(pgrep "$@"); do ! grep -qzxF "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" "/proc/$one/environ" 2>/dev/null || echo "$one"; done
+}
 mkdir -p "$work/bin" "$HOME"
 touch "$CALLS"
 cat >"$work/bin/omarchy-shell" <<'S'
 #!/bin/bash
 [[ $1 != -q ]] || shift
 echo "$*" >>"$CALLS"
+[[ -z ${NO_SHELL:-} ]] || exit 1
 if [[ $* == "shell listPlugins" ]]; then
   [[ -e $ENABLED ]] && on=true || on=false
   for m in "$HOME"/.config/omarchy/plugins/*/manifest.json; do jq --argjson on $on '{id, enabled: $on}' "$m"; done 2>/dev/null | jq -s .
@@ -60,7 +66,46 @@ printf '{\n}\n' >"$work/dotfiles/menu"
 ln -sf "$work/dotfiles/menu" "$menu"
 setup on && [[ -L $menu && $(entries "$work/dotfiles/menu" length) == "$count" ]] || fail "a link must stay a link"
 setup off
-pass "the menu file is left as it was found"
+# A section that is not whole, or holds something of a person's own, is not cut out.
+start='  // >>> goddard-geos-backgrounds: added by "goddard-geos-backgrounds omarchy on", taken out by "omarchy off"'
+untouched() { cp "$menu" "$work/own"; setup "$1" && cmp "$menu" "$work/own" && grep -q "left alone" "$work/setup.log"; }
+rm "$menu"
+printf '{\n%s\n  "a": {"label": "A"}\n}\n' "$start" >"$menu"
+untouched on && untouched off || fail "a damaged section"
+printf '{\n  "a": {"label": "A"}\n}\n' >"$menu"
+setup on
+sed -i 's|^  // <<< goddard-geos-backgrounds$|  "z": {"label": "Z"},\n&|' "$menu"
+untouched off && untouched on || fail "an entry of someone's own inside the section"
+printf '// nothing of ours\n' >"$menu"
+cp "$menu" "$work/own"
+setup off && cmp "$menu" "$work/own" || fail "off changed a file that never had the entries"
+pass "leaves a damaged menu file alone"
+
+# Replaced in one step, never emptied and filled again.
+printf '{\n}\n' >"$menu"
+chmod 600 "$menu"
+before=$(stat -c %i "$menu")
+setup on && [[ $(stat -c %i "$menu") != "$before" && $(stat -c %a "$menu") == 600 ]] || fail "the menu must be replaced, with its permissions"
+setup off
+[[ $(ls "$(dirname "$menu")") == omarchy-menu.jsonc ]] || fail "something was left beside the menu"
+pass "replaces the menu file in one step"
+
+# A link of the same name that leads elsewhere is not ours to change.
+plugin=$HOME/.config/omarchy/plugins/goddard-geos-backgrounds
+ln -sfn "$work/dotfiles" "$plugin"
+if setup on; then fail "on took over another installation's plugin"; fi
+setup off && [[ $(readlink "$plugin") == "$work/dotfiles" ]] || fail "off removed another installation's plugin"
+rm "$plugin"
+pass "leaves another installation's plugin alone"
+
+setup on && NO_SHELL=1 setup off && [[ $(entries "$menu" length) == 0 && ! -e $plugin ]] || fail "off without a running shell"
+pass "turns off without a running shell"
+
+mkdir "$work/noperl"
+for tool in bash jq dirname mkdir ln rm mktemp cp grep cmp readlink chmod mv touch cat sleep; do ln -s "$(command -v $tool)" "$work/noperl/$tool"; done
+if PATH=$work/bin:$work/noperl setup on; then fail "on without perl"; fi
+[[ ! -e $ENABLED && ! -e $plugin ]] || fail "without perl it was half turned on"
+pass "does nothing without perl"
 
 if [[ -n ${OMARCHY_SRC:-} ]]; then
   PATH=$OMARCHY_SRC/bin:$PATH OMARCHY_PATH=$OMARCHY_SRC bash "$OMARCHY_SRC/bin/omarchy-plugin-validate" "$source" || fail "Omarchy's validator"
@@ -103,8 +148,14 @@ shell
 until_true '[[ $(told) == "background setSuspended true" ]]' 20 || fail "Omarchy's background was not hidden"
 [[ $(grep -c setSuspended "$CALLS") == 1 ]] || fail "it was told more than once"
 pass "starts the program and hides Omarchy's background"
+# Someone else's program of the same name, and its watcher, which this must leave alone.
+mkdir "$work/other"
+cp "$(command -v bash)" "$work/other/goddard-geos-backgrounds"
+XDG_RUNTIME_DIR=$work/other "$work/other/goddard-geos-backgrounds" -c 'read -rt 1000 <> <(:)' "goddard-geos-backgrounds watch" &
+bystander() { [[ -n $(XDG_RUNTIME_DIR=$work/other ours -x goddard-geos-ba) ]]; }
+until_true bystander || fail "no bystander"
 # The one that draws, not its watcher, which has the same name.
-for one in $(pgrep -x goddard-geos-ba); do grep -qz '^watch$' "/proc/$one/cmdline" || kill -9 "$one"; done
+for one in $(ours -x goddard-geos-ba); do grep -qz '^watch$' "/proc/$one/cmdline" || kill -9 "$one"; done
 until_true '[[ $(told) == "background setSuspended false" ]]' || fail "a crash did not give the background back"
 pass "gives it back after a crash"
 "$program" >"$work/program.log" 2>&1 &
@@ -115,7 +166,7 @@ pass "gives it back after quitting, and notices the next start"
 "$program" >"$work/program.log" 2>&1 &
 until_true '[[ $(told) == "background setSuspended true" ]]' || fail "the next start was not noticed"
 pkill -9 -f "qs -p $work/shell"   # it has a process of its own
-until_true '! pgrep -f "goddard-geos-backgrounds watch" >/dev/null' || fail "a watcher outlived its shell"
+until_true '[[ -z $(ours -f "goddard-geos-backgrounds watch") ]]' || fail "a watcher outlived its shell"
 "$program" status >/dev/null || fail "the program must outlive the shell"
 shell
 until_true '[[ $(told) == "background setSuspended true" ]]' || fail "a new shell did not hide the background"
@@ -125,3 +176,5 @@ qs -p "$work/shell" ipc call test off
 until_true '[[ $(told) == "background setSuspended false" ]]' || fail "turning the plugin off did not give the background back"
 until_true '! "$program" status >/dev/null 2>&1' || fail "the program runs on without its plugin"
 pass "turned off, it gives the background back and stops the program"
+bystander || fail "someone else's program of the same name was stopped"
+pass "leaves other programs of the same name alone"

@@ -30,6 +30,10 @@ Wallpaper::Wallpaper(QScreen *screen, Engine &engine, QObject *parent)
     connect(&next, &QTimer::timeout, this, &Wallpaper::draw);
     connect(&window, &QQuickWindow::frameSwapped, this, &Wallpaper::follow, Qt::QueuedConnection);
     connect(globe, &GlobeItem::readyChanged, this, &Wallpaper::takeLook);
+    connect(screen, &QScreen::refreshRateChanged, this, [this] {
+        setFrameRate(isSaving, isLowPower);
+        wake();
+    });
     window.installEventFilter(this);
 }
 
@@ -43,7 +47,11 @@ double Wallpaper::framesPerSecond(double screen, bool slow, bool saving, bool lo
 
 double Wallpaper::refresh() const { return window.screen() && window.screen()->refreshRate() > 1 ? window.screen()->refreshRate() : 60; }
 
-void Wallpaper::setFrameRate(bool saving, bool lowPower) { rate = framesPerSecond(refresh(), engine.secondsPerDay > 20, saving, lowPower); }
+void Wallpaper::setFrameRate(bool saving, bool lowPower) {
+    isSaving = saving;
+    isLowPower = lowPower;
+    rate = framesPerSecond(refresh(), engine.secondsPerDay > 20, saving, lowPower);
+}
 
 void Wallpaper::setFacts(const ScreenFacts &facts) {
     if (facts == now) return;
@@ -131,7 +139,11 @@ void Wallpaper::draw() {
 }
 
 void Wallpaper::follow() {
-    if (!drawn++) emit shown();
+    ++drawn;
+    if (!isShown && globe->hasDrawn()) {
+        isShown = true;
+        emit shown();
+    }
     if (!isRunning()) return;
     const double wait = rate >= refresh() * 0.9 ? 0 : 1 / rate - 0.5 / refresh() - (seconds() - last);
     next.start(std::max(0, int(wait * 1000)));

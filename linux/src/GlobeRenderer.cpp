@@ -186,8 +186,8 @@ QRhiTexture *GlobeRenderer::upload(std::array<Slot, N> &pool, int64_t id, const 
     }
     constexpr bool isMotion = N == 3;
     constexpr QSize size = isMotion ? QSize(SALT_MOTION_COLUMNS, SALT_MOTION_ROWS) : QSize(SALT_COLUMNS, SALT_ROWS);
-    if (!oldest->texture) oldest->texture = makeTexture(isMotion ? QRhiTexture::RGBA16F : QRhiTexture::R16F, size);
-    if (!oldest->texture) return blank.get();
+    if (!oldest->texture && allowed("field")) oldest->texture = makeTexture(isMotion ? QRhiTexture::RGBA16F : QRhiTexture::R16F, size);
+    if (!oldest->texture) return nullptr;
     QByteArray texels;
     if (isMotion) {
         // QRhi has no texture of two halves.
@@ -212,7 +212,7 @@ QRhiTexture *GlobeRenderer::ramp(SaltStyle style, SaltLayer layer) {
     auto &known = ramps[{style.look, style.palette, layer}];
     if (known) return known.get();
     known = makeTexture(QRhiTexture::RGBA16F, {512, 1});
-    if (!known) return blank.get();
+    if (!known) return nullptr;
     std::array<SaltHalf, 512 * 4> halves;
     for (int i = 0; i < 512; ++i) {
         float c[4];
@@ -259,7 +259,7 @@ void GlobeRenderer::preparePipelines(SaltLook look, int globe, QRhiRenderTarget 
         pipeline->setSampleCount(target->sampleCount());
         pipeline->setShaderResourceBindings(bindings.get());
         pipeline->setRenderPassDescriptor(target->renderPassDescriptor());
-        if (!pipeline->create()) {
+        if (!pipeline->create() || !allowed("globe")) {
             qWarning("The globe's shader was refused");
             pipeline.reset();
         }
@@ -272,16 +272,18 @@ bool GlobeRenderer::prepareLines(QSize size) {
     if (lines && lines->pixelSize() == size) return true;
     linePipeline.reset();
     lineTarget.reset();
-    lines = makeTexture(QRhiTexture::R8, size, QRhiTexture::RenderTarget);
-    if (!lines) return false;
-    lineTarget.reset(rhi->newTextureRenderTarget({QRhiColorAttachment(lines.get())}));
+    lines.reset();
+    bound.clear();
+    Texture made = makeTexture(QRhiTexture::R8, size, QRhiTexture::RenderTarget);   // kept only if all that uses it is made too
+    if (!made) return false;
+    lineTarget.reset(rhi->newTextureRenderTarget({QRhiColorAttachment(made.get())}));
     linePass.reset(lineTarget->newCompatibleRenderPassDescriptor());
     lineTarget->setRenderPassDescriptor(linePass.get());
     if (!lineTarget->create()) return false;
     lineBindings.reset(rhi->newShaderResourceBindings());
     lineBindings->setBindings({QRhiShaderResourceBinding::uniformBuffer(
         0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, uniforms.get())});
-    lineBindings->create();
+    if (!lineBindings->create()) return false;
     linePipeline.reset(rhi->newGraphicsPipeline());
     linePipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
     linePipeline->setShaderStages({{QRhiShaderStage::Vertex, shader("borders.vert")}, {QRhiShaderStage::Fragment, shader("borders.frag")}});
@@ -299,12 +301,15 @@ bool GlobeRenderer::prepareLines(QSize size) {
     linePipeline->setTargetBlends({larger});
     linePipeline->setShaderResourceBindings(lineBindings.get());
     linePipeline->setRenderPassDescriptor(linePass.get());
-    return linePipeline->create();
+    if (!linePipeline->create() || !allowed("lines")) return false;
+    lines = std::move(made);
+    return true;
 }
 
 void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, const QMatrix4x4 &toClip, float opacity, QRhiRenderTarget *target) {
     ++tick;
     current = nullptr;
+    isRefused = false;
     const QRect drawn = f.drawn();
     if (drawn.isEmpty()) return;
 
@@ -360,6 +365,11 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     u.hasMotion = bind(pools[0], f.first, hasSalt, style, textures);
     u.hasSecond = hasSalt && f.second;
     u.secondHasMotion = bind(pools[1], f.second.value_or(GlobeLayer()), hasSalt && f.second, style, textures);
+    // A field that got no texture takes both layers with it, and is never read as zeros.
+    if (std::ranges::find(textures, nullptr) != textures.end()) {
+        u.hasSalt = u.hasMotion = u.hasSecond = u.secondHasMotion = 0;
+        std::ranges::replace(textures, nullptr, blank.get());
+    }
     batch()->updateDynamicBuffer(uniforms.get(), 0, sizeof u, &u);
 
     if (!bindings || textures != bound) {
@@ -389,12 +399,14 @@ void GlobeRenderer::prepare(QRhiCommandBuffer *commands, const GlobeFrame &f, co
     }
     preparePipelines(style.look, globe, target);
     current = pipelines[isShared ? 3 : layer.logarithmic ? 2 : layer.linear ? 1 : 0].get();
+    isRefused = !current;
 }
 
-void GlobeRenderer::draw(QRhiCommandBuffer *commands, QSize target) {
-    if (!current) return;   // a look the GPU refused is an empty picture, not a crash
+bool GlobeRenderer::draw(QRhiCommandBuffer *commands, QSize target) {
+    if (!current) return !isRefused;   // a look the GPU refused is an empty picture, not a crash
     commands->setGraphicsPipeline(current);
     commands->setViewport(QRhiViewport(0, 0, float(target.width()), float(target.height())));
     commands->setShaderResources(bindings.get());
     commands->draw(4);
+    return true;
 }

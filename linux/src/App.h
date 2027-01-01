@@ -10,14 +10,20 @@
 #include "Updater.h"
 #include "Wallpaper.h"
 #include <QJsonObject>
+#include <stdexcept>
+
+struct AlreadyRunning : std::runtime_error {
+    AlreadyRunning() : std::runtime_error("already running") {}
+};
 
 class App : public QObject {
     Q_OBJECT
 public:
+    /// Throws AlreadyRunning, before anything is read or written, if another copy runs.
     App();
     ~App() override;
-    /// False if another copy already runs. Throws std::runtime_error if it cannot start.
-    bool start();
+    /// Throws std::runtime_error if it cannot start.
+    void start();
     /// Empty words and wrong ones get an answer that lists what there is.
     Reply run(const QStringList &words);
     static const QString help;
@@ -38,10 +44,12 @@ private:
     QString words();
     QJsonObject json();
     LayerState state(Show);
-    Task<void> removeLayer(Species);
+    /// What a removal came to, and who waits to hear it.
+    struct Removal { std::optional<Reply> reply; std::function<void(const Reply &)> send; };
+    Task<void> removeLayer(Species, std::shared_ptr<Removal>);
 
+    Control control;   // first: nothing shared is touched without its lock
     Settings settings;
-    Control control;
     Engine engine;
     Updater updater;
     EventStore events;
@@ -49,4 +57,5 @@ private:
     Desktop desktop;
     std::vector<std::unique_ptr<Wallpaper>> wallpapers;
     Task<void> removal;
+    bool isRemoving = false;
 };

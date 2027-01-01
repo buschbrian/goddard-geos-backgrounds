@@ -4,14 +4,15 @@
 #include <QGuiApplication>
 #include <QSocketNotifier>
 #include <csignal>
+#include <optional>
 #include <sys/signalfd.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
-/// Whether the compositor can hold a background: GNOME, for one, cannot.
-static bool hasLayerShell() {
+/// Whether the compositor can hold a background: GNOME, for one, cannot. Empty if none answers.
+static std::optional<bool> hasLayerShell() {
     wl_display *display = wl_display_connect(nullptr);
-    if (!display) return false;
+    if (!display) return {};
     bool found = false;
     static const wl_registry_listener listener{
         [](void *found, wl_registry *, uint32_t, const char *name, uint32_t) { if (!strcmp(name, "zwlr_layer_shell_v1")) *static_cast<bool *>(found) = true; },
@@ -29,7 +30,10 @@ static int fail(const char *why) {
 
 static int runApp(int count, char **words) {
     qputenv("QT_QPA_PLATFORM", "wayland");
-    if (!hasLayerShell()) return fail("this desktop has no wlr-layer-shell, which a background needs. Hyprland and sway have it, and GNOME does not");
+    const auto shell = hasLayerShell();
+    if (!shell) return fail("no Wayland desktop answers");
+    // A code of its own, on which the systemd unit does not try again.
+    if (!*shell) return fail("this desktop has no wlr-layer-shell, which a background needs. Hyprland and sway have it, and GNOME does not"), 69;
     // The usual ways a session, a terminal or systemd ends a program. Before Qt starts any thread.
     sigset_t ends;
     sigemptyset(&ends);
@@ -42,11 +46,11 @@ static int runApp(int count, char **words) {
     QObject::connect(&ending, &QSocketNotifier::activated, &app, &QCoreApplication::quit);
     try {
         App globe;
-        if (!globe.start()) {
-            fputs("Goddard GEOS Backgrounds is already running\n", stderr);
-            return 0;
-        }
+        globe.start();
         return app.exec();
+    } catch (const AlreadyRunning &) {
+        fputs("Goddard GEOS Backgrounds is already running\n", stderr);
+        return 0;
     } catch (const std::exception &error) { return fail(error.what()); }
 }
 

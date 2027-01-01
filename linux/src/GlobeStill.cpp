@@ -64,12 +64,12 @@ QImage GlobeStill::draw(GlobeRenderer &renderer, const GlobeFrame &frame) {
     if (rhi->beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess) return {};
     renderer.prepare(commands, frame, toClip, 1, target.get());
     commands->beginPass(target.get(), frame.look.pageColor(), {1.0f, 0});
-    renderer.draw(commands, frame.size);
+    const bool isDrawn = renderer.draw(commands, frame.size);
     QRhiReadbackResult result;
     auto *read = rhi->nextResourceUpdateBatch();
     read->readBackTexture(texture.get(), &result);
     commands->endPass(read);
     rhi->endOffscreenFrame();
-    if (result.data.isEmpty()) return {};
+    if (!isDrawn || result.data.isEmpty()) return {};
     return QImage(reinterpret_cast<const uchar *>(result.data.constData()), frame.size.width(), frame.size.height(), QImage::Format_RGBX8888).copy();
 }

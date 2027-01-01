@@ -17,7 +17,8 @@ target_compile_definitions(goddard-geos-backgrounds PRIVATE VERSION="${PROJECT_V
 add_executable(app_test tests/app_test.cpp)
 set_target_properties(app_test PROPERTIES AUTOMOC ON)
 target_link_libraries(app_test PRIVATE geosapp Qt6::Test)
-target_compile_definitions(app_test PRIVATE SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(app_test PRIVATE SOURCE="${CMAKE_CURRENT_SOURCE_DIR}" PROGRAM="$<TARGET_FILE:goddard-geos-backgrounds>")
+add_dependencies(app_test goddard-geos-backgrounds)
 add_test(NAME app COMMAND app_test)
 set_tests_properties(app PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 # These need a shell, and the last one a headless sway. Each skips, with exit code 77, where its tools are missing.

@@ -55,7 +55,7 @@ private slots:
     }
 
     void theRealServer() {
-        if (!qEnvironmentVariableIsSet("TEST_NASA")) QSKIP("TEST_NASA is not set");
+        if (qEnvironmentVariable("TEST_NASA") != "1") QSKIP("Set TEST_NASA=1 to ask NASA's server");
         const NASAFeed feed;
         QElapsedTimer clock;
         clock.start();

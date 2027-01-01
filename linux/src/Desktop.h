@@ -5,6 +5,7 @@
 #include <QLocalSocket>
 #include <QMargins>
 #include <QTimer>
+#include <memory>
 #include <optional>
 
 struct ScreenFacts {
@@ -30,10 +31,17 @@ signals:
 
 private:
     void listen();
+    /// Both questions at once, and one deadline for the two. Nothing here waits.
     void ask();
+    void answered();
+    void finish();
     enum class Kind { Unknown, Hyprland, Sway } kind = Kind::Unknown;
     QString commands;
     QLocalSocket events;
-    QTimer soon;
+    QTimer soon, deadline;
+    std::unique_ptr<QObject> asking;   // holds the sockets of the questions under way
+    QByteArray replies[2];
+    int awaited = 0;
+    bool isStale = false;
     DesktopFacts now;
 };

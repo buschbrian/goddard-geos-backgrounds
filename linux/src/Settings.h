@@ -53,8 +53,11 @@ struct Settings {
     QStringList unavailable;
 
     Look look(bool prefersLight) const;
-    void save();
+    /// False if the file could not be written.
+    bool save();
 
 private:
-    QSettings file;
+    QString path;
+    /// The cities of a file that could not all be read. Its text stays as it is until they are changed.
+    std::optional<std::vector<Place>> damaged;
 };

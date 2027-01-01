@@ -42,6 +42,8 @@ public:
     double scale() const { return window.effectiveDevicePixelRatio(); }
     double frameRate() const { return rate; }
     quint64 frames() const { return drawn; }
+    /// The globe itself has been on this screen, not only its window.
+    bool hasShown() const { return isShown; }
 
 signals:
     void shown();
@@ -74,5 +76,6 @@ private:
     std::optional<Arrangement> laid;
     bool showsBorders = true, showsPlaces = true, showsPanels = true;
     double rate = 60, last = 0, frameTime = 0;
+    bool isSaving = false, isLowPower = false, isShown = false;
     quint64 drawn = 0;
 };

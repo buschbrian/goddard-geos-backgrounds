@@ -13,6 +13,8 @@ On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBU
     curl -LO https://raw.githubusercontent.com/buschbrian/goddard-geos-backgrounds/main/linux/packaging/PKGBUILD
     makepkg -si
 
+It uses parts of Qt that change between versions. If the background does not start after a Qt upgrade, build the package again.
+
 Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, the Vulkan headers, CMake, Ninja and a C++20 compiler:
 
     cmake -G Ninja -S linux -B linux/build
@@ -65,7 +67,7 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `city add "Salt Lake City" 40.76 -111.89` | a city of your own, also `city remove NAME` and `city list` |
 | `pause`, `resume`, `speed slow`, `turn off` | the motion |
 | `check`, `remove dust` | look for new data now, and delete a layer that is not in use |
-| `status`, `status --json` | what is on screen |
+| `status`, `status --json` | what is on screen. Your cities and where they are are not in it, only in `city list` |
 | `quit` | |
 
 In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
@@ -119,7 +121,17 @@ Reports of what works and what does not are welcome.
 
 ## Build and test
 
-`ctest --test-dir linux/build --output-on-failure` runs the tests. None of them ask NASA's server. The desktop tests need sway, grim, jq and foot, and the plugin's needs Quickshell. They are skipped where those are missing. `PICTURES=folder` keeps the pictures.
+`ctest --test-dir linux/build --output-on-failure` runs the tests. None of them ask NASA's server unless `TEST_NASA=1` is set. `PICTURES=folder` keeps the desktop test's pictures.
+
+A run can pass with these skipped, and a plain one does skip the last four:
+
+- The desktop test without sway, grim or jq, and the plugin's without jq or perl. Without sway and Quickshell the plugin itself is not run.
+- Covering a screen with a window, without foot.
+- Drawing with OpenGL, without sway.
+- Checks against real fields, without `GEOS_REFERENCE=` a folder of them, and pictures of real fields without `GEOS_REF=` a folder with `data` in it.
+- Comparisons with the Mac app's stills, without `GEOS_STILLS=` a folder of them or `mac` under `GEOS_REF`.
+- Omarchy's own validator, scanner, catalog and menu reader, without `OMARCHY_SRC=` its source. CI does not have it.
+- NASA's real server.
 
 | Part | Where |
 |---|---|

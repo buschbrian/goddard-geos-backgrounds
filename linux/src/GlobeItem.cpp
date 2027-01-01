@@ -15,10 +15,13 @@ public:
     GlobePictures arrived;
     bool keepsLights = false;
     bool isReleased = false;
+    std::shared_ptr<std::atomic<bool>> drawn;
+    std::function<bool(const char *)> refuses;
 
     void prepare() override {
         isReleased = false;
         if (!renderer) renderer = std::make_unique<GlobeRenderer>(window->rhi());
+        renderer->refuses = refuses;
         if (!arrived.land.isNull()) renderer->setLand(arrived.land, arrived.landSize);
         if (!arrived.lights.isNull() || !keepsLights) renderer->setLights(arrived.lights);
         arrived = {};
@@ -26,7 +29,9 @@ public:
         toClip.scale(float(1 / frame.scale));
         renderer->prepare(commandBuffer(), frame, toClip, float(inheritedOpacity()), renderTarget());
     }
-    void render(const RenderState *) override { renderer->draw(commandBuffer(), renderTarget()->pixelSize()); }
+    void render(const RenderState *) override {
+        if (renderer->draw(commandBuffer(), renderTarget()->pixelSize()) && !frame.drawn().isEmpty()) *drawn = true;
+    }
     void releaseResources() override {
         renderer.reset();
         isReleased = true;
@@ -120,6 +125,8 @@ QSGNode *GlobeItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         QMetaObject::invokeMethod(this, &GlobeItem::load, Qt::QueuedConnection);
     }
     node->frame = frame;
+    node->drawn = drawn;
+    node->refuses = refuses;
     if (!arrived.land.isNull()) {
         node->arrived.land = std::exchange(arrived.land, {});
         node->arrived.landSize = arrived.landSize;

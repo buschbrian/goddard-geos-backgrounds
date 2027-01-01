@@ -40,7 +40,7 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   check             look for new data now
   remove NAME       delete the downloaded data of a layer that is not in use
   margins T R B L   room for bars, in logical pixels, where the desktop does not tell. auto asks the desktop
-  status [--json]
+  status [--json]   without your cities and where they are, which city list tells
   quit
 
 goddard-geos-backgrounds watch                say "drawing" and "gone" as the globe comes and goes
@@ -54,11 +54,18 @@ static std::vector<std::shared_ptr<FieldStore>> stores() {
     return all;
 }
 
-App::App() : control([this](const QStringList &words) { return run(words); }), engine(stores(), settings.show, settings.includeForecast), updater(engine) {}
+static QString claimed(Control &control) {
+    if (!control.claim()) throw AlreadyRunning();
+    return Settings::defaultFile();
+}
+
+App::App()
+    : control([this](const QStringList &words) { return run(words); }), settings(claimed(control)),
+      engine(stores(), settings.show, settings.includeForecast), updater(engine) {}
 App::~App() = default;
 
-bool App::start() {
-    if (!control.listen()) return false;
+void App::start() {
+    if (!control.listen()) throw AlreadyRunning();
     engine.secondsPerDay = settings.secondsPerDay;
     connect(&power, &Power::changed, this, &App::matchPower);
     connect(&desktop, &Desktop::changed, this, &App::matchScreens);
@@ -67,6 +74,8 @@ bool App::start() {
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *screen) {
         std::erase_if(wallpapers, [&](auto &w) { return w->screen() == screen; });
         findChoices();
+        // With no screen left that shows the globe, whoever hid another background for it brings that back.
+        if (std::ranges::none_of(wallpapers, [](auto &w) { return w->hasShown(); })) control.announceDrawing(false);
     });
     for (Species s : engine.layers()) engine[s].prepareMotion(engine.phase());
     showScreens();
@@ -75,7 +84,6 @@ bool App::start() {
     updater.start();
     updater.followSystem();
     events.run(settings.showEvents);
-    return true;
 }
 
 void App::showScreens() {
@@ -163,7 +171,12 @@ template <class T, class Raw> static QString list(const std::vector<T> &all, Raw
 Reply App::run(const QStringList &words) {
     const QString command = words.value(0), value = words.value(1);
     const auto refused = [&](const QString &why) { return Reply{false, command + ": " + why}; };
-    const auto done = [&](auto &&...changes) { (changes(), ...); settings.save(); wake(); return Reply{}; };
+    const auto done = [&](auto &&...changes) {
+        (changes(), ...);
+        const bool isSaved = settings.save();
+        wake();
+        return isSaved ? Reply{} : refused("done for now, but " + Settings::defaultFile() + " could not be written, so it will be forgotten");
+    };
     /// on, off or toggle.
     const auto flip = [](const QString &word, bool now) -> std::optional<bool> {
         if (word == "on") return true;
@@ -257,8 +270,8 @@ Reply App::run(const QStringList &words) {
                 settings.from = better;
                 changed = "The view is now " + look::name(better).toLower() + ", so that " + p.name + " shows";
             }
-        done([&] { settings.showPlaces = true; apply(); });
-        return Reply{true, changed};
+        const Reply saved = done([&] { settings.showPlaces = true; apply(); });
+        return saved.ok ? Reply{true, changed} : saved;
     };
     if (command == "home") {
         auto &own = settings.ownCities;
@@ -293,7 +306,7 @@ Reply App::run(const QStringList &words) {
             own = places::adding({name, at->first, at->second}, own);
             // A home that was added again may have moved.
             if (own.back().isHome) return showHome();
-            done([&] { settings.showPlaces = true; apply(); });
+            if (const Reply saved = done([&] { settings.showPlaces = true; apply(); }); !saved.ok) return saved;
             const Tilt better = look::showing(settings.from, at->first);
             if (better == settings.from) return {};
             return {true, name + " hardly shows " + look::name(settings.from).toLower() + ". To see it: from " + look::raw(better)};
@@ -349,17 +362,34 @@ Reply App::run(const QStringList &words) {
         if (std::ranges::find(shown, *layer) != shown.end() || std::ranges::find(fading, *layer) != fading.end()) return refused(species::raw(*layer) + " is on screen. Choose another layer first");
         const qint64 bytes = engine.store(*layer).bytesOnDisk();
         if (bytes == 0) return refused("nothing of " + species::raw(*layer) + " is downloaded");
-        removal = removeLayer(*layer);
-        return {true, QString("Removed %1. To see it again, about %2 is downloaded from NASA").arg(LayerState::size(bytes), LayerState::size(LayerState::downloadBytes(*layer)))};
+        if (isRemoving) return refused("another layer is still being removed. Try again in a moment");
+        isRemoving = true;
+        const auto outcome = std::make_shared<Removal>();
+        removal = removeLayer(*layer, outcome);
+        if (outcome->reply) return *outcome->reply;
+        // A download of it has to stop first, and the answer waits for that.
+        return {true, {}, [outcome](std::function<void(const Reply &)> send) { outcome->send = std::move(send); }};
     }
     if (command == "status") return {true, value == "--json" ? QString::fromUtf8(QJsonDocument(json()).toJson()).trimmed() : this->words()};
     if (command == "quit") { QTimer::singleShot(0, qGuiApp, &QGuiApplication::quit); return {}; }
     return {command == "help", command == "help" ? help : "Not a command: " + command + "\n\n" + help};
 }
 
-Task<void> App::removeLayer(Species layer) {
-    co_await updater.stop(layer);
-    engine.remove(layer);
+Task<void> App::removeLayer(Species layer, std::shared_ptr<Removal> outcome) {
+    const qint64 bytes = engine.store(layer).bytesOnDisk();
+    Reply reply;
+    try {
+        co_await updater.stop(layer);
+        engine.remove(layer);
+        // It does nothing to a layer that came into use meanwhile.
+        reply = engine.store(layer).bytesOnDisk() ? Reply{false, "remove: " + species::raw(layer) + " is on screen. Choose another layer first"}
+            : Reply{true, QString("Removed %1. To see it again, about %2 is downloaded from NASA").arg(LayerState::size(bytes), LayerState::size(LayerState::downloadBytes(layer)))};
+    } catch (const std::exception &error) {
+        reply = {false, QString("remove: ") + error.what()};
+    }
+    isRemoving = false;
+    outcome->reply = reply;
+    if (outcome->send) outcome->send(reply);
 }
 
 static QString plain(QString label) { return label.replace("  ", " "); }
@@ -408,7 +438,7 @@ QJsonObject App::json() {
             {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)},
             {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
             {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"textSize", textSize::raw(settings.arrangement.text)},
-            {"globeSize", globeSize::raw(settings.arrangement.globe)}, {"cities", cityDensity::raw(settings.cities)}, {"ownCities", QJsonArray::fromVariantList(places::saved(settings.ownCities))},
+            {"globeSize", globeSize::raw(settings.arrangement.globe)}, {"cities", cityDensity::raw(settings.cities)},
             {"events", settings.showEvents}, {"fullRateOnBattery", settings.fullRateOnBattery}, {"onBattery", power.onBattery}, {"savesPower", power.savesPower},
             {"layers", layers}, {"screens", screens}};
 }

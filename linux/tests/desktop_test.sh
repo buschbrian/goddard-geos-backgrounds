@@ -31,6 +31,11 @@ wire 'get_layer_surface\(.*, 0, "goddard-geos-backgrounds"\)' "it is not on the 
 wire 'set_exclusive_zone\(-1\)' "it makes room for bars"
 wire 'set_anchor\(15\)' "it is not held by every edge"
 wire 'zwlr_layer_surface_v1.*configure\([0-9]+, 1920, 1080\)' "it does not fill the screen"
+# A region that nothing was added to, or clicks would stop at it.
+awk 'match($0, /new id wl_region[#@][0-9]+/) { id = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", id); added[id] = 0 }
+     match($0, /wl_region[#@][0-9]+\.add\(/) { id = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", id); added[id]++ }
+     match($0, /set_input_region\(wl_region[#@][0-9]+/) { id = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", id); told++; if (!(id in added) || added[id]) bad = 1 }
+     END { exit bad || !told }' "$work/wire.log" || fail "its input region is not empty"
 if grep -qE 'set_keyboard_interactivity\([12]\)' "$work/wire.log"; then fail "it takes the keyboard"; fi
 wire 'set_input_region\(wl_region' "it takes clicks"
 pass "asks for the background layer, the whole screen, no keys and no clicks"
@@ -51,6 +56,12 @@ grep -q "already running" "$work/second.log" || fail "a second copy must say why
 [[ $(status '.screens | length') == 1 ]] || fail "a second copy changed the first"
 pass "one copy"
 
+swaymsg -q -- output HEADLESS-1 mode --custom 1920x1080@144Hz
+until_true '[[ $(status ".screens[0].framesPerSecond | round") == 144 ]]' || fail "a faster refresh rate was not noticed"
+swaymsg -q -- output HEADLESS-1 mode --custom 1920x1080@60Hz
+until_true '[[ $(status ".screens[0].framesPerSecond | round") == 60 ]]' || fail "a slower refresh rate was not noticed"
+pass "follows the screen's refresh rate"
+
 swaymsg -q output HEADLESS-1 scale 1.5
 until_true '[[ $(status ".screens[0] | \"\(.width)x\(.height)@\(.scale)\"") == 1280x720@1.5 ]]' || fail "size at scale 1.5"
 pause 1
@@ -69,8 +80,10 @@ until_true '(( $(status ".screens[0].frames") > before + 5 ))' || fail "the firs
 pass "an output came and went"
 swaymsg -q output HEADLESS-1 disable
 until_true '[[ $(status ".screens | length") == 0 ]]' || fail "screens without an output"
+until_true '[[ $(tail -n 1 "$work/watch.log") == gone ]]' || fail "with no screen it still says that it draws"
 swaymsg -q output HEADLESS-1 enable
 until_true '[[ $(status ".screens | length") == 1 ]] && (( $(status ".screens[0].frames") > 5 ))' || fail "nothing after all outputs were gone"
+until_true '[[ $(tail -n 1 "$work/watch.log") == drawing ]]' || fail "the globe came back without saying so"
 pass "survives having no output at all"
 
 # On an upright screen nothing stands beside the globe to swap.
@@ -89,7 +102,7 @@ geos panels reset; geos cities standard
 pass "leaves out what changes nothing, and takes sizes"
 
 geos layer dust; geos theme day; geos colors neon; geos globe outlines; geos from north; geos places off; geos borders off; geos speed fast; geos panel legend off; geos swap top; geos city add "Null Island" 0 0
-[[ $(status '"\(.layer) \(.theme) \(.colors) \(.globe) \(.from) \(.places) \(.borders) \(.secondsPerDay) \(.hiddenPanels[0]) \(.swappedPanels[0]) \(.ownCities[0].name)"') == "dust day neon outlines north true false 2 legend top Null Island" ]] || fail "commands"
+[[ $(status '"\(.layer) \(.theme) \(.colors) \(.globe) \(.from) \(.places) \(.borders) \(.secondsPerDay) \(.hiddenPanels[0]) \(.swappedPanels[0]) \(has("ownCities"))"') == "dust day neon outlines north true false 2 legend top false" && $(geos city list) == "Null Island  0, 0" ]] || fail "commands"
 pause 3
 grim "$pictures/day.png"
 if geos layer cheese 2>/dev/null; then fail "a wrong name must fail"; fi
@@ -129,4 +142,7 @@ geos quit
 wait "$pid" || fail "it quit with $?"
 until_true '[[ $(tail -n 1 "$work/watch.log") == gone ]]' || fail "quitting was not noticed"
 pass "a crash and a quit are noticed"
+for one in scale-1 scale-1.5 two sizes day paused-night; do [[ -s $pictures/$one.png ]] || fail "no picture $one"; done
+# Nothing was fetched, or it would be here. A folder of fields that was handed in has its own.
+[[ -n ${GEOS_DATA:-} || -z $(find "$work" -name '*.f16' -print -quit) ]] || fail "it downloaded from NASA"
 if grep -iE "warning|error|critical" "$work/program.log"; then fail "its log has complaints"; fi

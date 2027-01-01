@@ -33,9 +33,11 @@ QString Settings::defaultFile() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/goddard-geos-backgrounds/settings.conf";
 }
 
-Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
+Settings::Settings(const QString &path) : path(path) {
+    QSettings file(path, QSettings::IniFormat);
     auto word = [&](const char *key) { return file.value(key).toString(); };
-    auto flag = [&](const char *key, bool standard) { return file.value(key, standard).toBool(); };
+    // Only the two words count, so that anything else turns nothing on.
+    auto flag = [&](const char *key, bool standard) { return word(key) == "true" || (word(key) != "false" && standard); };
     show = show::named(word("show")).value_or(show);
     theme = themeChoice::named(word("theme")).value_or(theme);
     colors = look::palette(word("colors")).value_or(colors);
@@ -48,7 +50,7 @@ Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
     showEvents = flag("showEvents", showEvents);
     includeForecast = flag("includeForecast", includeForecast);
     fullRateOnBattery = flag("fullRateOnBattery", fullRateOnBattery);
-    if (file.contains("turnsGlobe")) turnsGlobe = flag("turnsGlobe", true);
+    if (word("turnsGlobe") == "true" || word("turnsGlobe") == "false") turnsGlobe = flag("turnsGlobe", true);
     if (auto sides = word("margins").split(' ', Qt::SkipEmptyParts); sides.size() == 4)
         margins = QMargins(sides[3].toInt(), sides[0].toInt(), sides[1].toInt(), sides[2].toInt());
     for (const QString &one : word("hiddenPanels").split(' ')) if (const auto p = panel::named(one)) arrangement.hidden.insert(*p);
@@ -57,7 +59,14 @@ Settings::Settings(const QString &path) : file(path, QSettings::IniFormat) {
     arrangement.globe = globeSize::named(word("globeSize")).value_or(arrangement.globe);
     cities = cityDensity::named(word("cities")).value_or(cities);
     unavailable = word("unavailable").split(' ', Qt::SkipEmptyParts);
-    ownCities = places::read(QJsonDocument::fromJson(word("ownCities").toUtf8()).array().toVariantList());
+    const QString cityText = file.value("ownCities").toStringList().join(',');   // a comma outside quotes makes a list of it
+    const QJsonDocument cityList = QJsonDocument::fromJson(cityText.toUtf8());
+    ownCities = places::read(cityList.array().toVariantList());
+    if (!cityText.isEmpty() && (!cityList.isArray() || size_t(cityList.array().size()) != ownCities.size())) {
+        qWarning("Not every city in %s could be read. They are kept as ownCitiesUnread", qPrintable(path));
+        damaged = ownCities;
+        file.setValue("ownCitiesUnread", cityText);
+    }
     save();
 }
 
@@ -65,7 +74,8 @@ Look Settings::look(bool prefersLight) const {
     return {theme == ThemeChoice::Match ? (prefersLight ? Theme::Day : Theme::Night) : Theme(theme), colors, globe, from};
 }
 
-void Settings::save() {
+bool Settings::save() {
+    QSettings file(path, QSettings::IniFormat);   // a new one each time, as its error would stay
     file.setValue("show", show::raw(show));
     file.setValue("theme", themeChoice::raw(theme));
     file.setValue("colors", look::raw(colors));
@@ -90,6 +100,10 @@ void Settings::save() {
     file.setValue("globeSize", globeSize::raw(arrangement.globe));
     file.setValue("cities", cityDensity::raw(cities));
     file.setValue("unavailable", unavailable.join(' '));
-    file.setValue("ownCities", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(places::saved(ownCities))).toJson(QJsonDocument::Compact)));
+    if (!damaged || ownCities != *damaged) {
+        damaged.reset();
+        file.setValue("ownCities", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(places::saved(ownCities))).toJson(QJsonDocument::Compact)));
+    }
     file.sync();
+    return file.status() == QSettings::NoError && file.isWritable();
 }

@@ -11,6 +11,8 @@ class QLocalSocket;
 struct Reply {
     bool ok = true;
     QString text;
+    /// For an answer that takes a while: called with what sends it. The others are empty then.
+    std::function<void(std::function<void(const Reply &)>)> later = {};
 };
 
 class Control : public QObject {
@@ -20,10 +22,12 @@ public:
     static QString defaultPath();
 
     explicit Control(std::function<Reply(const QStringList &)> answer, const QString &path = defaultPath(), QObject *parent = nullptr);
+    /// Takes the one lock, before anything shared is touched. False if another copy has it. Throws std::runtime_error if it cannot be made.
+    bool claim();
     /// False if another copy already runs. Throws std::runtime_error if the socket cannot be made.
     bool listen();
-    /// Tells every watcher, now and later, that the globe is on screen.
-    void announceDrawing();
+    /// Tells every watcher, now and later, whether the globe is on screen.
+    void announceDrawing(bool = true);
 
 private:
     void read(QLocalSocket *);

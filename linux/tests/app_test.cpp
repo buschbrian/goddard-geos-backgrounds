@@ -1,6 +1,7 @@
 // The program's own parts: settings, commands, the socket, what the desktop tells, and the words about downloads.
 #include "App.h"
 #include "FieldStore.h"
+#include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -133,10 +134,7 @@ private slots:
         });
         QVERIFY(commands.listen(home.filePath("RUNTIME_DIR/hypr/test/.socket.sock")) && events.listen(home.filePath("RUNTIME_DIR/hypr/test/.socket2.sock")));
         qputenv("HYPRLAND_INSTANCE_SIGNATURE", "test");
-        // Its questions wait for an answer, so the compositor here needs a thread of its own.
-        QThread thread;
-        commands.moveToThread(&thread);
-        thread.start();
+        // The compositor here is on this same thread, which can only answer a question that nothing waits for.
         Desktop *desktop = new Desktop(this);
         qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
         QTRY_COMPARE(desktop->facts("DP-1").reserved, QMargins(0, 10, 0, 0));
@@ -151,9 +149,6 @@ private slots:
         told->write("openwindow>>80,1,kitty,kitty\nfullscreen>>1\n");
         QTRY_VERIFY(desktop->facts("DP-1").isCovered);
         delete desktop;
-        QMetaObject::invokeMethod(&commands, [&] { commands.close(); commands.moveToThread(qApp->thread()); }, Qt::BlockingQueuedConnection);
-        thread.quit();
-        thread.wait();
     }
 
     void sizesFollowFromTheData() {
@@ -241,7 +236,7 @@ private slots:
         QVERIFY(app.run({"city", "add", "Salt Lake City", "40.76", "-111.89"}).ok && app.run({"city", "add", "Salt Lake City", "40.8,", "-111.9"}).ok && now("places").toBool());
         QCOMPARE(run("city list").text, "Salt Lake City  40.8, -111.9");
         QVERIFY(!run("city add Millcreek").ok && !run("city add Nowhere 91 0").ok && !run("city remove Nowhere").ok && !run("city").ok);
-        QVERIFY(app.run({"city", "remove", "Salt Lake City"}).ok && now("ownCities").toArray().isEmpty() && run("city add Here 1 2").ok);
+        QVERIFY(app.run({"city", "remove", "Salt Lake City"}).ok && run("city list").text == "No cities of your own" && run("city add Here 1 2").ok);
         QVERIFY(app.run({"city", "add", "There", "40°41′24″ N, 111°52′48″ W"}).ok && app.run({"city", "remove", "There"}).ok);
         QVERIFY(run("text large").ok && run("globe-size medium").ok && run("cities most").ok && run("places off").ok && run("cities few").ok);
         QVERIFY(now("textSize") == "large" && now("globeSize") == "medium" && now("cities") == "few" && now("places").toBool());
@@ -294,6 +289,138 @@ private slots:
         QVERIFY(actions > 35 && marks > 30);
     }
 
+    void aBusyCompositorStallsNothing() {
+        QDir().mkpath(home.filePath("RUNTIME_DIR/hypr/busy"));
+        QLocalServer commands, events;   // answers nothing
+        QVERIFY(commands.listen(home.filePath("RUNTIME_DIR/hypr/busy/.socket.sock")) && events.listen(home.filePath("RUNTIME_DIR/hypr/busy/.socket2.sock")));
+        qputenv("HYPRLAND_INSTANCE_SIGNATURE", "busy");
+        Desktop desktop;
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        QElapsedTimer since;
+        since.start();
+        qint64 longest = 0;
+        QTimer tick;
+        connect(&tick, &QTimer::timeout, [&] { longest = std::max(longest, since.restart()); });
+        tick.start(10);
+        QTest::qWait(700);
+        QVERIFY2(longest < 150, qPrintable(QString::number(longest)));
+    }
+
+    void aDamagedSettingIsNotWrittenOver() {
+        const QString path = home.filePath("damaged.conf");
+        const auto write = [&](const QByteArray &text) { QFile file(path); QVERIFY(file.open(QFile::WriteOnly)); file.write(text); };
+        const auto stored = [&](const char *key) { return QSettings(path, QSettings::IniFormat).value(key).toString(); };
+        write("[General]\nownCities=\"[{broken\"\nshowEvents=yes please\nincludeForecast=1x\nturnsGlobe=maybe\n");
+        {
+            Settings s(path);
+            QVERIFY(s.ownCities.empty() && !s.showEvents && !s.includeForecast && !s.turnsGlobe);
+            QCOMPARE(stored("ownCities"), "[{broken");
+            s.theme = ThemeChoice::Day;
+            QVERIFY(s.save());
+            QCOMPARE(stored("ownCities"), "[{broken");
+            s.ownCities = {{"Here", 1, 2}};
+            QVERIFY(s.save() && stored("ownCities").contains("Here"));
+            QCOMPARE(stored("ownCitiesUnread"), "[{broken");
+        }
+        // One entry of two that cannot be read.
+        const QByteArray half = R"([{"name":"A","latitude":1,"longitude":1},{"name":"B"}])";
+        QFile::remove(path);
+        { QSettings file(path, QSettings::IniFormat); file.setValue("ownCities", QString::fromUtf8(half)); }
+        Settings s(path);
+        QVERIFY(s.ownCities.size() == 1 && s.save());
+        QCOMPARE(stored("ownCities"), QString::fromUtf8(half));
+    }
+
+    void aSaveThatFailsIsTold() {
+        // A folder stands where the file should be, which stops root too.
+        const QString path = Settings::defaultFile();
+        QFile::remove(path);
+        QVERIFY(QDir().mkpath(path));
+        {
+            Settings s(path);
+            QVERIFY(!s.save());
+            App app;
+            const Reply reply = app.run({"theme", "day"});
+            QVERIFY2(!reply.ok && reply.text.contains("could not be written"), qPrintable(reply.text));
+            QVERIFY(!app.run({"city", "add", "Here", "1", "2"}).ok);
+        }
+        QVERIFY(QDir(path).removeRecursively());
+    }
+
+    void aSecondCopyTouchesNothing() {
+        QLockFile first(Control::defaultPath() + ".lock");
+        first.setStaleLockTime(0);
+        QVERIFY(first.tryLock(0));
+        const QString path = Settings::defaultFile();
+        QDir().mkpath(QFileInfo(path).path());
+        QFile::remove(path);
+        QVERIFY_THROWS_EXCEPTION(AlreadyRunning, App app);
+        QVERIFY(!QFile::exists(path));
+    }
+
+    /// A removal that fails says so, and one after another both happen.
+    void aRemovalTellsWhatHappened() {
+        const QString dust = FieldStore::defaultFolder(Species::Dust), carbon = FieldStore::defaultFolder(Species::Carbon);
+        for (Species s : {Species::Dust, Species::Carbon}) QDir(FieldStore::defaultFolder(s)).removeRecursively();
+        // A link cannot be removed as a folder, which stops root too.
+        const QString elsewhere = home.filePath("elsewhere");
+        fill(Species::Dust, 2);
+        QVERIFY(QDir().rename(dust, elsewhere) && QFile::link(elsewhere, dust));
+        {
+            App linked;
+            QVERIFY(linked.run({"layer", "salt"}).ok);
+            const Reply failed = linked.run({"remove", "dust"});
+            QVERIFY2(!failed.ok && failed.text.contains("could not be removed") && !failed.later, qPrintable(failed.text));
+        }
+        QFile::remove(dust);
+        fill(Species::Dust, 2);
+        fill(Species::Carbon, 2);
+        App whole;
+        QVERIFY(whole.run({"layer", "salt"}).ok);
+        const Reply one = whole.run({"remove", "dust"}), two = whole.run({"remove", "carbon"});
+        QVERIFY2(one.ok && two.ok, qPrintable(one.text + two.text));
+        QVERIFY(QDir(dust).isEmpty() && QDir(carbon).isEmpty());
+    }
+
+    /// The unit must not go on restarting where no background can ever be held, and must where the desktop is only not up yet.
+    void aDesktopWithoutLayerShellEndsItForGood() {
+        const QString socket = home.filePath("RUNTIME_DIR/bare");
+        QLocalServer desktop;   // a compositor that offers nothing
+        QVERIFY(desktop.listen(socket));
+        connect(&desktop, &QLocalServer::newConnection, [&] {
+            QLocalSocket *client = desktop.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, client, [client] {
+                // Each request is its object, its size and number, and a new id. Only the wish to be told when all is said needs an answer.
+                quint32 asked[3];
+                while (client->read(reinterpret_cast<char *>(asked), sizeof asked) == sizeof asked) {
+                    const quint32 done[]{asked[2], 12u << 16, 0};
+                    if (asked[0] == 1 && (asked[1] & 0xffff) == 0) client->write(reinterpret_cast<const char *>(done), sizeof done);
+                }
+            });
+        });
+        const auto ended = [&] {
+            QProcess program;
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            environment.insert("WAYLAND_DISPLAY", socket);
+            program.setProcessEnvironment(environment);
+            program.start(PROGRAM, QStringList());
+            return QTest::qWaitFor([&] { return program.state() == QProcess::NotRunning; }) ? program.exitCode() : -1;
+        };
+        QCOMPARE(ended(), 69);
+        desktop.close();
+        QCOMPARE(ended(), 1);
+        QFile unit(SOURCE "/packaging/goddard-geos-backgrounds.service.in");
+        QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69\n"));
+    }
+
+    void thePackageCanRunItsChecks() {
+        QFile file(SOURCE "/packaging/PKGBUILD");
+        QVERIFY(file.open(QFile::ReadOnly));
+        const QByteArray text = file.readAll();
+        const auto at = text.indexOf("\ncheckdepends=(");
+        QVERIFY(at >= 0 && text.mid(at + 1, text.indexOf(')', at) - at).contains("vulkan-swrast"));
+    }
+
     void oneCopyAnswers() {
         const QString path = home.filePath("RUNTIME_DIR/test.sock");
         int asked = 0;
@@ -321,6 +448,25 @@ private slots:
         first->announceDrawing();
         QTRY_VERIFY(watcher.canReadLine());
         QCOMPARE(watcher.readAll(), "drawing\n");
+        first->announceDrawing(false);
+        QTRY_VERIFY(watcher.canReadLine());
+        QCOMPARE(watcher.readAll(), "gone\n");
+        // A line that is too long is not answered, also when it ends.
+        QCOMPARE(say("[\"yes\",\"" + QByteArray(70'000, 'a') + "\"]\n"), "");
+        QCOMPARE(asked, 2);
+        // An answer that comes later.
+        std::function<void(const Reply &)> send;
+        const QString slowPath = home.filePath("RUNTIME_DIR/slow.sock");
+        Control slow([&](const QStringList &) { return Reply{true, {}, [&](auto s) { send = s; }}; }, slowPath);
+        QVERIFY(slow.listen());
+        QLocalSocket asker;
+        asker.connectToServer(slowPath);
+        asker.write("[\"remove\"]\n");
+        QTRY_VERIFY(send);
+        QCOMPARE(asker.bytesAvailable(), 0);
+        send({false, "no"});
+        QTRY_COMPARE(asker.state(), QLocalSocket::UnconnectedState);
+        QCOMPARE(asker.readAll(), "1no");
         first.reset();
         QTRY_COMPARE(watcher.state(), QLocalSocket::UnconnectedState);
         QVERIFY(second.listen());

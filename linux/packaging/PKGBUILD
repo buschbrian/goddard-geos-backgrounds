@@ -8,6 +8,7 @@ url="https://github.com/buschbrian/goddard-geos-backgrounds"
 license=(MIT)
 depends=(bash glibc layer-shell-qt libgcc libstdc++ qt6-base qt6-declarative wayland)
 makedepends=(cmake git ninja qt6-shadertools vulkan-headers)
+checkdepends=(vulkan-swrast)   # the tests draw with Vulkan, also where there is no GPU
 optdepends=(
   'inter-font: the typeface it is designed with'
   'upower: fewer frames on battery'
@@ -32,7 +33,8 @@ build() {
 }
 
 check() {
-  ctest --test-dir build --output-on-failure
+  # Drawn in software, so that a GPU the tests have not met cannot stop the build.
+  VK_LOADER_DRIVERS_SELECT='lvp_icd*' LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build --output-on-failure
 }
 
 package() {

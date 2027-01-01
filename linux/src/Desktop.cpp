@@ -54,37 +54,16 @@ DesktopFacts swayFacts(const QByteArray &outputs, const QByteArray &workspaces) 
     return all;
 }
 
-/// One question, one answer. Both compositors reply within a millisecond or so.
-static QByteArray hyprland(const QString &path, const QByteArray &question) {
-    QLocalSocket socket;
-    socket.connectToServer(path);
-    if (!socket.waitForConnected(200)) return {};
-    socket.write(question);
-    while (socket.waitForReadyRead(200)) {}
-    return socket.readAll();
-}
-
 static QByteArray swayMessage(quint32 type, const QByteArray &text = {}) {
     const quint32 head[]{quint32(text.size()), type};
     return "i3-ipc" + QByteArray(reinterpret_cast<const char *>(head), 8) + text;
 }
 
-static QByteArray sway(const QString &path, quint32 type) {
-    QLocalSocket socket;
-    socket.connectToServer(path);
-    if (!socket.waitForConnected(200)) return {};
-    socket.write(swayMessage(type));
-    QByteArray reply;
-    while (reply.size() < 14 || reply.size() < 14 + qFromUnaligned<quint32>(reply.constData() + 6)) {
-        if (!socket.waitForReadyRead(200)) return {};
-        reply += socket.readAll();
-    }
-    return reply.mid(14);
-}
-
 Desktop::Desktop(QObject *parent) : QObject(parent) {
     soon.setSingleShot(true);
     connect(&soon, &QTimer::timeout, this, &Desktop::ask);
+    deadline.setSingleShot(true);
+    connect(&deadline, &QTimer::timeout, this, &Desktop::finish);
     connect(&events, &QLocalSocket::connected, this, [this] {
         if (kind == Kind::Sway) events.write(swayMessage(2, R"(["workspace","output","window"])"));
         ask();
@@ -119,10 +98,46 @@ void Desktop::listen() {
 }
 
 void Desktop::ask() {
-    const DesktopFacts next = kind == Kind::Hyprland ? hyprlandFacts(hyprland(commands, "j/monitors"), hyprland(commands, "j/clients"))
-                                                     : swayFacts(sway(commands, 3), sway(commands, 1));
+    // News that came while asking may not be in the answer.
+    if (asking) { isStale = true; return; }
+    asking = std::make_unique<QObject>();
+    awaited = 2;
+    deadline.start(500);
+    for (int i : {0, 1}) {
+        replies[i].clear();
+        auto *socket = new QLocalSocket(asking.get());
+        const bool isSway = kind == Kind::Sway;
+        const QByteArray question = isSway ? swayMessage(i ? 1 : 3) : QByteArray(i ? "j/clients" : "j/monitors");
+        connect(socket, &QLocalSocket::connected, this, [socket, question] { socket->write(question); });
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket, isSway, i] {
+            replies[i] += socket->readAll();
+            // Sway says how long its answer is. Hyprland closes after its own.
+            if (!isSway || replies[i].size() < 14 || replies[i].size() < 14 + qFromUnaligned<quint32>(replies[i].constData() + 6)) return;
+            replies[i].remove(0, 14);
+            socket->disconnect(this);
+            answered();
+        });
+        if (!isSway) connect(socket, &QLocalSocket::disconnected, this, [this, socket, i] {
+            replies[i] += socket->readAll();
+            answered();
+        });
+        socket->connectToServer(commands);
+    }
+}
+
+void Desktop::answered() {
+    if (!--awaited) finish();
+}
+
+void Desktop::finish() {
+    const DesktopFacts next = awaited ? DesktopFacts()
+        : kind == Kind::Hyprland ? hyprlandFacts(replies[0], replies[1]) : swayFacts(replies[0], replies[1]);
+    deadline.stop();
+    for (auto *socket : asking->findChildren<QLocalSocket *>()) socket->disconnect(this);
+    asking.release()->deleteLater();
     // No answer: what was known still holds, and a busy compositor is asked again.
     if (next.isEmpty()) return soon.start(2000);
+    if (std::exchange(isStale, false)) soon.start(150);
     if (next == now) return;
     now = next;
     emit changed();
