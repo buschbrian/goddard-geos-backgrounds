@@ -52,3 +52,14 @@ private func layout(_ size: CGSize) -> Layout { Layout(size: size, free: CGRect(
     #expect(!places.shown.contains { $0.name == "Nairobi" })
     #expect(Set(Place.all.map(\.name)).count == Place.all.count)
 }
+
+/// Millcreek is beside Salt Lake City, which gives way to it.
+@MainActor @Test func yourOwnCityComesFirst() {
+    for own in [[], [Place("Millcreek", 40.69, -111.88)]] {
+        let places = PlacesLayer(pixelsPerPoint: 1, look: Style(tilt: .north), own: own)
+        places.place(layout(CGSize(width: 1800, height: 1169)))
+        places.update(longitude: -111)
+        let names = places.shown.filter { $0.opacity > 0.9 }.map(\.name)
+        #expect(names.contains("Millcreek") == !own.isEmpty && names.contains("Salt Lake City") == own.isEmpty, "\(names)")
+    }
+}

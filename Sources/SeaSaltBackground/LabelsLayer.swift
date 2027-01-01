@@ -27,6 +27,9 @@ final class TextLine: CATextLayer {
         settle()
     }
 
+    /// At the left or right edge of a block this wide.
+    func put(at isLeft: Bool, of width: CGFloat, baseline: CGFloat) { put(x: isLeft ? 0 : width, baseline: baseline, edge: isLeft ? .left : .right) }
+
     func say(_ text: String) {
         guard string as? String != text else { return }
         string = text
@@ -92,6 +95,8 @@ final class LabelsLayer: CALayer {
     /// The date is here only where no panel has it. With panels the line says how long the timeline is.
     private var date, span, first, last, credit, note, percent: TextLine!
     private let sources = CALayer()
+    /// The timeline with its words, and the color scale where there is no legend beside the globe.
+    private let dates = CALayer(), key = CALayer()
     /// During a first load, beside the globe, where the main number will be.
     private let loading = CALayer()
     private var loadingName, loadingPercent: TextLine!, loadingCount: [TextLine] = []
@@ -143,8 +148,10 @@ final class LabelsLayer: CALayer {
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
         (loadingName, loadingPercent) = (text(14, .medium), text(62, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
-        for t in [date, span, percent, run, first, last, markDate, note, credit, banner, title, unit, scaleNote] { addSublayer(t!) }
-        barNames.forEach(addSublayer)
+        [dates, key].forEach(addSublayer)
+        for t in [date, span, percent, run, first, last, markDate, note] { dates.addSublayer(t!) }
+        for t in [title, unit, scaleNote] + barNames { key.addSublayer(t!) }
+        for t in [credit, banner] { addSublayer(t!) }
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
         banner.isHidden = true
@@ -154,7 +161,6 @@ final class LabelsLayer: CALayer {
         for (i, line) in (["SOURCES"] + Self.shownCredit(look)).enumerated() {
             let t = i == 0 ? text(12, .semibold) : text()
             t.string = line
-            t.put(x: 0, baseline: Layout.lowerLine(i))
             sources.addSublayer(t)
         }
         track.backgroundColor = theme.rule(0.22)
@@ -168,7 +174,7 @@ final class LabelsLayer: CALayer {
         mark.backgroundColor = theme.ink(0.9)
         loaded.lineWidth = 2
         loaded.contentsScale = pixelsPerPoint
-        [track, loaded, ahead, fill, aheadFill, mark, knob].forEach(addSublayer)
+        [track, loaded, ahead, fill, aheadFill, mark, knob].forEach(dates.addSublayer)
 
         for bar in bars {
             bar.startPoint = CGPoint(x: 0, y: 0.5)
@@ -176,7 +182,7 @@ final class LabelsLayer: CALayer {
             bar.cornerRadius = 2
             bar.borderWidth = 1
             bar.borderColor = theme.rule(0.35)
-            addSublayer(bar)
+            key.addSublayer(bar)
         }
     }
 
@@ -223,8 +229,8 @@ final class LabelsLayer: CALayer {
             line.backgroundColor = theme.ink(0.5)
             let text = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
             text.string = String(format: "%g", value) + (value == top ? "+" : "")
-            addSublayer(line)
-            addSublayer(text)
+            key.addSublayer(line)
+            key.addSublayer(text)
             return (value, line, text)
         }
         drawnTo = nil
@@ -249,22 +255,26 @@ final class LabelsLayer: CALayer {
         percent.put(x: hasLegend ? l.midX : l.maxX, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : .right)
         run.isHidden = hasLegend
         run.put(x: l.minX, baseline: l.minY + Layout.titleLine + (layout.statistics == nil ? Layout.line : 0))
-        for part in [title!, unit!, scaleNote!] + ticks.flatMap({ [$0.line, $0.text] }) { part.isHidden = hasLegend }
-        for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (hasLegend || i >= species.count, hasLegend || species.count < 2) }
+        key.isHidden = hasLegend || !layout.shows(.legend)
+        for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (i >= species.count, species.count < 2) }
         divide()
         first.put(x: l.minX, baseline: l.minY + Layout.dateLine)
         last.put(x: l.maxX, baseline: l.minY + Layout.dateLine, edge: .right)
-        note.put(x: hasLegend ? l.maxX : l.minX, baseline: l.minY + Layout.noteLine, edge: hasLegend ? .right : .left)
+        note.put(x: layout.isOnLeft(l) ? l.minX : l.maxX, baseline: l.minY + Layout.noteLine, edge: layout.isOnLeft(l) ? .left : .right)
         credit.put(x: l.minX, baseline: l.minY + Layout.noteLine - 16)
         credit.isHidden = layout.sources != nil
-        sources.isHidden = layout.sources == nil
-        if let s = layout.sources { sources.frame = s.snapped(to: pixelsPerPoint) }
+        sources.isHidden = layout.sources == nil || !layout.shows(.sources)
+        if let s = layout.sources {
+            sources.frame = s.snapped(to: pixelsPerPoint)
+            for (i, line) in (sources.sublayers ?? []).enumerated() { (line as? TextLine)?.put(at: layout.isOnLeft(s), of: s.width, baseline: Layout.lowerLine(i)) }
+        }
         if let side = layout.flanks?.right {
             loading.frame = side.snapped(to: pixelsPerPoint)
             let y = Layout.sideLines[0]
-            loadingName.put(x: side.width, baseline: y.label, edge: .right)
-            loadingPercent.put(x: side.width, baseline: y.number, edge: .right)
-            for (i, line) in loadingCount.enumerated() { line.put(x: side.width, baseline: y.number - 26 - CGFloat(i) * Layout.line, edge: .right) }
+            let isLeft = layout.isOnLeft(side)
+            loadingName.put(at: isLeft, of: side.width, baseline: y.label)
+            loadingPercent.put(at: isLeft, of: side.width, baseline: y.number)
+            for (i, line) in loadingCount.enumerated() { line.put(at: isLeft, of: side.width, baseline: y.number - 26 - CGFloat(i) * Layout.line) }
         }
         // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
         needsBanner = layout.method == nil
@@ -324,6 +334,9 @@ final class LabelsLayer: CALayer {
             divide()
             drawnTo = nil
         }
+        // A first load says how far it is, whatever is turned off.
+        let noDates = !(layout?.shows(.timeline) ?? true) && !moment.isWaiting
+        if dates.isHidden != noDates { dates.isHidden = noDates }
         if opacity != Float(moment.captions) { opacity = Float(moment.captions) }
         if moment.loaded != drawnLoaded {
             drawnLoaded = moment.loaded

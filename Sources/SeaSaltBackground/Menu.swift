@@ -81,7 +81,7 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), own: [Place] = [], showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
 
     func state(of show: Show) -> LayerState {
         LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
@@ -99,6 +99,26 @@ struct MenuContents {
     var removable: [(species: Species, bytes: Int)] {
         Species.allCases.filter { !engine.show.species.contains($0) && !engine.layers.contains($0) }
             .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
+    }
+
+    /// A status as a short line with the rest under it, in lines of up to 26 characters.
+    static func short(_ status: String) -> (title: String, words: String?) {
+        if status.hasPrefix("Loading "), let comma = status.lastIndex(of: ",") { return (String(status[..<comma]), String(status[comma...].dropFirst(2))) }
+        let parts = status.split(separator: ". ", maxSplits: 1).map(String.init)
+        if parts[0].count <= 25 { return (parts[0], parts.count > 1 ? parts[1] : nil) }
+        var lines: [String] = []
+        for word in status.split(separator: " ") {
+            if let last = lines.last, last.count + word.count < 26 { lines[lines.count - 1] += " \(word)" } else { lines.append(String(word)) }
+        }
+        return ("Download waiting", lines.joined(separator: "\n"))
+    }
+
+    /// After the dates of the analysis.
+    private var forecastWords: String {
+        guard engine.includesForecast, let window = engine.window else { return "" }
+        if !engine.layers.allSatisfy(\.hasForecast) { return "\nNo forecast for this layer" }
+        if window.run != nil { return "\nForecast to \(window.last.dayLabel)" }
+        return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
     }
 
     static func removalQuestion(_ species: Species, bytes: Int) -> (title: String, text: String) {
@@ -125,24 +145,15 @@ struct MenuContents {
         }
         let heading = NSMenuItem.sectionHeader(title:), line = NSMenuItem.separator
 
-        // What is on screen, and how its download is going.
+        // What is on screen, and how its download is going. Kept to short lines, because the longest one sets the width of the menu.
         let names = engine.layers.map(\.name).enumerated().map { $0 == 0 ? $1 : $1.lowercased() }.joined(separator: " and ")
-        func plain(_ label: String) -> String { label.replacingOccurrences(of: "  ", with: " ") }
-        var all = [item((engine.paused ? "Paused: " : "") + names, under: engine.window.map { plain("\($0.oldest.dayLabel) to \($0.newest.label)") } ?? "No data yet")]
-        all += engine.statuses.map { item($0) }
-        if let words = Freshness.summary(freshness) { all.append(item(engine.statuses.isEmpty ? words.title : "Data", under: words.times)) }
-        if engine.includesForecast, let window = engine.window {
-            let words = if !engine.layers.allSatisfy(\.hasForecast) { "none for \(engine.species.name.lowercased())" }
-                else if let run = window.run { plain("to \(window.last.label), run started \(run.label)") }
-                else if engine.nextRun != nil { "starts when the loop restarts" }
-                else { (engine.forecastStatus ?? "No forecast to show yet") }
-            all.append(item("Forecast: " + words))
-        }
+        var all = [item((engine.paused ? "Paused: " : "") + names, under: engine.window.map { "\($0.oldest.dayLabel) to \($0.newest.dayLabel)" + forecastWords } ?? "No data yet")]
+        all += engine.statuses.map { let (title, words) = Self.short($0); return item(title, under: words) }
         all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
         // The state stands at the end of the line, and only where there is something to say.
+        all.append(heading("Layers"))
         for (i, show) in Show.allCases.enumerated() {
-            if show == .salt { all.append(heading("Particles in the Air")) } else if show == .vapor { all.append(heading("Water")) } else if show == .turns { all.append(line()) }
             let state = state(of: show), row = item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: i)
             row.badge = state.badge.map { NSMenuItemBadge(string: $0) }
             row.toolTip = state.words
@@ -150,12 +161,17 @@ struct MenuContents {
             all.append(row)
         }
 
-        all += [heading("Show"),
-                item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
-                item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
-                item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
-                item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
-                item("Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels)]
+        let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
+                     item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
+                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents),
+                     heading("Your Cities")]
+            + own.enumerated().map { item("Remove \($1.name)", #selector(App.removeCity), tag: $0) } + [item("Add a City…", #selector(App.addCity), key: "a")]
+        // A panel cannot be chosen while all of them are off.
+        let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
+            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
+            + [heading("Swap Left and Right")]
+            + Row.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
+            + [line(), item("Put Everything Back", arrangement == Arrangement() ? nil : #selector(App.resetPanels))]
 
         func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
             [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
@@ -165,6 +181,9 @@ struct MenuContents {
         let next = next
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
         all += [line(),
+                item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
+                submenu("On the Globe", globe),
+                submenu("Data Panels", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
                     + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
                 submenu("Playback", [
@@ -174,12 +193,12 @@ struct MenuContents {
                     item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe),
                     item("Smoothest Motion on Battery", #selector(App.toggleFullRate), on: fullRateOnBattery),
                     heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
-                submenu("Data", [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
+                submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),
                 line(),
                 item("Open at Login", #selector(App.toggleLogin), on: opensAtLogin),
-                item("Quit Goddard GEOS Backgrounds", #selector(App.quit), key: "q")]
+                item("Quit", #selector(App.quit), key: "q")]
         return all
     }
 
