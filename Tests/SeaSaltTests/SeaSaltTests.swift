@@ -541,7 +541,9 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {
-                    let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, species.top * 4)
+                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged.
+                    let far = species.top * (species == .vapor ? 1.5 : 4)
+                    let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, far)
                     #expect(abs(end - start) > 40, "\(theme) \(palette) \(species): the field is not in the picture")
                     #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
                 }

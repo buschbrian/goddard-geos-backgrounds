@@ -104,8 +104,9 @@ final class EventsLayer: CALayer {
         credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
     }
 
+    private var strength = 1.0
     var shown: [Shown] {
-        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity * globe.opacity)) }
+        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity) * strength) }
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
@@ -129,7 +130,9 @@ final class EventsLayer: CALayer {
         }
         // A label never shows without the field it explains.
         let opacity = moment.isWaiting || moment.window == nil ? 0 : min(moment.saltOpacity, moment.captions)
-        globe.opacity = Float(opacity)
+        strength = opacity
+        // On a visit that fades instead of moving, the words beside the globe stay.
+        globe.opacity = Float(opacity * (moment.view?.opacity ?? 1))
         guard opacity > 0, let window = moment.window else { return }
 
         let pair = window.bracket(at: moment.phase)

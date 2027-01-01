@@ -222,12 +222,12 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         panels.update(moment, stats: moment.layers.map { engine[$0].statistics }, homes: moment.layers.map { engine[$0].home })
     }
 
-    /// The globe with its names, over the page.
+    /// The globe with its names, over the page. The events fade their own.
     private func setOpacity(_ opacity: Float) {
         guard metal.opacity != opacity else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in [metal, events, places] { layer.opacity = opacity }
+        for layer in [metal, places] { layer.opacity = opacity }
         CATransaction.commit()
     }
 
