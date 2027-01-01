@@ -136,6 +136,12 @@ struct MenuContents {
         return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
     }
 
+    /// Why the sun of the time shown is not drawn now, to stand under its line.
+    private var sunNote: String? {
+        let isDrawn = Daylight.shown.time(shown: .now, now: .now, secondsPerDay: engine.secondsPerDay, reducesMotion: engine.cutsFlights) != nil
+        return isDrawn ? nil : engine.cutsFlights ? "Not drawn with Reduce Motion" : "Not drawn at the Fast speed"
+    }
+
     static func removalQuestion(_ species: Species, bytes: Int) -> (title: String, text: String) {
         ("Remove the downloaded data for \(species.name.lowercased())?",
          "This frees \(LayerState.size(bytes)) on this Mac. To see this layer again, the app downloads about \(LayerState.size(species.downloadBytes)) from NASA.")
@@ -193,6 +199,11 @@ struct MenuContents {
             + Overlay.allCases.enumerated().map { i, one in
                 let isOn = subject.draws(one, chosen: overlays)
                 return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
+            }
+            + [heading("Day and Night")] + Daylight.allCases.enumerated().map { i, one in
+                let row = item(one.name, style.theme == .day ? nil : #selector(App.setDaylight), on: engine.daylight == one, tag: i, under: one == .shown ? sunNote : nil)
+                if style.theme == .day { row.toolTip = "The Day theme is sunlit all round" }
+                return row
             }
             + [heading("How Many Cities")]
             + CityDensity.allCases.enumerated().map { item($1.name, $1 == .own && own.isEmpty ? nil : #selector(App.setCities), on: cities == $1, tag: $0) } + [heading("Your Cities")]

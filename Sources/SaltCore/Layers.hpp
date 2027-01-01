@@ -25,7 +25,6 @@ struct Layer {
     float limit = 50;        // larger values, after the factor, fail the data check
     float scaleBottom = 0;   // start of the color scale
     bool linear = false;     // square-root otherwise, unless logarithmic
-    float coast = 0;         // how much coastlines darken the color, for a field that hides the land
     bool logarithmic = false;   // needs scaleBottom above 0
     float factor = 1;           // from the server's units to the shown ones
 };

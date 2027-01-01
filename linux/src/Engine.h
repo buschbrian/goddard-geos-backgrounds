@@ -1,10 +1,12 @@
 #pragma once
 // Port of Engine.swift, and the only door to the data for everything that draws.
 // Everything here runs on the main thread. Field and motion bytes are shared, so a renderer may keep them while it draws.
+#include "Daylight.h"
 #include "Flight.h"
 #include "ModelStep.h"
 #include "Species.h"
 #include <QObject>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -31,6 +33,8 @@ struct Moment {
     /// During a visit to a city. The longitude is then that of the visit.
     std::optional<Flight::View> view;
     double saltOpacity = 0;
+    /// Where the sun is drawn overhead. Empty shows every place at night.
+    std::optional<Sun> sun;
     std::optional<FieldWindow::Bracket> pair;
     std::optional<Path> path;
     std::optional<Species> second;
@@ -52,6 +56,9 @@ public:
     double secondsPerDay = 8;
     bool paused = false;
     bool turnsGlobe = true;             // off keeps the globe still while the data goes on
+    Daylight daylight = Daylight::Off;
+    /// The present, for Daylight::Now.
+    std::function<QDateTime()> clock = [] { return QDateTime::currentDateTimeUtc(); };
     /// Nothing changes until something is chosen.
     bool isStill() const;
     /// Read for the next layer before it shows, as its numbers are.

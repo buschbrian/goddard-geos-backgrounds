@@ -16,9 +16,14 @@ final class Painter {
     private(set) var hasLand = false
     var showsBorders = true
     private var loading: Task<Bool, Never>?
+    /// Set before a sun is drawn, or its first frame waits for the shaders.
+    var readiesSun = false { didSet { prepare(); if let glassStyle { prepare(glassStyle) } } }
+    /// The look last readied for the glass, which is readied again when the sun comes or goes.
+    private var glassStyle: Style?
+    private func prepare() { salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core, readiesSun) }
     var style = Style() {
         didSet {
-            salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core)
+            prepare()
             // Only a night globe shows the city lights, and they take 70 MB on a large screen, or 140 on an M1.
             if style.showsLights {
                 if !hasLights { hasLights = Self.loadLights(earth, width, Handle(renderer: renderer)) }
@@ -105,6 +110,7 @@ final class Painter {
         f.page = style.theme.page
         f.borderWidth = showsBorders ? Float(0.6 * scale) : 0
         f.saltOpacity = Float(moment.saltOpacity)
+        if let sun = moment.sun { (f.hasSun, f.sunLongitude, f.sunLatitude) = (true, Float(sun.longitude), Float(sun.latitude)) }
         let fields = fill(&f, moment, store, moment.path)
         guard let second else { return withExtendedLifetime((fields, moment)) { draw(&f) } }
         var other = SaltFrame()
@@ -156,7 +162,10 @@ final class Painter {
     }
 
     /// Makes its shaders, so that no frame waits for one.
-    func prepare(_ style: Style) { salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core) }
+    func prepare(_ style: Style) {
+        glassStyle = style
+        salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core, readiesSun)
+    }
 
     private func glass(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, _ pane: Pane,
                        _ draw: (UnsafePointer<SaltFrame>, UnsafePointer<SaltGlass>) -> Void) {

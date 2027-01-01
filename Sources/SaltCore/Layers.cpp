@@ -31,7 +31,7 @@ constexpr Layer kLayers[] = {
       {0.540f, 0.260f, 0.970f, 0.720f},
       {0.620f, 0.500f, 1.000f, 0.850f},
       {0.820f, 0.900f, 1.000f, 0.930f}},
-     120.0f, 15.0f, true, 0.8f},
+     120.0f, 15.0f, true},
     {"ocexttau,bcexttau,brexttau", 1.0f, 1.0f, {1.00f, 0.92f, 0.85f}, 0.9f,
      {{0.400f, 0.000f, 0.200f, 0.000f},
       {0.640f, 0.010f, 0.290f, 0.360f},
@@ -61,10 +61,10 @@ constexpr Layer kLayers[] = {
       {0.000f, 0.720f, 1.000f, 0.880f},
       {0.480f, 0.960f, 0.900f, 0.930f},
       {1.000f, 0.970f, 0.380f, 0.945f}},
-     1000.0f, 0.03f, false, 0, true, 3600.0f},
+     1000.0f, 0.03f, false, true, 3600.0f},
     // From NASA's pictures of IMERG, which say nothing of rates below 0.1 or how far above 53 one is. A mean below 0.1 had rain in only
     // some of its pixels and half-hours. The scale and colors are those of the model's rain, value for value.
-    {"precipitation", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f, {}, 54.0f, 0.03f, false, 0, true, 1.0f},
+    {"precipitation", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f, {}, 54.0f, 0.03f, false, true, 1.0f},
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 

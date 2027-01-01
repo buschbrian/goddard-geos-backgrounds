@@ -61,6 +61,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe, style: style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
             painter.style = style
+            matchDaylight()
         } catch {
             let alert = NSAlert()
             alert.messageText = "Goddard GEOS Backgrounds could not start"
@@ -92,7 +93,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         powerTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.matchPower() }
+            MainActor.assumeIsolated {
+                self?.matchPower()
+                // The present goes on while the loop is paused.
+                if self?.engine.daylight == .now { self?.redrawIfPaused() }
+            }
         }
         updater = Updater(engine: engine)
         updater.onChange = { [weak self] in
@@ -166,6 +171,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A wider screen than any before needs a larger earth picture, or the lights are soft.
         if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest, style: painter.style) {
             larger.showsBorders = painter.showsBorders
+            larger.readiesSun = painter.readiesSun
             // Said again, this readies its shaders.
             larger.style = painter.style
             (painter, widestGlobe) = (larger, widest)
@@ -194,12 +200,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         glass.saving = saving
     }
 
+    /// From the setting, at the start and after a change.
+    private func matchDaylight() {
+        engine.daylight = chosen("daylight", .off)
+        painter.readiesSun = engine.daylight != .off
+    }
+
+    @objc func setDaylight(_ item: NSMenuItem) {
+        settings.set(Daylight.allCases[item.tag].rawValue, forKey: "daylight")
+        matchDaylight()
+        redrawIfPaused()
+    }
+
     /// Reduce Motion keeps the globe still unless the menu says otherwise. The data still moves, because that is what the app shows.
     nonisolated static func turnsGlobe(chosen: Bool?, reduceMotion: Bool) -> Bool { chosen ?? !reduceMotion }
 
     @objc private func matchReduceMotion() {
         engine.cutsFlights = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         engine.turnsGlobe = Self.turnsGlobe(chosen: settings.object(forKey: "turnsGlobe") as? Bool, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        redrawIfPaused()
     }
 
     @objc func toggleTurning() {
@@ -292,6 +311,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.secondsPerDay = MenuContents.speeds[item.tag].seconds
         settings.set(engine.secondsPerDay, forKey: "secondsPerDay")
         matchPower()
+        redrawIfPaused()
     }
 
     @objc func toggleFullRate() {

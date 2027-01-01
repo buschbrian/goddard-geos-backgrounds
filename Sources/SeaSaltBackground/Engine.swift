@@ -12,6 +12,8 @@ final class Engine {
         /// During a visit to a city. The longitude is then that of the visit.
         var view: Flight.View?
         var saltOpacity: Double
+        /// Nil shows every place at night.
+        var sun: Sun?
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
         var path: Path?
         /// Another layer at the same time, and its own movement.
@@ -54,7 +56,7 @@ final class Engine {
     var secondsPerTurn: Double { secondsPerDay * Double((FieldWindow.count - 1) * ModelStep.seconds) / 86_400 }
     var paused = false
     var flight: Flight?
-    /// For Reduce Motion: a fade in place of a flight.
+    /// For Reduce Motion: a fade in place of a flight, and no day that sweeps round.
     var cutsFlights = false {
         didSet {
             // Turned on during a flight, what is left of it is a cut too.
@@ -64,6 +66,12 @@ final class Engine {
             flight!.seek(1)
         }
     }
+    var daylight = Daylight.off
+    /// The present time. A still may give another.
+    var now: () -> Date = { .now }
+    private var sunPath = SunPath()
+    /// The last time shown. The sun stays there while the loop waits for a field.
+    private var lit: Date?
     /// Nothing changes until something is chosen.
     var isStill: Bool { paused && flight == nil }
     /// Off keeps the globe still while the data goes on.
@@ -445,9 +453,11 @@ final class Engine {
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
         if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
+        if !isWaiting { lit = window?.date(at: phase) }
+        let time = daylight.time(shown: lit, now: self.now(), secondsPerDay: secondsPerDay, reducesMotion: cutsFlights)
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
-                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),
+                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade), sun: sunPath.follow(time.map(Sun.init), elapsed: paused ? nil : elapsed),
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,
                       run: field?.run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())

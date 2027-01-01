@@ -22,6 +22,7 @@ struct GlobeFrame {
     float saltOpacity = 0, mix = 0;
     float top = 0;                                           // the shared scale's end, or 0 for the layer's own scale
     float borderWidth = 0;                                   // 0 draws none
+    std::optional<Sun> sun;                                  // lights one side. The Day look ignores it
     GlobeLayer first;
     std::optional<GlobeLayer> second;
     bool operator==(const GlobeFrame &) const = default;

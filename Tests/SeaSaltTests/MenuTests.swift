@@ -298,6 +298,35 @@ private func blank(at file: URL) throws {
     } }
 }
 
+/// Day and Night is chosen under On the Globe. The Day theme has no night, and the line says when the sun of the time shown is not drawn.
+@MainActor @Test func dayAndNightIsChosenOnTheGlobe() throws {
+    try withLayers([.salt: 240]) { stores in
+        let engine = Engine(stores: stores)
+        @MainActor func rows(_ contents: MenuContents) -> [NSMenuItem] { every(contents.items()).filter { $0.action == #selector(App.setDaylight) } }
+        let globe = try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu)
+        #expect(globe.items.contains { $0.title == "Day and Night" && $0.action == nil })
+        #expect(rows(MenuContents(engine: engine)).map(\.title) == ["Off", "At the Time Shown", "Now"])
+        for (i, choice) in Daylight.allCases.enumerated() {
+            engine.daylight = choice
+            #expect(rows(MenuContents(engine: engine)).map(\.state) == Daylight.allCases.indices.map { $0 == i ? .on : .off })
+            #expect(Daylight.allCases[rows(MenuContents(engine: engine))[i].tag] == choice)
+        }
+        // The reason stands under the line, so that it is read by VoiceOver too.
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel()?.contains("Not drawn") != true)
+        engine.secondsPerDay = 2
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
+        engine.paused = true
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
+        (engine.paused, engine.secondsPerDay, engine.cutsFlights) = (false, 8, true)
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn with Reduce Motion")
+        #expect(try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu).size.width <= 320)
+        // The choice stays checked on the Day theme, where it cannot be changed.
+        let sunlit = try #require(MenuContents(engine: engine, style: Style(theme: .day)).items().first { $0.title == "On the Globe" }?.submenu)
+        let names = Daylight.allCases.map(\.name), day = sunlit.items.filter { names.contains($0.title) }
+        #expect(day.count == 3 && day.allSatisfy { $0.action == nil && $0.toolTip == "The Day theme is sunlit all round" } && day[2].state == .on)
+    }
+}
+
 /// The longest line sets the width, so a forecast, a stopped download or late data must not stretch it.
 @MainActor @Test func theMenuStaysNarrow() throws {
     for here in [240, 60] { try withLayers([.salt: here, .dust: here, .carbon: here, .sulfateNitrate: 60]) { stores in
