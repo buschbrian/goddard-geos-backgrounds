@@ -1,5 +1,6 @@
 #pragma once
 // Port of Layout.swift. Here y goes down from the top of the screen, as in Qt.
+#include "Arrangement.h"
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -22,8 +23,13 @@ struct Layout {
         return (i < 1 ? 21 : 48) + (i > 1 ? (i - 1) * line : 0) + (i > ruleAfter ? 8 : 0);
     }
     Layout() = default;
-    /// size and free as in ScreenState.
-    Layout(QSizeF size, QRectF free);
+    /// size, free and arrangement as in ScreenState.
+    Layout(QSizeF size, QRectF free, const Arrangement & = {});
+
+    Arrangement arrangement;
+    bool shows(Panel p) const { return !arrangement.hidden.contains(p); }
+    /// Words keep to the edge of the screen they are at.
+    bool isOnLeft(const QRectF &r) const { return r.center().x() * zoom < center.x(); }
 
     QPointF center;      // logical pixels
     double radius = 0;
@@ -31,6 +37,7 @@ struct Layout {
     // In text points from the top left.
     QRectF timeline, scale;
     std::optional<QRectF> sources, data, statistics, method, chart;
+    // Beside the middle of the globe. The first is the legend's, and the second the numbers', whichever side each is on.
     std::optional<std::pair<QRectF, QRectF>> flanks;
     QRectF scaleFor(int bars) const;
 };
