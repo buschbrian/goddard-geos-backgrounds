@@ -414,16 +414,16 @@ fragment float4 pane(Varying in [[stage_in]], constant Glass &u [[buffer(0)]], t
     float rim = line * (0.2 + 0.6 * pow(facing, 3.0) + 0.25 * pow(1.0 - facing, 4.0) + 0.55 * lamp) + k * k * k * (0.035 + 0.1 * lamp);
     float cover = saturate(inside + 0.5), grain = (noise(in.position.yx + 17.0) - 0.5) / 255.0;
     if (u.isDay > 0.5) {
-        // Ink on a light window: white turns to the color and black stays black. The page itself leaves no tint.
+        // Ink on a light window: white turns to the color, and black takes on a little of its hue. The page itself leaves no tint.
         float3 ink = mix(float3(1.0), saturate(c / u.page.rgb), u.strength);
         ink = mix(float3(1.0), saturate(ink * (1.0 - 0.3 * rim) + grain), cover);
         float least = min(ink.r, min(ink.g, ink.b));
         return float4(ink - least, 1.0 - least);
     }
-    // Light on a dark window: black turns to the color and white stays white.
+    // Light on a dark window, added to what is there, so words only get brighter. macOS leaves out a pixel whose alpha is 0, whatever its color.
     float most = max(c.r, max(c.g, c.b));
     c *= u.strength / (1.0 + 0.55 * most);
     c = saturate((c + rim * float3(0.8, 0.9, 1.0)) * cover + grain * cover);
-    return float4(c, max(c.r, max(c.g, c.b)));
+    return float4(c, cover / 255.0);
 }
 )MSL";

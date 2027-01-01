@@ -142,7 +142,9 @@ final class Painter {
 
     /// A pane in points from the top left of a screen of this size.
     struct Pane: Equatable {
-        var box: CGRect, screen: CGSize, corner: CGFloat = 16, strength: Float, isLight = false, lamp = CGPoint.zero
+        var box: CGRect, screen: CGSize, corner: CGFloat = 16, strength: Float, isLight = false, lamp = Pane.unlit
+        /// Too far from the rim to brighten it.
+        static let unlit = CGPoint(x: -9999, y: -9999)
     }
 
     /// The same globe in the look that suits the window under the glass. The city lights are there only while the desktop shows them.
@@ -153,12 +155,15 @@ final class Painter {
         return seen
     }
 
+    /// Makes its shaders, so that no frame waits for one.
+    func prepare(_ style: Style) { salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core) }
+
     private func glass(_ moment: Engine.Moment, _ store: FieldStore, _ second: FieldStore?, _ layout: Layout, _ pane: Pane,
                        _ draw: (UnsafePointer<SaltFrame>, UnsafePointer<SaltGlass>) -> Void) {
         let detail: CGFloat = 1
         var g = SaltGlass(x: Float(pane.box.minX), y: Float(pane.box.minY), width: Float(pane.box.width), height: Float(pane.box.height),
                           screenWidth: Float(pane.screen.width), screenHeight: Float(pane.screen.height), corner: Float(pane.corner), detail: Float(detail),
-                          strength: pane.strength, lampX: Float(pane.lamp.x), lampY: Float(pane.lamp.y))
+                          strength: pane.strength * Float(moment.view?.opacity ?? 1), lampX: Float(pane.lamp.x), lampY: Float(pane.lamp.y))
         frame(moment, store, second, layout, height: pane.screen.height, scale: detail, style: styleBehindGlass(isLight: pane.isLight)) { draw($0, &g) }
     }
 
@@ -168,22 +173,19 @@ final class Painter {
         }
     }
 
-    /// The glass alone, as an image with clear parts.
-    func snapshot(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, scale: CGFloat) -> CGImage? {
+    /// The glass alone, as blue, green, red and alpha. Not an image, because an image has no light without alpha.
+    func pixels(_ pane: Pane, _ moment: Engine.Moment, store: FieldStore, second: FieldStore? = nil, layout: Layout, scale: CGFloat) -> [UInt8] {
         let w = Int(pane.box.width * scale), h = Int(pane.box.height * scale)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
         d.usage = .renderTarget
         d.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: d),
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        guard let texture = device.makeTexture(descriptor: d) else { return bytes }
         glass(moment, store, second, layout, pane) {
             salt_renderer_draw_glass(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), $0, $1)
         }
-        texture.getBytes(context.data!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        return context.makeImage()
+        texture.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        return bytes
     }
 
     /// Same picture as the desktop, as an image. Used to check the look without screen recording.

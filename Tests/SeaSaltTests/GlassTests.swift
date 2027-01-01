@@ -21,13 +21,20 @@ private func row(_ id: CGWindowID, _ owner: Int, _ box: CGRect, layer: Int = 0) 
     #expect(Glass.find(in: rows, owners: [9], glass: 99) == nil && Glass.find(in: [], owners: [7], glass: 99) == nil)
 }
 
-/// Red, green, blue and alpha at a point of the glass, 0 to 1, as macOS blends them.
+/// The glass as macOS lays it over another window.
 private struct Sheet {
     let bytes: [UInt8], width: Int
-    init(_ image: CGImage) { (bytes, width) = ([UInt8](image.dataProvider!.data! as Data), image.width) }
-    func at(_ x: Int, _ y: Int) -> (r: Double, g: Double, b: Double, a: Double) {
-        let i = (y * width + x) * 4
-        return (Double(bytes[i + 2]) / 255, Double(bytes[i + 1]) / 255, Double(bytes[i]) / 255, Double(bytes[i + 3]) / 255)
+    @MainActor init(_ pane: Painter.Pane, _ painter: Painter, _ store: FieldStore, _ moment: Engine.Moment, _ layout: Layout) {
+        (bytes, width) = (painter.pixels(pane, moment, store: store, layout: layout, scale: 1), Int(pane.box.width))
+    }
+    func over(_ color: [Double], _ x: Int, _ y: Int) -> [Double] {
+        let i = (y * width + x) * 4, clear = 1 - Double(bytes[i + 3]) / 255
+        return (0..<3).map { min(Double(bytes[i + 2 - $0]) / 255 + color[$0] * clear, 1) }
+    }
+    /// WCAG contrast of a color on another, both under the glass.
+    func contrast(_ ink: [Double], on page: [Double], _ x: Int, _ y: Int) -> Double {
+        func light(_ c: [Double]) -> Double { zip([0.2126, 0.7152, 0.0722], over(c, x, y)).map { $0 * Double(toLinear(Float($1))) }.reduce(0, +) + 0.05 }
+        return max(light(ink), light(page)) / min(light(ink), light(page))
     }
 }
 
@@ -41,24 +48,34 @@ private struct Sheet {
     try body(painter, store, Engine.Moment(phase: 0, longitude: 0, saltOpacity: 1, pair: (step, step, 0)), Layout(size: screen, free: CGRect(origin: .zero, size: screen)))
 }
 
-private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 560), screen: CGSize(width: 800, height: 600), strength: GlassStrength.strong.amount(isLight: false), lamp: CGPoint(x: -900, y: -900))
+private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 560), screen: CGSize(width: 800, height: 600), strength: GlassStrength.strong.amount(isLight: false))
+
+private let white = [1.0, 1, 1], black = [0.0, 0, 0]
+private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
 
 @MainActor @Test func theGlassKeepsWordsReadable() throws {
+    // More salt than nearly anywhere, across the whole globe.
     try globe(0.2) { painter, store, moment, layout in
-        let night = Sheet(painter.snapshot(pane, moment, store: store, layout: layout, scale: 1)!)
         var ink = pane
-        ink.isLight = true
-        let day = Sheet(painter.snapshot(ink, moment, store: store, layout: layout, scale: 1)!)
-        let middle = (x: 380, y: 280)
-        // Over the globe there is something to see. White stays white on a dark window and black stays black on a light one.
-        let n = night.at(middle.x, middle.y), d = day.at(middle.x, middle.y)
-        #expect(n.a > 0.15 && abs(max(n.r, n.g, n.b) - n.a) < 0.01)
-        #expect(d.a > 0.15 && min(d.r, d.g, d.b) < 0.01)
+        (ink.isLight, ink.strength) = (true, GlassStrength.strong.amount(isLight: true))
+        let night = Sheet(pane, painter, store, moment, layout), day = Sheet(ink, painter, store, moment, layout), x = 380, y = 280
+        // Over the globe there is something to see, and white words on a dark window stay white to the bit.
+        #expect(away(night.over(black, x, y), black) > 0.15 && night.over(white, x, y) == white)
+        #expect(away(day.over(white, x, y), white) > 0.15)
         // Beside the globe the window is as it was, but for a level or two of grain.
-        for sheet in [night, day] { #expect(sheet.at(50, 50).a < 0.02) }
+        #expect(away(night.over(black, 50, 50), black) < 0.02 && away(day.over(white, 50, 50), white) < 0.02 && away(day.over(black, 50, 50), black) < 0.02)
         // Round corners, and a rim.
-        for sheet in [night, day] { #expect(sheet.at(0, 0).a == 0 && sheet.at(759, 559).a == 0) }
-        #expect(night.at(380, 0).a > 0.1)
+        for (px, py) in [(0, 0), (759, 559)] { #expect(night.over(black, px, py) == black && day.over(white, px, py) == white) }
+        #expect(away(night.over(black, x, 0), black) > 0.1)
+
+        // Gray words, as VS Code's own dark and light themes have them.
+        @MainActor func usual(_ isLight: Bool) -> Sheet {
+            var usual = pane
+            (usual.isLight, usual.strength) = (isLight, GlassStrength.medium.amount(isLight: isLight))
+            return Sheet(usual, painter, store, moment, layout)
+        }
+        #expect(usual(false).contrast([0.83, 0.83, 0.83], on: [0.12, 0.12, 0.12], x, y) > 4.5)
+        #expect(usual(true).contrast([0.23, 0.23, 0.23], on: white, x, y) > 4.5)
     }
 }
 
@@ -66,7 +83,7 @@ private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 56
     try globe(0.2) { painter, store, moment, layout in
         var clear = pane
         clear.strength = 0
-        #expect(Sheet(painter.snapshot(clear, moment, store: store, layout: layout, scale: 1)!).at(380, 280).a < 0.01)
+        #expect(away(Sheet(clear, painter, store, moment, layout).over(black, 380, 280), black) < 0.01)
         #expect(MenuContents(engine: Engine(stores: [store])).glass == nil)
     }
     #expect(GlassStrength.allCases.map { $0.amount(isLight: false) } == [0, 0.3, 0.5, 0.75])
@@ -79,7 +96,7 @@ private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 56
         painter.style = Style(theme: .day)
         let before = desktop()
         #expect(painter.styleBehindGlass(isLight: false) == Style(theme: .night, globe: .dark) && painter.styleBehindGlass(isLight: true).theme == .day)
-        _ = painter.snapshot(pane, moment, store: store, layout: layout, scale: 1)
+        _ = painter.pixels(pane, moment, store: store, layout: layout, scale: 1)
         #expect(desktop() == before)
     }
 }
@@ -104,7 +121,7 @@ private let pane = Painter.Pane(box: CGRect(x: 20, y: 20, width: 760, height: 56
         for strength in GlassStrength.allCases.dropFirst() {
             for isLight in [false, true] {
                 let pane = Painter.Pane(box: box, screen: screen, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: CGPoint(x: 1100, y: 0))
-                try save(painter.snapshot(pane, moment, store: engine.store, second: second, layout: layout, scale: 2), "\(name)-\(strength.rawValue)-\(isLight ? "light" : "dark")")
+                try Data(painter.pixels(pane, moment, store: engine.store, second: second, layout: layout, scale: 2)).write(to: folder.appending(path: "\(name)-\(strength.rawValue)-\(isLight ? "light" : "dark").bgra"))
             }
         }
     }

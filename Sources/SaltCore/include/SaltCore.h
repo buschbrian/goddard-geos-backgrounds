@@ -113,8 +113,8 @@ typedef struct {
     float strength;                    // 0 to 1
     float lampX, lampY;                // in the pane, a light that brightens the rim near it
 } SaltGlass;
-// Draws the globe small and the glass over it. What is not globe or rim is clear, and colors are premultiplied.
-// Over a dark window only light is added, and over a light one, with the day look, only ink, so words keep their contrast.
+// Draws the globe small and the glass over it. What is not globe or rim is clear. Blend it as premultiplied:
+// over a dark window that adds light to what is there, and with the day look, over a light one, it is ink.
 void salt_renderer_present_glass(SaltRenderer *renderer, void *metalDrawable, const SaltFrame *frame, const SaltGlass *glass);
 void salt_renderer_draw_glass(SaltRenderer *renderer, void *texture, const SaltFrame *frame, const SaltGlass *glass);
 

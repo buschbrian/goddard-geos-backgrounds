@@ -28,7 +28,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     static let program = "com.microsoft.VSCode"
 
     private let engine: Engine
-    var painter: Painter
+    var painter: Painter { didSet { if painter !== oldValue { prepared = nil } } }
     /// Each screen's frame, and where its globe is.
     var screens: [(frame: CGRect, layout: Layout)] = [] { didSet { redraw() } }
     var strength = GlassStrength.off { didSet { redraw() } }
@@ -43,6 +43,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     private var movedAt = Date.distantPast, lamp: CGPoint?
     /// What a still glass shows now, to draw it again only when that changes.
     private var drawn: Painter.Pane?
+    private var prepared: Style?
 
     init(engine: Engine, painter: Painter) {
         (self.engine, self.painter) = (engine, painter)
@@ -107,6 +108,8 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         fit()
         if over != found.id || !found.isCovered { window.order(.above, relativeTo: Int(found.id)) }
         over = found.id
+        let seen = painter.styleBehindGlass(isLight: isLight)
+        if seen != prepared { (prepared, _) = (seen, painter.prepare(seen)) }
         pace()
         // Asked of a window no one can see, the layer makes the app wait.
         if link == nil, window.occlusionState.contains(.visible), let pane = pane(), pane != drawn, let drawable = metal.nextDrawable() { draw(pane, on: drawable, at: CACurrentMediaTime()) }
@@ -156,7 +159,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         MainActor.assumeIsolated {
             guard var pane = pane() else { return }
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { (lamp, pane.lamp) = (nil, Painter.Pane.unlit) } else {
                 // The light follows the pointer, a little behind the hand.
                 let mouse = NSEvent.mouseLocation, to = CGPoint(x: mouse.x - window.frame.minX, y: window.frame.maxY - mouse.y), from = lamp ?? to
                 lamp = CGPoint(x: from.x + (to.x - from.x) * 0.22, y: from.y + (to.y - from.y) * 0.22)
@@ -174,11 +177,12 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     /// Nothing tells another app whether VS Code is light or dark, so it is taken to match the Mac.
+    private var isLight: Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+
     private func pane() -> Painter.Pane? {
         guard let screen else { return nil }
-        let isLight = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
         return Painter.Pane(box: CGRect(x: window.frame.minX - screen.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: window.frame.width, height: window.frame.height),
-                            screen: screen.frame.size, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight)
+                            screen: screen.frame.size, corner: window.frame == screen.frame ? 0 : 16, strength: strength.amount(isLight: isLight), isLight: isLight, lamp: lamp ?? Painter.Pane.unlit)
     }
 
     private func draw(_ pane: Painter.Pane, on drawable: CAMetalDrawable, at time: CFTimeInterval) {
