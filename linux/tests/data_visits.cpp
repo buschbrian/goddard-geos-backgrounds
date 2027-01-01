@@ -1,5 +1,6 @@
 // The home city's own values, and flights to a city.
 #include "data_help.h"
+#include <QSignalSpy>
 #include <cmath>
 
 static const Place home{u"Millcreek"_s, 40.69, -111.88, true}, ogden{u"Ogden"_s, 41.22, -111.97, false}, suva{u"Suva"_s, -18.13, 178.44, false};
@@ -163,6 +164,22 @@ private slots:
         track.store->save(field(0.5f), lost);
         track.home.prepare(w, GridCell::of(home));
         QTRY_COMPARE(track.home.values().value(lost), 0.5f);
+    }
+
+    void aFieldLostWhileItIsReadLeavesNothingBehind() {
+        const QTemporaryDir folder;
+        Engine engine({numbered(Species::Salt, folder.path(), range(0, 239), true)}, Show::Salt, true);
+        Track &track = engine[Species::Salt];
+        const FieldWindow w = *engine.window();
+        const FieldID analysis{w.oldest().advanced(50), {}}, forecast = w.forecast()[3];
+        QSignalSpy home(&track.home, &HomeCache::arrived), statistics(&track.statistics, &StatsCache::finished);
+        track.home.prepare(w, GridCell::of(::home));
+        track.statistics.prepare(w);
+        // Nothing read can arrive before this, as it arrives on this thread.
+        for (const FieldID &id : {analysis, forecast}) track.store->onLoss(id);
+        QTRY_VERIFY(!home.isEmpty() && !statistics.isEmpty());
+        for (const FieldID &id : {analysis, forecast}) QVERIFY(!track.home.value(id) && !track.statistics.value(id));
+        QVERIFY(track.home.values().size() == 239 && track.statistics.values().size() == 239);
     }
 
     /// So its first picture says the value, not that there is none. And a paused picture hears of it.

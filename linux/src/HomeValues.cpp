@@ -72,6 +72,8 @@ void HomeCache::computeNow(const FieldWindow &window, GridCell next) {
 void HomeCache::keep(const Read &read, GridCell from) {
     if (cell != from) return;
     for (const auto &[id, value] : read) {
+        // A field lost while it was being read is no longer asked for.
+        if (!asked.contains(id)) continue;
         // Gone or damaged, it is given up here and read when it has been downloaded again.
         if (!value) {
             asked.remove(id);

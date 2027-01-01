@@ -16,6 +16,8 @@ struct StatsCache::Private {
     QThreadPool pool;
 
     void keep(const std::optional<SaltStats> &stats, const FieldID &id) {
+        // A field lost while it was being read is no longer asked for.
+        if (!asked.contains(id)) return;
         // Gone or damaged, it is given up here and worked out when it has been downloaded again.
         if (!stats) {
             asked.remove(id);

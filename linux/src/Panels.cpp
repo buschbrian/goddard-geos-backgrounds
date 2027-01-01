@@ -169,7 +169,8 @@ QImage dashes(QImage image, double width, double k, const QColor &color) {
 }
 
 QString number(float value) { return QString::asprintf("%g", value); }
-QString earthCredit(const Look &look) { return u(look.showsLights() ? "Lights: NASA Earth Observatory" : "Land: Natural Earth"); }
+/// Coastlines, borders and city places are Natural Earth's over the lights too.
+QString earthCredit(const Look &look) { return u(look.showsLights() ? "Lights: NASA Black Marble. Map: Natural Earth" : "Map: Natural Earth"); }
 }
 
 // MARK: Pieces
@@ -767,7 +768,7 @@ void Panels::showLabels(std::optional<float> shared) {
     // Short form. About the Data has the full acknowledgements.
     say(sources[1], u("GEOS-FP: NASA Goddard Space Flight Center,"));
     say(sources[2], u("Global Modeling and Assimilation Office"));
-    say(sources[3], earthCredit(look) + u(look.showsLights() ? ", Black Marble" : ", public domain"));
+    say(sources[3], earthCredit(look));
     say(sources[4], u("This app is not made or endorsed by NASA"));
     const float end = shared.value_or(species::top(s));
     const auto values = isShared ? species::sharedTicks() : species::ticks(s);
