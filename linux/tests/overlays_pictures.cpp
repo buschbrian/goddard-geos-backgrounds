@@ -73,12 +73,8 @@ int main(int argc, char **argv)
     }
     state.size = size;
     state.free = QRectF(0, 34, size.width(), size.height() - 104);
-#if __has_include("Arrangement.h")
     if (args.contains("--swap")) state.arrangement.swapped = {Row::Top, Row::Middle, Row::Bottom};
     const Layout layout(state.size, state.free, state.arrangement);
-#else
-    const Layout layout(state.size, state.free);
-#endif
     state.center = layout.center;
     state.radius = layout.radius;
     state.moment.species = species::named(option("--layer", "salt")).value();
