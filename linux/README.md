@@ -25,7 +25,7 @@ The words are set in Inter if it is installed (`inter-font` on Arch), or else in
 
 ### From its former name
 
-This program was called `goddard-geos-backgrounds` before. At its first start it renames `~/.config/goddard-geos-backgrounds` and `~/.local/share/goddard-geos-backgrounds` to the new name, so your choices stay and nothing is downloaded again. Where a folder of the new name is already there, that one is used and the other is left as it is. A copy still running under the former name is asked to quit, and none can start while this one runs.
+This program was called `goddard-geos-backgrounds` before. At its first start it renames `~/.config/goddard-geos-backgrounds` and `~/.local/share/goddard-geos-backgrounds` to the new name, so your choices stay and nothing is downloaded again. Where a folder of the new name is already there, that one is used and the other is left as it is. A copy still running under the former name is asked to quit, and none can start while this one runs. If it has not quit after 30 seconds, this program ends with an error, and the systemd unit tries again. If a folder cannot be renamed, the program names both folders and the reason, and the unit does not try again.
 
 - **On Omarchy,** run `geos-visualization-background omarchy on` once. It also takes out the plugin and the menu entries of the former name.
 - **With the systemd unit,** run `systemctl --user disable goddard-geos-backgrounds`, before you remove the former package if you can, and turn on the new one [as below](#on-other-desktops).

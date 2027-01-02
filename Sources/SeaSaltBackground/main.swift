@@ -241,6 +241,13 @@ MainActor.assumeIsolated {
     // Its globe would lie over or under this one, and its settings are all saved only once it has ended.
     do { try FormerName.copies().forEach(quit) } catch {
         FileHandle.standardError.write(Data("\(error)\n".utf8))
+        if let words = FormerName.stillOpen() {
+            NSApplication.shared.setActivationPolicy(.accessory)
+            let alert = NSAlert()
+            (alert.messageText, alert.informativeText) = (words.title, words.text)
+            NSApp.activate()
+            alert.runModal()
+        }
         exit(1)
     }
     if Bundle.main.bundleIdentifier == FormerName.now { FormerName.takeOverSettings(in: .standard) }

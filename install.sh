@@ -20,11 +20,29 @@ fi
 ./make-app.sh
 # Copied in full before the old one goes, so a full disk leaves the old one alone.
 work=$(mktemp -d "$folder/.geos-visualization.XXXXXX")
-trap '[[ -e $target || ! -e $work/old ]] || mv "$work/old" "$target"; rm -rf "$work"' EXIT
+before=
+finish() {
+  local code=$?
+  { [[ -e $target || ! -e $work/old ]] || mv "$work/old" "$target"; } && rm -rf "$work" || true
+  [[ $code != 0 && -n $before && -e $former ]] || return 0
+  # Someone had it running, so a failure does not leave them without it.
+  if [[ $before == asked ]]; then
+    echo "$former was asked to quit. If it has closed, open it again yourself" >&2
+  elif [[ $before == quit ]]; then
+    if open "$former"; then echo "The installation failed, so $former was opened again" >&2
+    else echo "The installation failed after $former had quit. Open it again yourself" >&2; fi
+  fi
+}
+trap finish EXIT
+# Without this, zsh ends on Ctrl-C and leaves out the above.
+trap 'exit 130' INT TERM HUP
 ditto "build/$name" "$work/new"
 # On lines of their own, so that one that does not quit ends this here.
-before=
-[[ -z $former ]] || before=$("build/$name/Contents/MacOS/SeaSaltBackground" --quit "$former")
+if [[ -n $former ]]; then
+  before=asked
+  state=$("build/$name/Contents/MacOS/SeaSaltBackground" --quit "$former")
+  before=$state
+fi
 state=$("build/$name/Contents/MacOS/SeaSaltBackground" --quit "$target")
 [[ ! -e $target ]] || mv "$target" "$work/old"
 mv "$work/new" "$target"

@@ -8,8 +8,8 @@ ConditionEnvironment=WAYLAND_DISPLAY
 [Service]
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/geos-visualization-background
 Restart=on-failure
-# The desktop cannot hold a background.
-RestartPreventExitStatus=69
+# The desktop cannot hold a background, or a folder of the former name cannot be renamed.
+RestartPreventExitStatus=69 73
 RestartSec=5
 Slice=background.slice
 

@@ -60,6 +60,7 @@ static int runApp(int count, char **words) {
     } catch (const AlreadyRunning &) {
         fputs("GEOS Visualization Background is already running\n", stderr);
         return 0;
+    } catch (const CannotRename &error) { return fail(error.what()), CannotRename::exitCode;
     } catch (const std::exception &error) { return fail(error.what()); }
 }
 

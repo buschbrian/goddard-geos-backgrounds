@@ -16,10 +16,18 @@ struct AlreadyRunning : std::runtime_error {
     AlreadyRunning() : std::runtime_error("already running") {}
 };
 
+/// A folder of the former name cannot be renamed. Trying again would end the same way, so the systemd unit does not.
+struct CannotRename : std::runtime_error {
+    using std::runtime_error::runtime_error;
+    static constexpr int exitCode = 73;
+};
+
 class App : public QObject {
     Q_OBJECT
 public:
-    /// Throws AlreadyRunning, before anything is read or written, if another copy runs.
+    /// How long a copy under the former name gets to quit, in milliseconds.
+    static inline int formerPatience = 30'000;
+    /// Throws AlreadyRunning, before anything is read or written, if another copy runs, std::runtime_error if one under the former name does not quit, and CannotRename if its folders cannot be taken over.
     App();
     ~App() override;
     /// Throws std::runtime_error if it cannot start.

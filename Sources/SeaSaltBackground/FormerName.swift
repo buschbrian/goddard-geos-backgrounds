@@ -4,6 +4,7 @@ import AppKit
 enum FormerName {
     static let identifier = "io.github.buschbrian.goddard-geos-backgrounds"
     static let now = "io.github.buschbrian.geos-visualization-background"
+    static let appName = "Goddard GEOS Backgrounds"
     private static let mark = "tookOverFormerSettings"
 
     /// Copies the settings of the former name, once, if there are none of the app's under the new one. They stay where they were too.
@@ -23,5 +24,11 @@ enum FormerName {
     static func copies() -> [NSRunningApplication] {
         guard Bundle.main.bundleIdentifier == now else { return [] }
         return NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { !$0.isTerminated }
+    }
+
+    /// What to tell a person when a copy from then stays open, as an app opened from Finder that only ends looks broken. Nothing for a job such as --snapshot, or outside the app.
+    static func stillOpen(in bundle: String? = Bundle.main.bundleIdentifier, arguments: [String] = Array(CommandLine.arguments.dropFirst())) -> (title: String, text: String)? {
+        guard bundle == now, arguments.first?.hasPrefix("--") != true else { return nil }
+        return ("\(appName) is still open", "It is the same app under its former name, and the two cannot run together. Quit \(appName) from its menu, then open GEOS Visualization Background again.")
     }
 }

@@ -53,6 +53,15 @@ private func withNames(_ body: (_ settings: UserDefaults, _ now: String, _ forme
     }
 }
 
+@Test func aFormerCopyThatStaysOpenIsTold() throws {
+    let told = try #require(FormerName.stillOpen(in: FormerName.now, arguments: []))
+    #expect(told.title == "Goddard GEOS Backgrounds is still open")
+    #expect(told.text.contains("Quit Goddard GEOS Backgrounds from its menu, then open GEOS Visualization Background again"))
+    for job in ["--snapshot", "--icon", "--quit"] { #expect(FormerName.stillOpen(in: FormerName.now, arguments: [job, "x"]) == nil) }
+    #expect(FormerName.stillOpen(in: nil, arguments: []) == nil && FormerName.stillOpen(in: FormerName.identifier, arguments: []) == nil)
+    #expect(FormerName.stillOpen() == nil, "a test shows no alert")
+}
+
 @Test func theBundleHasTheNameItLooksFor() throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let info = try #require(NSDictionary(contentsOf: root.appending(path: "Resources/Info.plist")))

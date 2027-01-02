@@ -3,10 +3,12 @@
 #include "LayerState.h"
 #include "Layout.h"
 #include "Track.h"
+#include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <algorithm>
@@ -74,18 +76,33 @@ static void takeOverFolders() {
         std::error_code error;
         std::filesystem::rename(former.toStdString(), now.toStdString(), error);
         // To go on would be to start over with nothing, and never look there again.
-        if (error) throw std::runtime_error(("Cannot rename " + former + " to " + now + ": ").toStdString() + error.message());
+        if (error) throw CannotRename(("Cannot rename " + former + " to " + now + ": ").toStdString() + error.message());
     }
 }
 
-/// The former lock is held too, so that no copy from then starts beside this one. One that runs is asked to quit.
+/// Takes the lock of the former name. A copy from then that holds it is asked to quit, and asked again until it answers, as one that only just started does not listen yet.
+static void outwait(QLockFile &former) {
+    const QDeadlineTimer end(App::formerPatience);
+    const QString path = Control::defaultPath(formerName);
+    bool isLeaving = false;
+    former.setStaleLockTime(0);
+    while (!former.tryLock(int(std::min<qint64>(end.remainingTime(), 250)))) {
+        if (former.error() != QLockFile::LockFailedError) throw std::runtime_error(("Cannot write in " + QFileInfo(path).path()).toStdString());
+        if (end.hasExpired())
+            throw std::runtime_error(QString("%1, its former name, still runs and did not quit within %2 seconds. Quit it with: %1 quit").arg(formerName).arg(App::formerPatience / 1000).toStdString());
+        if (isLeaving) continue;
+        QLocalSocket socket;
+        socket.connectToServer(path);
+        if (!socket.waitForConnected(int(end.remainingTime()))) continue;
+        socket.write("[\"quit\"]\n");
+        isLeaving = socket.waitForReadyRead(int(end.remainingTime())) && socket.read(1) == "0";
+    }
+}
+
+/// The former lock is held too, so that no copy from then starts beside this one.
 static QString claimed(Control &control, QLockFile &former) {
     if (!control.claim()) throw AlreadyRunning();
-    former.setStaleLockTime(0);
-    if (!former.tryLock(0)) {
-        const QString socket = Control::defaultPath(formerName);
-        if (!QFileInfo::exists(socket) || send({"quit"}, socket) != 0 || !former.tryLock(10'000)) throw AlreadyRunning();
-    }
+    outwait(former);
     takeOverFolders();
     return Settings::defaultFile();
 }

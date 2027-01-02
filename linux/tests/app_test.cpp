@@ -473,6 +473,20 @@ private slots:
         QVERIFY(left.open(QFile::ReadOnly) && left.readAll() == "[General]\nshow=vapor\n");
     }
 
+    void aFolderThatCannotBeRenamedIsNamed() {
+        const Fresh fresh;
+        // So deep that there is room for the former name and not for the longer new one, which stops root too.
+        QString deep = fresh.root.path();
+        while (deep.size() < 3900) deep += '/' + QString(150, 'd');
+        deep += '/' + QString(4068 - deep.size() - 1, 'd');
+        QVERIFY(QDir().mkpath(deep + "/goddard-geos-backgrounds"));
+        qputenv("XDG_DATA_HOME", deep.toUtf8());
+        QString why;
+        try { App app; } catch (const CannotRename &error) { why = error.what(); }
+        QVERIFY2(why.startsWith("Cannot rename " + deep + "/goddard-geos-backgrounds to " + deep + "/geos-visualization-background: ") && why.endsWith("too long"), qPrintable(why));
+        QVERIFY(QFileInfo(deep + "/goddard-geos-backgrounds").isDir());
+    }
+
     void aCopyOfTheFormerNameIsAskedToQuit() {
         const QString path = Control::defaultPath("goddard-geos-backgrounds");
         {
@@ -484,16 +498,24 @@ private slots:
             const QString former = folders("goddard-geos-backgrounds")[1];
             write(former + "/kept", "here");
             const QString now = folders("geos-visualization-background")[1];
-            QVERIFY_THROWS_EXCEPTION(AlreadyRunning, App app);
+            const auto patience = qScopeGuard([usual = App::formerPatience] { App::formerPatience = usual; });
+            App::formerPatience = 1000;
+            QString why;
+            // Not AlreadyRunning, which systemd would take for a good end.
+            try { App app; } catch (const AlreadyRunning &) { why = "already running"; } catch (const std::runtime_error &error) { why = error.what(); }
+            QVERIFY2(why.contains("goddard-geos-backgrounds, its former name, still runs") && why.contains("within 1 seconds"), qPrintable(why));
             QVERIFY(QFileInfo::exists(former + "/kept") && !QFileInfo::exists(now));
         }
+        // One that started at the same moment has its lock before it listens, and takes a while to go.
         QStringList heard;
         QSemaphore ready;
         std::unique_ptr<QThread> other(QThread::create([&] {
             QEventLoop loop;
-            Control old([&](const QStringList &words) { heard = words; QTimer::singleShot(0, &loop, &QEventLoop::quit); return Reply{}; }, path);
-            if (!old.listen()) qWarning("no former copy");
+            Control old([&](const QStringList &words) { heard += words; QTimer::singleShot(700, &loop, &QEventLoop::quit); return Reply{}; }, path);
+            if (!old.claim()) qWarning("no former copy");
             ready.release();
+            QThread::msleep(700);
+            old.listen();
             loop.exec();
         }));
         other->start();
@@ -555,7 +577,7 @@ private slots:
         desktop.close();
         QCOMPARE(ended(), 1);
         QFile unit(SOURCE "/packaging/geos-visualization-background.service.in");
-        QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69\n"));
+        QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69 " + QByteArray::number(CannotRename::exitCode) + "\n"));
     }
 
     void wordsTooManyAndBarsTooWideAreRefused() {
