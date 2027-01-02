@@ -6,6 +6,45 @@ A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate an
 
 The idea and the look start from [a sea salt globe that Matt Mullin posted](https://x.com/matthewwmullin/status/2138265304979345640) on December 30, 2026. This version keeps running and updates itself.
 
+## Install
+
+The files are on the [releases page](https://github.com/buschbrian/geos-visualization-background/releases). At its first start the app downloads about 800 MB of sea salt fields from the public server of the NASA Center for Climate Simulation, and keeps about 400 MB on disk. After that it is about 27 MB a day. Each other layer is downloaded only when you choose it, and takes about 400 MB of disk. No account or key is needed.
+
+### Mac
+
+You need a Mac with Apple silicon and macOS 14 or later.
+
+1. From the releases page, download `GEOS-Visualization-Background-0.1.0-macos-arm64.zip` and `SHA256SUMS`.
+2. Check the download before you unzip it. In Terminal, run `shasum -a 256 ~/Downloads/GEOS-Visualization-Background-0.1.0-macos-arm64.zip` and compare the result with the line for that file in `SHA256SUMS`. If they differ, do not open it. If Safari has already unzipped the download, the zip may be in the Trash.
+3. Unzip it and move **GEOS Visualization Background** to your Applications folder.
+4. Open it. macOS stops it the first time. Close the warning without moving the app to the Trash.
+5. Choose Apple menu, System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** beside the line about this app. The button is there for about an hour after you tried to open it.
+6. Click **Open Anyway** (or **Open**) when asked again, and enter your password. It opens normally from then on.
+
+macOS asks because this app is not notarized: Apple has not checked it. It is signed only ad hoc, not with an Apple developer identity, which takes a paid membership that this project does not have. The checksum tells you that the file arrived as it was published, not that Apple has looked at it. If you would rather not allow that, build it yourself.
+
+The app has no window and no icon in the Dock. It draws on the desktop, and a globe icon in the menu bar holds its controls.
+
+To build from source instead, you need Xcode. Download the source and run `./install.sh` in it, which builds the app into `~/Applications`. A copy you build is not stopped at its first opening.
+
+### Linux: Arch and Omarchy
+
+You need a Wayland desktop with the `wlr-layer-shell` protocol, such as Hyprland (which Omarchy uses) or sway. It does not work on GNOME or X11. **It has not yet run on a real Omarchy machine.**
+
+In an empty folder:
+
+    curl -LO https://github.com/buschbrian/geos-visualization-background/releases/download/v0.1.0/PKGBUILD
+    curl -LO https://github.com/buschbrian/geos-visualization-background/releases/download/v0.1.0/SHA256SUMS
+    sha256sum -c --ignore-missing SHA256SUMS && makepkg -si
+
+This builds the program on your machine and installs it as a package. You need the `base-devel` group. Then, on Omarchy, run `geos-visualization-background omarchy on`. [The Linux README](linux/README.md) says how to start it on other desktops and how to control it.
+
+### Remove it
+
+**Mac:** if you chose Open at Login, turn it off in the menu. Quit the app, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.geos-visualization-background` removes its settings, with any cities you added. If you had it under its former name, delete `Goddard GEOS Backgrounds.app` too if it is still there, and its settings with `defaults delete io.github.buschbrian.goddard-geos-backgrounds`. They are kept when the new app copies them.
+
+**Linux:** on Omarchy run `geos-visualization-background omarchy off`, or elsewhere `systemctl --user disable --now geos-visualization-background`. Then run `geos-visualization-background quit` and `sudo pacman -R geos-visualization-background`, and delete `~/.config/geos-visualization-background` and `~/.local/share/geos-visualization-background`.
+
 ## Run it
 
 You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
@@ -22,8 +61,6 @@ This app was called Goddard GEOS Backgrounds before. `./install.sh` asks a copy 
 A globe icon in the menu bar holds every control. The menu starts with what is on screen, then the Subject submenu, named after the one you chose, and its layers, then the 5-day forecast, with submenus for what is on the globe, panels and sizes, Appearance, Playback and Data. Keys work while the menu is open, such as Command-N for the next layer or Command-S for the next subject. Each layer has the same number in every subject that lists it, from Command-1 for sea salt to Command-8 for rain and snow, and Command-9 is Take Turns. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
-
-To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.geos-visualization-background` removes its settings, with any cities you added. If you had it under its former name, delete `Goddard GEOS Backgrounds.app` too if it is still there, and its settings with `defaults delete io.github.buschbrian.goddard-geos-backgrounds`. They are kept when the new app copies them.
 
 ## What it shows
 
@@ -267,9 +304,9 @@ Three more layers of GEOS-FP are built but switched off, for a reason of their o
 
 To switch them on for one run, quit the app and open it with
 
-    open -a "Goddard GEOS Backgrounds" --args -uncheckedLayers YES
+    open -a "GEOS Visualization Background" --args -uncheckedLayers YES
 
-The same two words at the end of a `--snapshot` let it draw them. To keep them on, run `defaults write io.github.buschbrian.goddard-geos-backgrounds uncheckedLayers -bool YES` and open the app again. The same with `NO` switches them off. Fields already downloaded then stay on the disk unused, so remove them first under Data in the menu. Clouds join Weather, the other two are in a subject called Gases, and none has a number key or a forecast. Each needs about 800 MB for its 30 days and about 27 MB a day after that, which the figures under "Other layers" do not count. With events on, clouds show the names of storms and carbon monoxide those of wildfires. While one is shown, the screen says "Not yet checked against NASA's fields" under its name and "Not yet checked: scale is an estimate" with its colors.
+The same two words at the end of a `--snapshot` let it draw them. To keep them on, run `defaults write io.github.buschbrian.geos-visualization-background uncheckedLayers -bool YES` and open the app again. The same with `NO` switches them off. Fields already downloaded then stay on the disk unused, so remove them first under Data in the menu. Clouds join Weather, the other two are in a subject called Gases, and none has a number key or a forecast. Each needs about 800 MB for its 30 days and about 27 MB a day after that, which the figures under "Other layers" do not count. With events on, clouds show the names of storms and carbon monoxide those of wildfires. While one is shown, the screen says "Not yet checked against NASA's fields" under its name and "Not yet checked: scale is an estimate" with its colors.
 
 The names, units and averaging are from the [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), sections 3 and 6. Its "Observing System" names satellite ozone among what the model takes in, and no carbon monoxide.
 

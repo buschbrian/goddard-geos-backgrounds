@@ -6,6 +6,10 @@ parts below, which keep their own terms.
 
 - vendor/metal-cpp: Copyright Apple Inc., Apache License 2.0, unmodified. Its
   license is vendor/metal-cpp/LICENSE.txt, and metal-cpp-LICENSE.txt in the app.
+- Resources/AppIcon.png, and the app's icon made from it: drawn by the app's own
+  renderer (tools/icon.sh) from sea salt in NASA's GEOS-FP model output over
+  NASA's Black Marble, with coastlines from Natural Earth. The GEOS, Black
+  Marble and Natural Earth terms below apply.
 - Resources/black-marble-2016.jpg: NASA's Black Marble, NASA Earth
   Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA GSFC. Resized.
   NASA says its images generally are not subject to copyright in the United

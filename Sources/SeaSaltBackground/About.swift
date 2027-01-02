@@ -5,6 +5,12 @@ import AppKit
 enum About {
     private static func number(_ value: Float) -> String { String(format: "%g", value) }
 
+    /// The app's name and version, as its bundle states them. Empty for a binary run outside a bundle.
+    static func release(_ info: [String: Any]?) -> String {
+        guard let name = info?["CFBundleName"] as? String, let version = info?["CFBundleShortVersionString"] as? String else { return "" }
+        return "\(name), version \(version)."
+    }
+
     /// Headings and their paragraphs. **Bold** and [links](https://nasa.gov) are Markdown.
     static func sections(_ offer: Offer) -> [(heading: String, paragraphs: [String])] {
         let isOn = offer.unconfirmed == .on, hasUnchecked = offer.unchecked == .on
@@ -12,6 +18,7 @@ enum About {
         func unchecked(_ words: String) -> String { hasUnchecked ? words : "" }
         let all = [
             ("What you see", [
+                release(Bundle.main.infoDictionary),
                 "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements.\(only(" One layer, \(Species.observedRain.name.lowercased()), is not from the model. It is an estimate made from satellite observations."))",
                 "This is an independent app. It is not made, sponsored or endorsed by NASA or its Goddard Space Flight Center.",
             ]),

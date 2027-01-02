@@ -249,6 +249,18 @@ private func blank(at file: URL) throws {
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
 
+@MainActor @Test func theAboutWindowStatesTheVersionOfTheBundle() throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+    func read(_ path: String) throws -> String { try String(contentsOf: root.appending(path: path), encoding: .utf8) }
+    let info = try #require(NSDictionary(contentsOf: root.appending(path: "Resources/Info.plist")) as? [String: Any])
+    #expect(About.release(info) == "GEOS Visualization Background, version 0.1.0.")
+    #expect(About.release(nil).isEmpty && About.release(["CFBundleName": "A"]).isEmpty)
+    // The Linux program, its package and its Omarchy plugin state the same one.
+    #expect(try read("linux/CMakeLists.txt").contains("VERSION 0.1.0 "))
+    #expect(try read("linux/packaging/PKGBUILD").contains("\npkgver=0.1.0\n"))
+    #expect(try read("linux/omarchy/manifest.json").contains("\"version\": \"0.1.0\""))
+}
+
 /// Draws the About window to the folder in ABOUT_PICTURES, light and dark, without showing them.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["ABOUT_PICTURES"] != nil)) func picturesOfTheAboutWindow() throws {
     let folder = URL(filePath: ProcessInfo.processInfo.environment["ABOUT_PICTURES"]!)
