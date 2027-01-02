@@ -331,7 +331,7 @@ test("a folder of the app's gives the same files as the network", async (t) => {
   assert.equal(await fromFolder(app, bucket, { now: NOW, say: quiet }), 0);
   await bucket.finish();
   assert.deepEqual(await files(out), await files(net.out));
-  assert.equal((await files(out)).length, 7 * 3 + 1);
+  assert.equal((await files(out)).length, 7 * 4 + 1);
   for (const file of await files(out)) assert.ok((await readFile(join(out, file))).equals(await readFile(join(net.out, file))), file);
   assert.deepEqual(await files(app), before);
 });
@@ -450,7 +450,7 @@ test("what is published goes in the order of the layout, and nothing does after 
   const folder = await inFolder(t), tools = join(folder, "tools"), log = join(folder, "log"), made = join(folder, "made");
   const field = "data/v1/salt/20261215_1330.f16z", old = "data/v1/salt/20261115_1330.f16z";
   await mkdir(join(made, "data/v1/salt"), { recursive: true });
-  for (const [path, text] of [[field, "x"], ["data/v1/salt/index.json", "{}"], ["data/v1/index.json", "{}"], ["delete.txt", `${old}\n`]]) await writeFile(join(made, path), text);
+  for (const [path, text] of [[field, "x"], ["data/v1/salt/places.bin", "x"], ["data/v1/salt/index.json", "{}"], ["data/v1/index.json", "{}"], ["delete.txt", `${old}\n`]]) await writeFile(join(made, path), text);
   await mkdir(tools);
   await writeFile(join(tools, "aws"), '#!/bin/bash\necho "$*" >> "$LOG"\n[ -z "$FAIL" ] || [[ "$*" != *"$FAIL"* ]]\n');
   await writeFile(join(tools, "node"), '#!/bin/bash\necho "node $*" >> "$LOG"\nwhile [ "$1" != --out ]; do shift; done\n[ -z "$MADE" ] || cp -R "$MADE" "$2"\nexit "$CODE"\n');
@@ -464,12 +464,13 @@ test("what is published goes in the order of the layout, and nothing does after 
   for (const CODE of ["0", "75"]) {
     const { code, lines } = await publishing({ CODE });
     assert.equal(code, 0);
-    assert.equal(lines.length, 6);
-    assert.ok(lines[0].includes("s3 cp s3://bucket/data/v1/ ") && lines[1].startsWith("node ") && !lines[1].includes("--new"));
+    assert.equal(lines.length, 7);
+    assert.ok(lines[0].includes("s3 cp s3://bucket/data/v1/ ") && lines[0].includes("--include */places.bin") && lines[1].startsWith("node ") && !lines[1].includes("--new"));
     assert.ok(lines[2].includes("--include *.f16z") && lines[2].includes("--cache-control public, max-age=31536000, immutable"));
-    assert.ok(lines[3].includes("--include */index.json") && lines[3].includes("--cache-control public, max-age=300"));
-    assert.ok(lines[4].includes("/data/v1/index.json s3://bucket/data/v1/index.json") && lines[4].includes("--cache-control public, max-age=300"));
-    assert.ok(lines[5].startsWith(`s3 rm s3://bucket/${old} `));
+    assert.ok(lines[3].includes("--include */places.bin") && lines[3].includes("--cache-control public, max-age=300"));
+    assert.ok(lines[4].includes("--include */index.json") && lines[4].includes("--cache-control public, max-age=300"));
+    assert.ok(lines[5].includes("/data/v1/index.json s3://bucket/data/v1/index.json") && lines[5].includes("--cache-control public, max-age=300"));
+    assert.ok(lines[6].startsWith(`s3 rm s3://bucket/${old} `));
   }
   assert.ok((await publishing({ NEW_BUCKET: "true" })).lines[1].endsWith(" --new"));
   // The program says that something is wrong, the indexes cannot be read, or a field does not arrive: no index is written.

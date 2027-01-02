@@ -1,5 +1,5 @@
 #!/bin/bash
-# One run for .github/workflows/fields.yml: reads the bucket's indexes, runs the program, and copies what it wrote to the bucket.
+# One run for .github/workflows/fields.yml: reads the bucket's indexes and places.bin files, runs the program, and copies what it wrote to the bucket.
 # web/fetcher/publish.sh FOLDER, with R2_BUCKET, R2_ACCOUNT_ID and the AWS tool's own variables set. FOLDER must be new.
 set -euo pipefail
 work="${1:?A folder for the work is needed}"
@@ -10,7 +10,7 @@ mkdir "$work"
 r2() { aws s3 "$@" --only-show-errors --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"; }
 
 # From the bucket itself and not its public address, where an index may be five minutes old.
-r2 cp "$bucket/" "$before/data/v1/" --recursive --exclude "*" --include "index.json" --include "*/index.json"
+r2 cp "$bucket/" "$before/data/v1/" --recursive --exclude "*" --include "index.json" --include "*/index.json" --include "*/places.bin"
 
 options=()
 [ "${NEW_BUCKET:-}" != true ] || options+=(--new)
@@ -23,9 +23,10 @@ case $code in
 esac
 [ -f "$out/data/v1/index.json" ] || { echo "Nothing to publish"; exit 0; }
 
-# An index never lists a file that is not there: the fields, then each layer's index, then the first index, and only then the old files go.
+# An index never lists a file that is not there: the fields, then the cities' values, then each layer's index, then the first index, and only then the old files go.
 forever="public, max-age=31536000, immutable" short="public, max-age=300"
 r2 cp "$out/data/v1/" "$bucket/" --recursive --exclude "*" --include "*.f16z" --content-type application/octet-stream --cache-control "$forever"
+r2 cp "$out/data/v1/" "$bucket/" --recursive --exclude "*" --include "*/places.bin" --content-type application/octet-stream --cache-control "$short"
 r2 cp "$out/data/v1/" "$bucket/" --recursive --exclude "*" --include "*/index.json" --content-type application/json --cache-control "$short"
 r2 cp "$out/data/v1/index.json" "$bucket/index.json" --content-type application/json --cache-control "$short"
 [ -f "$out/delete.txt" ] || exit 0
