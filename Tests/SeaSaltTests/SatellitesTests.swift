@@ -179,8 +179,8 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
 
 private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
 /// What is wrong where marks, trails and names meet. Nothing may be on a mark, and a name of a satellite touches no other name.
-@MainActor private func problems(_ marks: SatellitesLayer, names: [EventsLayer.Shown], gone: Double = 0) -> [String] {
-    var out: [String] = []
+@MainActor private func problems(_ marks: SatellitesLayer, names: [EventsLayer.Shown], events: [EventsLayer.Shown] = [], gone: Double = 0) -> [String] {
+    var out = onSymbols(marks, events)
     func around(_ p: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r) }
     let shown = marks.shown, names = names.filter { $0.opacity > gone }
     for (i, a) in shown.enumerated() {
@@ -197,6 +197,15 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
         if a.trail[0] != a.anchor || way < SatellitesLayer.leastTrail || way > SatellitesLayer.trailLength + 0.01 { out.append("\(a.id): a trail of \(way)") }
     }
     return out
+}
+
+/// Satellites on the symbol of an event that is drawn, whether or not its words are.
+@MainActor private func onSymbols(_ marks: SatellitesLayer, _ events: [EventsLayer.Shown]) -> [String] {
+    events.filter { $0.markOpacity > 0 }.flatMap { event in marks.shown.flatMap { a -> [String] in
+        let half = a.isStrong ? SatelliteStyle.strongHalf : SatelliteStyle.half
+        return (event.marks[0].intersects(CGRect(x: a.anchor.x - half, y: a.anchor.y - half, width: 2 * half, height: 2 * half)) ? ["\(a.id) on the symbol of \(event.name)"] : [])
+            + (a.box.map(event.marks[0].intersects) ?? false ? ["name of \(a.id) on the symbol of \(event.name)"] : [])
+    } }
 }
 
 /// Names that could be taken for that of another mark that they do not count, and marks whose own name is missing where another should count them.
@@ -218,12 +227,14 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     }
 }
 
-/// Every satellite in front of the globe is a mark, or counted in one of its family.
-@MainActor private func missing(_ marks: SatellitesLayer, _ tracks: [SatelliteTrack], _ layout: Layout, longitude: Double, tilt: Tilt, now: Date) -> [String] {
+/// Every satellite in front of the globe is a mark, or counted in one of its family, but for those at the symbol of an event.
+@MainActor private func missing(_ marks: SatellitesLayer, _ tracks: [SatelliteTrack], _ events: EventsLayer, _ layout: Layout, longitude: Double, tilt: Tilt, now: Date) -> [String] {
     let center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom), radius = layout.radius / layout.zoom
     let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(tilt.latitude)), all = Set(marks.shown.filter { $0.opacity > 0 }.flatMap(\.members))
+    let symbols = events.shown.filter { $0.markOpacity > 0 }.map { $0.marks[0].insetBy(dx: -12, dy: -12) }
     return tracks.filter { track in
         let p = track.place(at: now.timeIntervalSince1970)!
+        if let point = sight.seeAbove(Satellite.all.first { $0.id == track.id }!.orbit == .high ? p / length(p) : p)?.point, symbols.contains(where: { $0.contains(point) }) { return false }
         if Satellite.all.first(where: { $0.id == track.id })!.orbit == .high { return (sight.see(p / length(p))?.facing ?? 0) > 0.001 && !all.contains(track.id) }
         guard let (point, _) = sight.seeAbove(p) else { return false }
         return hypot(point.x - center.x, point.y - center.y) < radius && !all.contains(track.id)
@@ -261,12 +272,12 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
                             words.update(moment, at: evening + now, knows: true, isMissing: false, showsPanels: true, hasEvents: hasStorms, describing: marks.chosen) { marks.card(at: evening + now) }
                             marks.arrange(moment, now: evening + now, at: nil, words: words.taken, events: events, places: places)
                             #expect(words.isCard && marks.panels.contains(layout.card!))
-                            let names = places.shown + events.shown, found = problems(marks, names: names)
+                            let names = places.shown + events.shown, found = problems(marks, names: names, events: events.shown)
                             #expect(found.isEmpty, "\(tilt) \(longitude) \(now): \(found)")
                             let far = astray(marks)
                             #expect(far.isEmpty, "\(tilt) \(longitude) \(now): \(far)")
                             if city == nil {
-                                let none = missing(marks, tracks, layout, longitude: longitude, tilt: tilt, now: evening + now)
+                                let none = missing(marks, tracks, events, layout, longitude: longitude, tilt: tilt, now: evening + now)
                                 #expect(none.isEmpty, "\(tilt) \(longitude) \(now): no mark for \(none)")
                                 views += 1
                                 checked += marks.shown.count
@@ -291,6 +302,56 @@ private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
     print("SATELLITES \(checked) marks in \(views) views, names \(named) of \(clear), trails \(trails) of \(low), \(lit) in the spotlight")
     #expect(checked > 2_000 && lit > 50 && trails > low * 3 / 4)
     #expect(share.allSatisfy { $0 > 0.8 }, "\(share)")
+}
+
+/// A storm or a fire anywhere near a satellite keeps its whole symbol, in a still and as the satellite passes. The satellite is back after it.
+@MainActor @Test func noSatelliteIsOnASymbol() throws {
+    let look = Style(tilt: .equator), from = window.oldest.date.timeIntervalSince1970, to = from + 40 * 86_400, radius = layout.radius / layout.zoom
+    func event(_ kind: NaturalEvent.Kind, _ latitude: Double, _ longitude: Double) -> NaturalEvent {
+        let at = NaturalEvent.point(latitude: latitude, longitude: longitude), size = kind == .storm ? 80.0 : 60_000
+        return NaturalEvent(id: "e", name: kind == .storm ? "Tropical Cyclone A" : "Wildfire in A", kind: kind, hectares: 60_000, spans: [.init(start: from, end: to, fixes: [.init(time: from, place: at, size: size), .init(time: to, place: at, size: size)])], sources: [])
+    }
+    func make(_ tracks: [SatelliteTrack], _ event: NaturalEvent) -> (SatellitesLayer, EventsLayer, PlacesLayer, Engine.Moment) {
+        let marks = layer(tracks), events = EventsLayer(pixelsPerPoint: 1, look: look), places = PlacesLayer(pixelsPerPoint: 1, look: look)
+        layout.cover(marks, size: size)
+        places.isHidden = true
+        events.place(layout)
+        events.events = [event]
+        var moment = view(0)
+        (moment.window, moment.species) = (window, event.kind == .storm ? .rain : .carbon)
+        return (marks, events, places, moment)
+    }
+    let still = try SatelliteFeed.decode(reply(["noaa20"], from: start, minutes: 20)) + SatelliteFeed.decode(reply(["aqua"], from: start, minutes: 20, longitude: 40))
+    let passing = try SatelliteFeed.decode(reply(["noaa20"], from: start, minutes: 20, longitude: -10, perMinute: 3.6)) + SatelliteFeed.decode(reply(["aqua"], from: start, minutes: 20, longitude: 40))
+    let step = 180 / .pi / radius
+    var named = 0, wordless = 0
+    for kind in [NaturalEvent.Kind.storm, .fire] {
+        for chosen in ["noaa20", "aqua"] {
+            for x in stride(from: -60.0, through: 60, by: 6) { for y in stride(from: -48.0, through: 48, by: 6) {
+                let (marks, events, places, moment) = make(still, event(kind, y * step, x * step))
+                marks.chosen = chosen
+                marks.arrange(moment, now: start + 600, at: nil, events: events, places: places)
+                let shown = try #require(events.shown.first), found = onSymbols(marks, events.shown), one = marks.shown.first { $0.id == "noaa20" }
+                #expect(found.isEmpty && shown.markOpacity == 1, "\(kind) \(chosen) \(x) \(y): \(found)")
+                if max(abs(x), abs(y)) >= 36 { #expect(one?.opacity == 1 && one?.box != nil, "\(kind) \(chosen) \(x) \(y)") }
+                if one?.box != nil { named += 1 }
+                if shown.opacity == 0 { wordless += 1 }
+            } }
+            let (marks, events, places, moment) = make(passing, event(kind, 0.5, 0))
+            var before: Double?, gone = 0
+            for frame in 0..<3_600 {
+                let time = Double(frame) / 10
+                marks.arrange(moment, now: start + 60 + time, at: time, events: events, places: places)
+                let found = onSymbols(marks, events.shown), strength = marks.shown.first { $0.id == "noaa20" }?.opacity ?? 0
+                #expect(found.isEmpty, "\(kind) \(time): \(found)")
+                if let before { #expect(abs(before - strength) < 0.1, "\(kind) \(time): jumps") }
+                (before, gone) = (strength, gone + (strength == 0 ? 1 : 0))
+            }
+            #expect(before == 1 && gone > 0 && gone < 1_200 && events.shown.first?.markOpacity == 1, "\(kind): gone for \(gone) frames")
+        }
+    }
+    print("SATELLITES beside a symbol, \(named) named, \(wordless) where the event has no words")
+    #expect(wordless > 0)
 }
 
 /// Two minutes of turning at the Normal speed with cities, drawn as the desktop draws it.

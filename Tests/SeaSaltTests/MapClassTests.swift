@@ -138,7 +138,25 @@ private func read(_ title: String, _ category: String, _ reports: [(date: String
     // A later report does not change an earlier day.
     let fire = try read("Wildfire in A", "wildfires", [(day, 0, "6000"), ("2026-12-11T19:00:00Z", 0, "60000")], unit: #""hectare""#)
     #expect(fire.mark(at: noon) == .fire(0) && fire.mark(at: noon + 86_400) == .fire(2))
+    // By the largest report so far, also one from days before, and a day without an area takes nothing away.
+    let days = ["2026-12-08T19:00:00Z", "2026-12-12T19:00:00Z", "2026-12-13T19:00:00Z"], noons = ["2026-12-08T12:00:00Z", "2026-12-12T12:00:00Z", "2026-12-13T12:00:00Z"].map(seconds)
+    for (areas, sizes) in [(["60000", "null", "6000"], [2, 2, 2]), (["6000", "null", "20000"], [0, 0, 1]), (["null", "null", "60000"], [nil, nil, 2])] as [([String], [Int?])] {
+        let fire = try read("Wildfire in A", "wildfires", zip(days, areas).map { ($0, 0, $1) }, unit: #""hectare""#)
+        #expect(fire.spans.count == 2 && zip(noons, sizes).allSatisfy { fire.mark(at: $0) == .fire($1) }, "\(areas)")
+    }
     #expect([0, 1, 2].map { Mark.fire($0).reach } == [0, 1, 2].map { Mark.fire($0).reach }.sorted())
+}
+
+/// A fire without an area is the smallest flame, and open, so it cannot be taken for one with a small area.
+@MainActor @Test func aFireWithoutAnAreaIsAnOutline() throws {
+    for scale in [1.0, 2] as [CGFloat] {
+        let art = NameArt(theme: .night, pixelsPerPoint: scale, font: MapClass.fire.font, ink: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        let (open, full) = try (#require(art.picture(of: .fire(nil))), #require(art.picture(of: .fire(0))))
+        func ink(_ image: CGImage) -> [Double] { let data = image.dataProvider!.data! as Data; return (0..<image.height).flatMap { y in (0..<image.width).map { Double(data[y * image.bytesPerRow + $0 * 4]) / 255 } } }
+        let (a, b) = (ink(open), ink(full)), middle = (open.height * 6 / 10) * open.width + open.width / 2
+        #expect(open.width == full.width && a[middle] < 0.3 && b[middle] > 0.9, "\(a[middle]) \(b[middle])")
+        #expect(a.reduce(0, +) < 0.75 * b.reduce(0, +))
+    }
 }
 
 /// The arms turn the other way south of the equator, and each strength looks different.

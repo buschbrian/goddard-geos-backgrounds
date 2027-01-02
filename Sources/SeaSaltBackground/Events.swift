@@ -56,13 +56,13 @@ struct NaturalEvent: Equatable, Sendable {
 
     /// What the reports up to that time say of it, and nothing they do not say. Between two reports of a storm the earlier one counts.
     func mark(at time: Double) -> Mark {
-        let fixes = span(at: time)?.fixes.filter { $0.time <= time } ?? []
         switch kind {
         case .storm:
+            let fixes = span(at: time)?.fixes.filter { $0.time <= time } ?? []
             return .storm(fixes.last?.size.map { $0 >= Self.hurricane ? .hurricane : .below } ?? .unknown, isSouth: (fixes.last?.place.y ?? 0) < 0)
         case .fire:
-            let area = fixes.compactMap(\.size).max() ?? 0
-            return .fire(Self.fireSizes.count { area >= $0 })
+            // Of all its reports so far, also those from before a day without one.
+            return .fire(spans.flatMap(\.fixes).filter { $0.time <= time }.compactMap(\.size).max().map { area in Self.fireSizes.count { area >= $0 } })
         }
     }
 

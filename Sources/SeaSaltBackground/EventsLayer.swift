@@ -209,6 +209,8 @@ final class EventsLayer: CALayer {
                   marks: [label.spot.mark] + label.spot.pieces, markOpacity: Double(label.mark.opacity) * strength)
         }
     }
+    /// The symbols as drawn, with their rims, whether or not their words show.
+    var symbols: [CGRect] { isHidden ? [] : held.filter { Double($0.mark.opacity) * strength > 0 }.map { $0.spot.mark.insetBy(dx: -Self.halo, dy: -Self.halo) } }
     /// The tracks as drawn.
     var tracksShown: [(line: [Stroke], beads: [Stroke])] { held.map { ($0.spot.line, $0.spot.beads) } }
 
@@ -332,8 +334,16 @@ final class EventsLayer: CALayer {
         func seen(_ parts: [(from: SIMD3<Double>, to: SIMD3<Double>)], _ width: CGFloat) -> [Stroke] {
             parts.flatMap { part in sight.see(part.from).flatMap { a in sight.see(part.to).map { b in clip(a.point, b.point, width) } } ?? [] }
         }
-        // Thin where reports are missing.
-        let line = seen(event.line(at: now, acrossGaps: true), Self.gapWidth) + seen(event.line(at: now), Self.inkWidth)
+        /// Each part begins and ends with half a space, so that parts join evenly.
+        func dashed(_ one: Stroke) -> [Stroke] {
+            let n = max((one.length / 7).rounded(), 1), x = (one.to.x - one.from.x) / n, y = (one.to.y - one.from.y) / n
+            return stride(from: 0, to: n, by: 1).map { i in
+                func at(_ t: CGFloat) -> CGPoint { CGPoint(x: one.from.x + x * (i + t), y: one.from.y + y * (i + t)) }
+                return Stroke(from: at(0.25), to: at(0.75), width: one.width)
+            }
+        }
+        // Thin and dashed where reports are missing.
+        let line = seen(event.line(at: now, acrossGaps: true), Self.gapWidth).flatMap(dashed) + seen(event.line(at: now), Self.inkWidth)
         // First those that are apart on the globe itself, counted from the first report, so that the same ones show as it turns. Then on the screen.
         let apart: CGFloat = 10, track = event.track(at: now)
         var beads: [Stroke] = []

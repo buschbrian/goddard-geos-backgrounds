@@ -6,14 +6,15 @@ import simd
 enum Mark: Hashable {
     /// Whether the last report gave a wind, and of what strength.
     enum Strength { case unknown, below, hurricane }
-    case dot(CGFloat), storm(Strength, isSouth: Bool), fire(Int), satellite
+    /// A fire has one of the three sizes, or none where no area is reported.
+    case dot(CGFloat), storm(Strength, isSouth: Bool), fire(Int?), satellite
 
     /// From the place to the furthest ink.
     var reach: CGFloat {
         switch self {
         case .dot(let radius): radius
         case .storm: 10.5
-        case .fire(let size): [6, 9, 13][size]
+        case .fire(let size): [6, 9, 13][size ?? 0]
         case .satellite: 4.5
         }
     }
@@ -159,9 +160,9 @@ extension NameArt {
             case .below: return [arms, ring(body - hole)]
             case .unknown: return [arms, ring(1.2), CGPath(roundedRect: CGRect(x: -2.2, y: -0.65, width: 4.4, height: 1.3), cornerWidth: 0.65, cornerHeight: 0.65, transform: nil)]
             }
-        case .fire:
-            // A flame that leans, drawn in a box from -1 to 1.
-            let k = mark.reach, flame = CGMutablePath()
+        case .fire(let size):
+            // A flame that leans, drawn in a box from -1 to 1. Only its outline where no area is reported.
+            let thin: CGFloat = 1.2, k = mark.reach - (size == nil ? thin / 2 : 0), flame = CGMutablePath()
             func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
             flame.move(to: p(0.08, 1))
             flame.addCurve(to: p(0.70, -0.28), control1: p(0.18, 0.52), control2: p(0.70, 0.30))
@@ -171,7 +172,7 @@ extension NameArt {
             flame.addCurve(to: p(-0.14, 0.02), control1: p(-0.36, 0.20), control2: p(-0.30, 0.06))
             flame.addCurve(to: p(0.08, 1), control1: p(0.06, 0.28), control2: p(0.12, 0.62))
             flame.closeSubpath()
-            return [flame]
+            return [size == nil ? flame.copy(strokingWithWidth: thin, lineCap: .round, lineJoin: .round, miterLimit: 10) : flame]
         case .satellite:
             let k = mark.reach - line / 2, diamond = CGMutablePath()
             diamond.addLines(between: [CGPoint(x: 0, y: k), CGPoint(x: k, y: 0), CGPoint(x: 0, y: -k), CGPoint(x: -k, y: 0)])

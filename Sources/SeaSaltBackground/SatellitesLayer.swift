@@ -73,6 +73,8 @@ final class SatellitesLayer: CALayer {
     /// Where the words beside the globe are, the card of a satellite among them, and how far past the globe's edge there are none.
     private(set) var panels: [CGRect] = []
     private var beside: [CGRect] = []
+    /// Where the symbols of events are. They are on their places and cannot make room, so no satellite and no name of one is on them.
+    private var symbols: [CGRect] = []
     private var sky = 0.0
     private var wordsAt: (isShown: Bool, layers: Int)?
     private var spotlight = Spotlight()
@@ -151,6 +153,9 @@ final class SatellitesLayer: CALayer {
     func arrange(_ moment: Engine.Moment, now: Date, at time: CFTimeInterval?, every step: Double = 0.25, secondsPerDay: Double = 8, showsWords: Bool = true, words: [CGRect] = [],
                  events: EventsLayer?, places: PlacesLayer) {
         let kept = places.kept(for: moment.view)
+        // A still has no frame before it in which they were drawn.
+        if time == nil, !isHidden { events?.update(moment, at: nil, secondsPerDay: secondsPerDay, kept: places.kept(for: moment.view, longitude: moment.longitude)) }
+        symbols = events?.symbols ?? []
         stand(moment, now: now, every: step, showsWords: showsWords, words: words)
         let passed = time.flatMap { now in last.map { now - $0 } } ?? .infinity, fade = passed < 0 || passed > 0.9 ? 1 : passed / Self.fadeTime
         last = time
@@ -158,7 +163,7 @@ final class SatellitesLayer: CALayer {
         if fade == 1 { for mark in marks { mark.leader = nil } }
         count()
         let lit = drawn.first { $0.isStrong }
-        if let lit { find(lit, fade: fade, held: panels + [kept].compactMap { $0 }, isMoving: false) }
+        if let lit { find(lit, fade: fade, held: panels + symbols + [kept].compactMap { $0 }, isMoving: false) }
         let clear = drawn.map(\.bodyBox) + (lit?.spot == nil ? [] : [lit!.box])
         func report() -> [EventsLayer.Shown] {
             events?.update(moment, at: time, secondsPerDay: secondsPerDay, kept: places.kept(for: moment.view, longitude: moment.longitude), clear: clear)
@@ -167,6 +172,7 @@ final class SatellitesLayer: CALayer {
         var reported = report()
         if places.giveWay(to: reported, view: moment.view, longitude: moment.longitude, at: time) { reported = report() }
         places.update(longitude: moment.longitude, view: moment.view, events: reported, clear: clear, at: time)
+        symbols = events?.symbols ?? []
         name(names: (places.isHidden ? [] : places.shown) + reported, kept: kept, lit: lit, fade: fade, isMoving: moment.view?.isMoving ?? false)
     }
 
@@ -203,8 +209,8 @@ final class SatellitesLayer: CALayer {
             let out = hypot(mark.anchor.x - center.x, mark.anchor.y - center.y)
             let isChosen = mark.satellite.id == chosen
             mark.strength = min(mark.strength, ((isChosen && zoom == 1 ? 1.15 * radius : edge) - out) / 3)
-            // No mark is on a line of words.
-            if let gap = words.map({ mark.bodyBox.gap(to: $0) }).min() { mark.strength = min(mark.strength, (gap - (isChosen ? SatelliteStyle.strongHalf - SatelliteStyle.half : 0)) / 6) }
+            // No mark is on a line of words, or on the symbol of an event.
+            if let gap = (words + symbols).map({ mark.bodyBox.gap(to: $0) }).min() { mark.strength = min(mark.strength, (gap - (isChosen ? SatelliteStyle.strongHalf - SatelliteStyle.half : 0)) / 6) }
             mark.strength = mark.strength <= 0 || isChosen && !bounds.insetBy(dx: 10, dy: 10).contains(mark.anchor) ? 0 : isChosen ? 1 : mark.strength
         }
         if chosen == nil { spotlight.step(Set(marks.lazy.filter { $0.strength == 1 }.map(\.satellite.id)), of: order, at: now) }
@@ -293,7 +299,7 @@ final class SatellitesLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let others = names.filter { $0.opacity > 0 }.map { $0.box.union(CGRect(x: $0.anchor.x - 7, y: $0.anchor.y - 7, width: 14, height: 14)) }
-        var held = panels + others + [kept].compactMap { $0 }
+        var held = panels + symbols + others + [kept].compactMap { $0 }
         if let lit {
             // It waits for a name that is leaving.
             if lit.spot != nil, fade < 1, others.contains(where: lit.box.intersects) { lit.alpha = max(lit.alpha - 2 * fade, 0) }
@@ -365,7 +371,7 @@ final class SatellitesLayer: CALayer {
     /// How far a name there is from everything.
     private func room(_ mark: Mark, _ spot: Spot, _ held: [CGRect]) -> CGFloat {
         let box = box(of: mark, spot), wide = CGRect(x: center.x - radius * 1.6, y: center.y - radius * 1.3, width: 3.2 * radius, height: 2.6 * radius).intersection(bounds.insetBy(dx: 12, dy: 12))
-        guard wide.contains(box), mark.isStrong ? !panels.contains(where: box.intersects) : mark.strength > faintest else { return -.infinity }
+        guard wide.contains(box), !symbols.contains(where: { box.gap(to: $0) < 3 }), mark.isStrong ? !panels.contains(where: box.intersects) : mark.strength > faintest else { return -.infinity }
         // It may be close to those that it counts.
         let bodies = drawn.filter { $0 !== mark }.map { box.gap(to: $0.bodyBox) + ($0.leader === mark && !mark.isStrong ? 4 : 0) }
         return min(held.map(box.gap).min() ?? .infinity, bodies.min() ?? .infinity)
