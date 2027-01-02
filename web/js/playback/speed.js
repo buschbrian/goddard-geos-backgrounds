@@ -34,3 +34,6 @@ export function size(bytes) {
   const megabytes = bytes / 1e6, step = megabytes >= 300 ? 50 : 5;
   return megabytes >= 1000 ? `${(megabytes / 1000).toFixed(1)} GB` : `${Math.max(Math.round(megabytes / step) * step, 1)} MB`;
 }
+
+/** Whether a layer's list, read again, has other fields than the one the page has. */
+export const hasNews = (now, read) => !!read?.fields && JSON.stringify(read.fields.map((field) => field.time)) !== JSON.stringify((now?.fields ?? []).map((field) => field.time));

@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LAYERS } from "../layers.js";
-import { SECONDS_PER_FIELD } from "../clock.js";
-import { Choice, KEYS, SUBJECTS, holding, nameOf } from "./subjects.js";
-import { LIGHTER, SPEEDS, WORDS, bytesOf, framesPerSecond, isDue, isLighter, lighterName, pixelRatio, size, toggledTurning, turnsGlobe } from "./speed.js";
+import { Clock, SECONDS_PER_FIELD } from "../clock.js";
+import { Options } from "../options.js";
+import playback from "./index.js";
+import { Choice, KEYS, SUBJECTS, holding, nameOf, opening } from "./subjects.js";
+import { LIGHTER, SPEEDS, WORDS, bytesOf, framesPerSecond, hasNews, isDue, isLighter, lighterName, pixelRatio, size, toggledTurning, turnsGlobe } from "./speed.js";
 
 const source = (file) => readFileSync(new URL(`../../../Sources/SeaSaltBackground/${file}`, import.meta.url), "utf8");
 const AEROSOLS = ["salt", "dust", "carbon", "sulfate-nitrate", "all-aerosols"], SEVEN = Object.keys(LAYERS);
@@ -149,4 +151,66 @@ test("Lighter draws fewer frames and fewer pixels", () => {
 test("how much there is to fetch", () => {
   assert.equal(bytesOf([{ field: { bytes: 5 } }, {}, { field: { bytes: 7 } }, { field: {} }]), 12);
   assert.deepEqual([0, 15.6e6, 155e6, 790e6, 1.38e9].map(size), ["1 MB", "15 MB", "155 MB", "800 MB", "1.4 GB"]);
+});
+
+test("the page opens with what its address asks for, and for the rest as it was left", () => {
+  const saved = new Choice("turns", { subject: "weather", last: { aerosols: "carbon" } }).saved, open = (asked, kept = saved) => { const { choice, layer } = opening({ asked, saved: kept, offer: SEVEN }); return [choice.subject, choice.show, layer]; };
+  assert.deepEqual(open({}), ["weather", "turns", "vapor"]);
+  assert.deepEqual(open({}, null), ["aerosols", "salt", "salt"]);
+  assert.deepEqual(open({ layer: "rain" }), ["weather", "rain", "rain"]);
+  assert.deepEqual(open({ layer: "rain", subject: "events" }), ["events", "rain", "rain"]);
+  assert.deepEqual(open({ layer: "dust", subject: "weather" }), ["aerosols", "dust", "dust"], "the layer wins");
+  assert.deepEqual(open({ layer: "rain", subject: "events", show: "turns" }), ["events", "turns", "rain"]);
+  assert.deepEqual(open({ subject: "aerosols" }), ["aerosols", "carbon", "carbon"]);
+  assert.deepEqual(open({ layer: "ozone", subject: "toString", show: "salt" }), ["weather", "turns", "vapor"]);
+});
+
+test("new fields are those that were not listed before", () => {
+  const list = (...times) => ({ fields: times.map((time) => ({ time })) });
+  assert.ok(!hasNews(list("a", "b"), list("a", "b")) && hasNews(list("a", "b"), list("b", "c")) && hasNews(list("a", "c"), list("a", "b", "c")));
+  assert.ok(hasNews({ problem: "x" }, list("a")) && !hasNews(list("a"), { problem: "x" }) && !hasNews(list("a"), undefined));
+});
+
+/** The part itself with a page that has nothing but its options and clock. */
+function opened(asked = "", names = SEVEN) {
+  const shown = [], page = { names, layers: LAYERS, asked: new URLSearchParams(asked), clock: new Clock(), camera: { isCalm: false }, layer: null, refresh() {}, redraw() {} };
+  page.options = new Options({ address: `http://127.0.0.1/?${asked}`, storage: () => null, page });
+  page.choose = (name) => { assert.ok(page.layer, "the page shows the first layer itself"); page.options.set("layer", name, false); };
+  page.options.declare(playback.options);
+  page.options.on("layer", (name) => { if (page.layer) shown.push((page.layer = name)); });
+  return { page, shown };
+}
+test("one layer on screen, however it was chosen, and a link that opens the same", () => {
+  Object.assign(globalThis, { document: { addEventListener() {}, visibilityState: "visible" } });
+  const real = globalThis.setInterval;
+  globalThis.setInterval = () => 0;   // no looking for new data here
+  const { page, shown } = opened("layer=rain&subject=events&show=turns&speed=slow");
+  playback.mount(page);
+  globalThis.setInterval = real;
+  const now = () => ["subject", "show", "layer"].map((id) => page.options.get(id));
+  assert.deepEqual([now(), page.clock.repeats, page.clock.speed, page.pace], [["events", "turns", "rain"], false, 5, 5]);
+  page.layer = "rain";
+  assert.match(page.options.link(), /\?subject=events&show=turns&layer=rain&speed=slow&days=3$/);
+  page.options.set("show", "carbon");
+  assert.deepEqual([now(), page.clock.repeats, shown], [["events", "carbon", "carbon"], true, ["carbon"]]);
+  page.choose("dust");   // as another part may
+  assert.deepEqual(now(), ["aerosols", "dust", "dust"]);
+  page.options.set("subject", "events");
+  assert.deepEqual([now(), shown], [["events", "carbon", "carbon"], ["carbon", "dust", "carbon"]]);
+  page.options.option("next-layer").run(page);
+  assert.deepEqual(now(), ["events", "all-aerosols", "all-aerosols"]);
+  page.options.option("next-subject").run(page);
+  page.options.option("next-layer").run(page);
+  assert.equal(now()[0], "everything");
+  page.options.set("subject", "aerosols");
+  assert.deepEqual(now(), ["aerosols", "dust", "dust"]);
+  assert.match(page.options.link(), /\?layer=dust&speed=slow&days=3$/);
+  // With Reduce Motion the globe is still until someone chooses, and back at the usual it follows the setting again.
+  page.camera.isCalm = true;
+  assert.equal(page.options.get("turning"), false);
+  page.options.set("turning", true);
+  assert.equal(page.options.get("turning"), true);
+  page.options.set("turning", false);
+  page.camera.isCalm = false;
+  assert.equal(page.options.get("turning"), true);
 });

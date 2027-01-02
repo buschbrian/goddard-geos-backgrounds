@@ -4,7 +4,7 @@ import { LAYERS } from "../layers.js";
 import { fixed } from "../numbers.js";
 import { KEEP, PACE, READ } from "../tour.js";
 
-export const CARD = 8;   // seconds that the card at the start stays
+export const CARD = 12;   // seconds that the card at the start stays
 const NEAR = 1000;   // km within which a city is named
 const DAY = 86_400_000, STEP = 10_800_000, RADIANS = Math.PI / 180, EARTH = 6371;
 const COUNT = ["none", "one", "two", "three", "four"];
@@ -19,7 +19,8 @@ export function before(fields) {
 }
 
 /** At the start, for CARD seconds. isTouch: there is no keyboard. */
-export const card = (isTouch) => [
+export const card = (layer, isTouch) => [
+  `Each day the tour goes to where ${nameOf(layer)} ${isMany(layer) ? "are" : "is"} strongest, or stays where ${isMany(layer) ? "they are" : "it is"} nearly as strong.`,
   "Strongest means the greatest average over the 1,500 km around a place, in the first four fields of a day.",
   "This page works it out from a model’s output, not from measurements.",
   isTouch ? "Touch the screen for the controls, and to end the tour." : "Escape ends the tour.",
@@ -76,7 +77,7 @@ export function why(now, { slots, layer, cities }) {
   else {
     const { mean, strongest } = now;
     out.push(`This page averaged ${nameOf(layer)} over the 1,500 km around each of 12,960 places, ${within(now, slots)}.`);
-    if (isGreatest(now)) out.push(`The greatest of those averages, ${amount(layer, mean)}, is here.`);
+    if (isGreatest(now)) out.push(`The greatest of those averages, ${amount(layer, mean)}, is ${placed(now.place, cities)}.`);
     else {
       const share = Math.min(Math.max(Math.floor((100 * mean) / strongest.mean), 100 * KEEP), 99);
       out.push(`The greatest of those averages, ${amount(layer, strongest.mean)}, is ${placed(strongest, cities)}.`, `The one here is ${share}% of that, and the view stays while it is at least 90%.`);

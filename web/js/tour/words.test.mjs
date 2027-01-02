@@ -34,13 +34,15 @@ test("before it starts", () => {
 });
 
 test("the card, and the rule in the README, are about the same numbers", () => {
-  const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8"), [means, source, leave] = card(false);
+  const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8"), [what, means, source, leave] = card("dust", false);
   assert.ok(readme.includes("average over the 1,500 km around it, in the day's first four fields, is greatest") && readme.includes("at least nine tenths of that"));
   assert.deepEqual([AROUND, READ, KEEP], [1500, 4, 0.9]);
   assert.equal(means, "Strongest means the greatest average over the 1,500 km around a place, in the first four fields of a day.");
   assert.match(source, /not from measurements/);
+  assert.equal(what, "Each day the tour goes to where dust is strongest, or stays where it is nearly as strong.");
+  assert.match(card("rain")[0], /rain and snow are strongest, or stays where they are nearly/);
   assert.equal(leave, "Escape ends the tour.");
-  assert.match(card(true)[2], /^Touch the screen/);
+  assert.match(card("dust", true)[3], /^Touch the screen/);
 });
 
 test("a place has the name of a city within 1,000 km, and otherwise none", () => {
@@ -62,7 +64,7 @@ test("at each place, and on the way", () => {
   assert.deepEqual(line(now, { ...about(slots), isGliding: true }), ["Day 1 of 4", "Next: near N'Djamena, 13° N, 16° E"]);
   assert.deepEqual(why(now, about(slots)), [
     "This page averaged dust over the 1,500 km around each of 12,960 places, in the first four fields of 2 Dec.",
-    "The greatest of those averages, an optical depth of 0.5000, is here.", "All of this is a model’s output, not a measurement.",
+    "The greatest of those averages, an optical depth of 0.5000, is near N'Djamena, 13° N, 16° E.", "All of this is a model’s output, not a measurement.",
   ]);
   now = at(tour, 10, 2);
   assert.deepEqual(line(now, about(slots)), ["Day 2 of 4", "Near N'Djamena, 13° N, 16° E", "Still within a tenth of the strongest in the first four fields of 3 Dec, so the view stays"]);
