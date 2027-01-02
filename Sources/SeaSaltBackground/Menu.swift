@@ -117,13 +117,13 @@ struct MenuContents {
 
     /// The next subject that would show what is already here.
     var nextSubject: Subject? {
-        let all = Subject.allCases.filter(engine.choice.unconfirmed.offers), i = all.firstIndex(of: engine.choice.subject)!
+        let all = Subject.allCases.filter(engine.choice.offer.includes), i = all.firstIndex(of: engine.choice.subject)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { engine.choice(in: $0).species.allSatisfy { engine[$0].isReady } }
     }
 
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { engine.choice.unconfirmed.offers($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
+        Species.allCases.filter { engine.choice.offer.includes($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
             .map { ($0, bytes($0)) }.filter { $0.1 > 0 }
     }
 
@@ -198,14 +198,14 @@ struct MenuContents {
             row.setAccessibilityLabel("\(row.title). \(before)\(state.words)")
             return row
         }
-        let subject = engine.choice.subject, unconfirmed = engine.choice.unconfirmed, nextSubject = nextSubject
+        let subject = engine.choice.subject, offer = engine.choice.offer, nextSubject = nextSubject
         // It names the subject in place of a heading, so that the menu is no longer than without subjects.
-        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().filter { offer.includes($0.element) }.map { i, one in
             let choice = engine.choice(in: one)
             return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
         } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
         all += engine.choice.shows.map { show in
-            say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
+            say(state(of: show), before: show.species.allSatisfy(\.isChecked) ? "" : "\(Species.uncheckedName), and its color scale is an estimate. ", on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
         func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
@@ -214,7 +214,7 @@ struct MenuContents {
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders)]
             // One that is always on in the subject cannot be switched off there.
-            + Overlay.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+            + Overlay.allCases.enumerated().filter { offer.includes($0.element) }.map { i, one in
                 let isOn = engine.choice.draws(one, chosen: overlays)
                 return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
             }

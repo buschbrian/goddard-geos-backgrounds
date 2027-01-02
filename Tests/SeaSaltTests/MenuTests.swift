@@ -35,7 +35,7 @@ private func blank(at file: URL) throws {
 /// The sizes come from what NASA sends: 4 bytes a cell for each variable, 240 times.
 @Test func sizesFollowFromTheData() {
     #expect(Species.salt.downloadBytes == 240 * (721 * 1152 * 4 + (721 + 1152) * 8))
-    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB", "1.1 GB"])
+    #expect(Species.allCases.map { LayerState.size($0.downloadBytes) } == ["800 MB", "800 MB", "800 MB", "2.4 GB", "1.6 GB", "800 MB", "800 MB", "1.1 GB", "800 MB", "800 MB", "800 MB"])
     #expect(LayerState.size(FieldStore.fileSize * FieldWindow.count) == "400 MB" && LayerState.size(3_300_000) == "5 MB" && LayerState.size(10) == "1 MB")
 }
 
@@ -49,7 +49,7 @@ private func blank(at file: URL) throws {
         #expect(words(.rain, in: contents) == "Loading, 45 of 240 fields, about 650 MB to go")
         #expect(words(.carbon, in: contents) == "Not downloaded yet, about 2.4 GB")
         #expect(words(.together, in: contents) == "Partly downloaded, 300 of 480 fields, about 600 MB to go")
-        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 1920 fields, about 7.") == true)
+        #expect(words(.turns, in: contents)?.hasPrefix("Partly downloaded, 345 of 2640 fields, about 10.") == true)
         #expect(contents.items().contains { $0.title == "Loading" && $0.accessibilityLabel() == "Loading. Rain and snow 45 of 240 fields" })
         // At the end of each line, in a few characters.
         #expect([Show.salt, .dust, .rain, .carbon, .together].map { row($0, in: contents)?.badge?.stringValue } == [nil, "25%", "18%", "2.4 GB", "62%"])
@@ -176,7 +176,7 @@ private func blank(at file: URL) throws {
         #expect(menu.items == before && menu.items.contains { $0.accessibilityLabel() == "Loading. Rain and snow 50 of 240 fields" })
         #expect(menu.items.contains { $0.accessibilityLabel()?.contains("Loading, 50 of 240") ?? false })
         for step in engine.window!.steps where !engine.store.available.contains(step) { try blank(at: engine.store.folder.appending(path: step.fileName)) }
-        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5] + [stores[7]], show: .rain))
+        let whole = MenuContents(engine: Engine(stores: [stores[0]] + [try FieldStore(species: .rain, folder: engine.store.folder)] + stores[1...5] + stores[7...], show: .rain))
         MenuContents.refresh(menu, with: whole.items())
         #expect(!menu.items.contains { $0.title.hasPrefix("Loading") })
     }
@@ -315,7 +315,8 @@ private func blank(at file: URL) throws {
 @MainActor @Test func theMenuIsShort() throws {
     for subject in Subject.allCases { try withLayers([.salt: 240]) { stores in
         let items = MenuContents(engine: Engine(stores: stores, choice: Choice(subject.shows[0], in: subject))).items(), all = every(items)
-        #expect(items.count <= 23, "\(subject): \(items.count)")
+        // The list of every layer grows with the layers: 23 lines with the first ten.
+        #expect(items.count <= (subject == .everything ? 13 + Show.allCases.count : 23), "\(subject): \(items.count)")
         #expect(all.filter { $0.title == "Show Data Panels" }.count == 1 && all.contains { $0.title == "City Names" && $0.state == .on })
         #expect(!all.contains { $0.title.contains("Labels") })
         let actions = all.filter { $0.action != nil && !$0.hasSubmenu }

@@ -15,6 +15,8 @@ enum FeedError: Error, CustomStringConvertible {
 struct Catalog: Equatable {
     let first: ModelStep
     let count: Int
+    /// An hourly series has three fields for each step, and some before the first.
+    private var perStep = 1, lead = 0
     /// Where NASA's combined series starts, when only that one has every part of the layer. It goes on into a forecast, so each field is checked.
     var combined: ModelStep?
     /// Only for what comes as pictures: every half-hour NASA has.
@@ -26,16 +28,23 @@ struct Catalog: Equatable {
         first == run.first && first <= analysis.advanced(by: 1) && newest >= analysis.advanced(by: FieldWindow.forecastCount)
     }
 
-    init(das: String, offset: Int = ModelStep.seconds / 2) throws {
+    /// Where the server has a step in its series.
+    func index(of step: ModelStep) -> Int { lead + perStep * first.distance(to: step) }
+
+    /// From an hourly series only the fields at the times of steps count.
+    init(das: String, offset: Int = ModelStep.seconds / 2, isHourly: Bool = false) throws {
+        let perStep = isHourly ? 3 : 1, apart = ModelStep.seconds / perStep
         guard let block = das.firstMatch(of: /\n\s*time \{(.*?)\}/.dotMatchesNewlines())?.1,
               let size = block.firstMatch(of: /grads_size "(\d+)"/).flatMap({ Int($0.1) }), size > 0,
               let start = block.firstMatch(of: /grads_min "([\w:]+)"/).map({ String($0.1) }),
-              block.contains("grads_step \"180mn\""),
+              block.contains("grads_step \"\(apart / 60)mn\""),
               let date = (start.contains(":") ? ModelStep.catalogFormat : ModelStep.catalogHourFormat).date(from: start),
-              let first = ModelStep(date: date, offset: offset)
+              let lead = (0..<min(perStep, size)).first(where: { ModelStep(date: date + Double($0 * apart), offset: offset) != nil }),
+              let first = ModelStep(date: date + Double(lead * apart), offset: offset)
         else { throw FeedError.badReply("NASA's catalog page has changed") }
         self.first = first
-        count = size
+        (self.perStep, self.lead) = (perStep, lead)
+        count = (size - lead - 1) / perStep + 1
     }
 }
 
@@ -116,8 +125,10 @@ struct NASAFeed {
         guard species.isModel else { return try Catalog(times: String(decoding: await get(PictureFeed.times, 25), as: UTF8.self)) }
         func has(_ page: String) -> Bool { species.variable.split(separator: ",").allSatisfy { page.contains(" \($0) {") } }
         let page = String(decoding: try await get(Self.base(species) + ".das", 25), as: UTF8.self)
-        var catalog = try Catalog(das: page, offset: species.timeOffset)
+        var catalog = try Catalog(das: page, offset: species.timeOffset, isHourly: species.hours == 1)
         guard !has(page) else { return catalog }
+        // The combined series is known only for fields three hours apart.
+        guard species.hours != 1 else { throw FeedError.badReply("NASA's server does not have \(species.name)") }
         // On December 31, 2026 brown carbon came to the analysis series and went again the same day.
         let other = String(decoding: try await get(Self.combined(species) + ".das", 25), as: UTF8.self)
         guard has(other) else { throw FeedError.badReply("NASA's server does not have every part of \(species.name)") }
@@ -185,8 +196,8 @@ struct NASAFeed {
 
     /// address is a forecast run's. Without one, the analysis.
     static func query(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) throws -> String {
-        let combined = address == nil ? catalog.combined : nil, t = (combined ?? catalog.first).distance(to: step)
-        guard t >= 0, (catalog.first...catalog.newest).contains(step) else { throw FeedError.badReply("\(step.label) is not on the server") }
+        let combined = address == nil ? catalog.combined : nil, t = combined?.distance(to: step) ?? catalog.index(of: step)
+        guard t >= 0, (catalog.first...catalog.newest).contains(step) else { throw FeedError.badReply("\(step.label(hours: species.hours)) is not on the server") }
         let part = "[\(t):\(t)][0:\(SALT_ROWS.rawInt - 1)][0:\(SALT_COLUMNS.rawInt - 1)]"
         let query = "?" + species.variable.split(separator: ",").map { $0 + part }.joined(separator: ",")
             .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(.init(charactersIn: "[]")))!
@@ -206,9 +217,9 @@ struct NASAFeed {
                             out.bindMemory(to: UInt16.self).baseAddress, &days)
             }
         }
-        guard result != SALT_DECODE_MALFORMED else { throw FeedError.badReply("\(step.label) did not come whole") }
-        guard result == SALT_DECODE_OK else { throw FeedError.badField("\(step.label) failed its data check") }
-        guard isTime(days, of: step) else { throw FeedError.badField("\(step.label) came back with another date") }
+        guard result != SALT_DECODE_MALFORMED else { throw FeedError.badReply("\(step.label(hours: species.hours)) did not come whole") }
+        guard result == SALT_DECODE_OK else { throw FeedError.badField("\(step.label(hours: species.hours)) failed its data check") }
+        guard isTime(days, of: step) else { throw FeedError.badField("\(step.label(hours: species.hours)) came back with another date") }
         return field
     }
 }

@@ -54,9 +54,9 @@ private func layouts(_ size: CGSize, _ arrangement: Arrangement = Arrangement())
 @MainActor private func store(_ species: Species, in folder: URL, fields: Range<Int> = 0..<FieldWindow.count, run: Bool = false) throws -> FieldStore {
     let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
     let newest = ModelStep(index: ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!.index, offset: species.timeOffset)
-    var cells = [Float16](repeating: species == .vapor ? 28.88 : 0.0888, count: Int(SALT_CELLS))
+    var cells = [Float16](repeating: species == .vapor ? 28.88 : species == .clouds ? 88.8 : species == .ozone ? 288.8 : species == .carbonMonoxide ? 0.888 : 0.0888, count: Int(SALT_CELLS))
     // 68.5 N, 128.75 W, or as near as the grid has.
-    cells[634 * 1152 + 164] = species == .vapor ? 88.8 : 8.888
+    cells[634 * 1152 + 164] = species == .vapor ? 88.8 : species == .clouds ? 100 : species == .ozone ? 488.8 : 8.888
     let field = cells.withUnsafeBytes { Data($0) }, window = FieldWindow(newest: newest)
     for i in fields { try store.save(field, for: window.oldest.advanced(by: i)) }
     if run {
@@ -600,13 +600,46 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                     #expect(text.ranges(of: once).count == 1, "\(show) \(size): \(once)")
                 }
                 #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.lowercased().ranges(of: "30 days").count == 1 && !text.lowercased().contains("forecast"), "\(show) \(size)")
-                guard [.salt, .observedRain].contains(show), size.width == 1512 else { continue }
+                let isNew = [.clouds, .ozone, .carbonMonoxide].contains(show)
+                #expect(all.count { $0.text == Species.uncheckedName } == (isNew ? 1 : 0) && all.count { $0.text == Species.uncheckedScale } == (isNew ? 1 : 0), "\(show) \(size)")
+                if isNew {
+                    #expect(!text.replacing(Species.honesty, with: "").lowercased().contains(#/measure|observed|observation of|CLDTOT|TO3|COCL/#.ignoresCase()), "\(show) \(size)")
+                    #expect(all.count { $0.text == show.species[0].span } == 1 && all.contains { $0.text.hasSuffix("UTC") && $0.text.contains("–") == (show != .ozone) }, "\(show) \(size): \(text)")
+                    #expect(text.contains("Maximum at") == (show != .clouds) && text.contains("100+") == false, "\(show) \(size)")
+                }
+                guard isNew || [.salt, .observedRain].contains(show), size.width == 1512 else { continue }
                 // Without the numbers beside the colors and the dates under the chart.
                 let counted = all.filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
                 let count = counted.map { $0.text.split(separator: " ").count }.reduce(0, +)
                 // A line is what shares a baseline on one side of the globe.
                 let middle = layout.center.x / layout.zoom, rows = Set(written(engine, layout, size: size).filter { t in counted.contains { $0.text == t.text && $0.size == t.size } }.map { [$0.ink.midX < middle ? 0 : 1, Int($0.baseline.rounded())] })
-                #expect(count <= (show == .salt ? 106 : 110) && rows.count <= 23, "\(show): \(count) words on \(rows.count) lines")
+                // The line that an unchecked scale is an estimate is one more, and its seven words.
+                #expect(count <= (isNew ? 114 : show == .observedRain ? 110 : 106) && rows.count <= (isNew ? 24 : 23), "\(show): \(count) words on \(rows.count) lines")
+            }
+        }
+    }
+}
+
+/// Wherever the name or the color scale of a layer stands that nobody has seen with NASA's fields, the words say so, and nowhere else.
+@MainActor @Test func anUncheckedLayerSaysSoWithItsNameAndItsScale() throws {
+    #expect(Species.uncheckedName == "Not yet checked against NASA's fields" && Species.uncheckedScale == "Not yet checked: scale is an estimate")
+    try inFolder { folder in
+        for show in [Show.clouds, .ozone, .carbonMonoxide, .vapor] {
+            let engine = Engine(stores: [try store(show.species[0], in: folder)], show: show), isNew = show != .vapor
+            engine.seek(0.5)
+            for size in asked + [CGSize(width: 900, height: 1440), CGSize(width: 1440, height: 2560), CGSize(width: 1024, height: 640)] {
+                for (hidden, swapped) in [([], []), ([.dataset], []), ([.legend], []), ([.dataset, .legend], []), ([.sources], Set(Row.allCases))] as [(Set<Panel>, Set<Row>)] {
+                    for theme in [Theme.night, .day] {
+                        let layout = layouts(size, Arrangement(hidden: hidden, swapped: swapped, showsDetails: true))[0].layout
+                        let all = written(engine, layout, size: size, look: Style(theme: theme)), what = "\(show) \(size) without \(hidden), swapped \(swapped)"
+                        func count(_ words: String) -> Int { all.count { $0.text == words } }
+                        #expect(count(Species.uncheckedName) == (isNew ? count(show.species[0].name) : 0) && count(show.species[0].name) == (layout.data == nil || hidden.contains(.dataset) ? 0 : 1), "\(what)")
+                        #expect(count(Species.uncheckedScale) == (isNew ? count(show.species[0].legend.measure) : 0) && count(show.species[0].legend.measure) == (hidden.contains(.legend) ? 0 : 1), "\(what)")
+                        #expect(all.contains { $0.text.hasPrefix("Linear, ") && $0.text.hasSuffix(", an estimate") } == (isNew && layout.data != nil), "\(what)")
+                        let found = problems(all, layout, size: size)
+                        #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                    }
+                }
             }
         }
     }
@@ -668,7 +701,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
 /// Whichever of the three are off, with a forecast or without, each statement and the credit stand on the screen once. Beside the globe both sides end on one line, and the dates never crowd.
 @MainActor @Test func everyStatementIsSaidOnceAndBothSidesEndTogether() throws {
     try inFolder { folder in
-        for show in [Show.salt, .together, .observedRain] {
+        for show in [Show.salt, .together, .observedRain, .clouds, .ozone, .carbonMonoxide] {
             let first = show.species[0], stores = try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: first.hasForecast) }
             for (hasForecast, phase) in [(false, 0.5), (true, 0.5), (true, 0.95)] where first.hasForecast || !hasForecast {
                 let engine = Engine(stores: stores, show: show, includesForecast: hasForecast)
@@ -781,7 +814,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
 /// The credit that stands in for Sources is either more than a line from every other word, or beside none of them.
 @MainActor @Test func theShortCreditStandsClear() throws {
     try inFolder { folder in
-        for show in [Show.salt, .rain, .observedRain, .together] {
+        for show in [Show.salt, .rain, .observedRain, .clouds, .ozone, .carbonMonoxide, .together] {
             let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
             engine.seek(0.5)
             for size in [CGSize(width: 900, height: 1440), CGSize(width: 1080, height: 1920), CGSize(width: 1440, height: 2560)] {
