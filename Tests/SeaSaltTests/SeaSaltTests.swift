@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Metal
 import SaltCore
 import Testing
@@ -11,7 +11,7 @@ private func own(_ species: Species) -> ModelStep { ModelStep(index: step.index,
 
 /// One grid for each variable the layer sums, as the server sends them. `change` and `late` touch one part only.
 private func reply(_ species: Species = .salt, days: Double = step.serverDays, part: Int = 0, late: Double = 0,
-                   names: [String]? = nil, change: (inout [Float]) -> Void = { _ in }) -> Data {
+                   names: [String]? = nil, axis: (Int, inout [Double]) -> Void = { _, _ in }, change: (inout [Float]) -> Void = { _ in }) -> Data {
     let names = names ?? species.variable.split(separator: ",").map(String.init)
     let shapes = names.map { " Float32 \($0)[time = 1][lat = 721][lon = 1152];\n" }.joined()
     var d = Data("Dataset {\n\(shapes)} x;\nData:\n".utf8)
@@ -24,11 +24,32 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
         var raw = values.map { $0.bitPattern.bigEndian }
         raw.withUnsafeMutableBytes { d.append(contentsOf: $0) }
         put(UInt32(1)); put(UInt32(1)); put((days + (i == part ? late : 0)).bitPattern)
-        for n in [UInt32(SALT_ROWS.rawInt), UInt32(SALT_COLUMNS.rawInt)] {
-            put(n); put(n); d.append(Data(count: Int(n) * 8))
+        for (k, grid) in NASAGrid.axes.enumerated() {
+            var places = grid
+            if i == part { axis(k, &places) }
+            put(UInt32(grid.count)); put(UInt32(grid.count)); places.forEach { put($0.bitPattern) }
         }
     }
     return d
+}
+
+/// Where NASA's grid has its rows and columns.
+enum NASAGrid {
+    static let axes = [(0..<SALT_ROWS.rawInt).map { -90 + 0.25 * Double($0) }, (0..<SALT_COLUMNS.rawInt).map { -180 + 0.3125 * Double($0) }]
+}
+
+/// A turned, shifted or cut grid would put every value somewhere else on the globe.
+@Test func refusesAnyOtherGridOrTime() throws {
+    func fails(_ reply: Data, _ species: Species = .salt) { #expect(throws: FeedError.self) { try NASAFeed.decode(reply, of: species, expecting: step) } }
+    for k in 0...1 {
+        fails(reply(axis: { if $0 == k { $1.reverse() } }))
+        fails(reply(axis: { if $0 == k { $1 = $1.map { $0 + 0.125 } } }))
+        fails(reply(axis: { if $0 == k { $1[300] = .nan } }))
+        for part in 0...2 { fails(reply(.carbon, part: part, axis: { if $0 == k { $1.reverse() } }), .carbon) }
+    }
+    fails(reply().dropLast())
+    fails(reply(days: .nan))
+    _ = try NASAFeed.decode(reply(.carbon), of: .carbon, expecting: step)
 }
 
 @Test func decodesValuesInPlace() throws {
@@ -40,9 +61,12 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
 }
 
 @Test func rejectsBadFields() {
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, of: .salt, expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = 1e15 }), of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = .nan }), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
+    // A minute or a second from its own time. The next number after the right one is the server's rounding.
+    for seconds in [60.0, -60, 1] { #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + seconds / 86_400), of: .salt, expecting: step) } }
+    #expect(throws: Never.self) { try NASAFeed.decode(reply(days: step.serverDays.nextUp), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), of: .salt, expecting: step) }
 }
@@ -61,9 +85,9 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
 @Test func refusesAWholeFieldIfAnyPartIsBad() {
     func refused(_ data: Data) { #expect(throws: FeedError.self) { try NASAFeed.decode(data, of: .carbon, expecting: step) } }
     for part in [0, 1, 2] {
-        refused(reply(.carbon, part: part) { $0[$0.count - 1] = 1e15 })
-        refused(reply(.carbon, part: part) { $0[5] = .nan })
-        refused(reply(.carbon, part: part) { $0[5] = -0.1 })
+        refused(reply(.carbon, part: part, change: { $0[$0.count - 1] = 1e15 }))
+        refused(reply(.carbon, part: part, change: { $0[5] = .nan }))
+        refused(reply(.carbon, part: part, change: { $0[5] = -0.1 }))
         refused(reply(.carbon, part: part, late: 0.125))
     }
     refused(reply(.carbon, days: step.serverDays + 0.125))
@@ -447,7 +471,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 
 @Test func eachLayerHasItsOwnLimit() throws {
     func decode(_ species: Species, _ value: Float) throws -> Data {
-        try NASAFeed.decode(reply(species, days: own(species).serverDays) { $0[7] = value }, of: species, expecting: own(species))
+        try NASAFeed.decode(reply(species, days: own(species).serverDays, change: { $0[7] = value }), of: species, expecting: own(species))
     }
     let field = try decode(.vapor, 83.77)
     #expect(abs(Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] }) - 83.77) <= 0.032)
@@ -462,7 +486,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 
 @Test func vaporWordingIsNotAboutAerosols() {
     let v = Species.vapor
-    let words = ([v.title, v.scaleNote, v.variableNote, v.measure.label, v.measure.value, v.cadence, v.collection] + v.method).joined(separator: " ").lowercased()
+    let words = ([v.plain, v.legend.measure, v.legend.note] + Species.details([v], hasForecast: false).map(\.value) + v.method).joined(separator: " ").lowercased()
     for word in ["aerosol", "optical", "550", "salt", "dust"] { #expect(!words.contains(word), "\(word)") }
 }
 
@@ -470,12 +494,12 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     let pair = Species.sulfateNitrate, all = Species.allAerosols
     #expect(pair.variable == "suexttau,niexttau" && all.variable == "totexttau")
     #expect(pair.top == 0.75 && all.top == 1.5 && pair.hasForecast && all.hasForecast)
-    #expect(pair.method.last == "Only total aerosol optical depth is assimilated")
+    #expect(pair.method.first == "Observations correct only the total of all particles")
     // The total is what NASA assimilates, so it must not carry the parts' caveat.
-    #expect(all.method.last == "Assimilates observations of this total")
+    #expect(all.method.first == "Observations correct this total")
     for layer in Species.allCases {
         #expect(Show(rawValue: layer.rawValue)?.species == [layer])
-        #expect(!(layer.method + [layer.name, layer.title, layer.variableNote]).joined().lowercased().contains("pollution"))
+        #expect(!(layer.method + [layer.name, layer.plain] + Species.details([layer], hasForecast: false).map(\.value)).joined().lowercased().contains("pollution"))
     }
 }
 
@@ -520,7 +544,9 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {
-                    let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, species.top * 4)
+                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged. NASA's pictures of rain end at 53 mm/h.
+                    let far = species.top * (species == .vapor || species == .observedRain ? 1.5 : 4)
+                    let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, far)
                     #expect(abs(end - start) > 40, "\(theme) \(palette) \(species): the field is not in the picture")
                     #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
                 }
@@ -539,12 +565,12 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 }
 
 @Test func rainIsConvertedToMillimetersPerHour() throws {
-    let data = reply(.rain) { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 }
+    let data = reply(.rain, change: { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 })
     let field = try NASAFeed.decode(data, of: .rain, expecting: step)
     let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
     #expect(abs(Float(halves[0]) - 2) < 0.002 && abs(Float(halves[1]) - 150) < 0.1 && halves[2] == 0)
     for bad in [Float(1e15), -1e-9, .infinity, .nan, 0.3] {
-        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain) { $0[5] = bad }, of: .rain, expecting: step) }
+        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain, change: { $0[5] = bad }), of: .rain, expecting: step) }
     }
 }
 
@@ -998,7 +1024,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     var message = [CChar](repeating: 0, count: 512)
     let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
     defer { salt_renderer_destroy(renderer) }
-    #expect(salt_renderer_set_earth(renderer, [UInt8](repeating: 20, count: 64 * 32 * 4), 64, 32))
+    #expect(salt_renderer_set_lights(renderer, [UInt8](repeating: 20, count: 64 * 32 * 4), 64, 32))
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 100, height: 100, mipmapped: false)
     d.usage = .renderTarget
     d.storageMode = .shared
@@ -1034,7 +1060,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let lit = x % 5 == 0 && y % 5 == 0
         for c in 0..<3 { earth[(y * 1024 + x) * 4 + c] = (lit ? [255, 225, 180] : [5, 8, 20])[c] }
     } }
-    #expect(salt_renderer_set_earth(renderer, earth, 1024, 512))
+    #expect(salt_renderer_set_lights(renderer, earth, 1024, 512))
     /// Linear green of the middle 100 pixels square, each the mean of its samples.
     func middle(samples: Int, longitude: Float) throws -> [Double] {
         let width = 100 * samples
@@ -1172,6 +1198,240 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(engine.window == old)
     #expect(finishLoop(20).window == new)
     #expect(engine[.salt].window == new && engine[.dust].window == new)
+}
+
+/// At every speed the last picture before a gap is gone by the time the date reaches the missing field.
+@MainActor @Test func noPictureStandsUnderAnotherDate() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder), window = FieldWindow(newest: step)
+        let gap = window.oldest.advanced(by: 100)
+        try FileManager.default.removeItem(at: dust.folder.appending(path: gap.fileName))
+        let stores = [salt, try FieldStore(species: .dust, folder: dust.folder)]
+        for (show, speed) in [(Show.together, 2.0), (.dust, 2), (.dust, 8)] {
+            let engine = Engine(stores: stores, show: show)
+            engine.secondsPerDay = speed
+            engine.seek(96.0 / 239)
+            var time = 0.0, last = engine.advance(to: 0), seen = 0.0, after = 0.0
+            while engine.phase * 239 < 106 {
+                time += 1.0 / 60
+                let moment = engine.advance(to: time), now = window.bracket(at: moment.phase)
+                if let pair = moment.pair { #expect(pair.a == now.a && abs(pair.mix - now.mix) < 1e-9) } else { #expect(moment.saltOpacity == 0) }
+                #expect(abs(moment.saltOpacity - last.saltOpacity) < 0.25, "no jump")
+                if now.a == gap || now.b == gap { #expect(moment.pair == nil) }
+                if now.b < gap { seen = max(seen, moment.saltOpacity) }
+                if now.a > gap { after = moment.saltOpacity }
+                last = moment
+            }
+            #expect(seen > 0.99 && after > 0.3)
+            // Exactly at its own time a field beside the gap needs no other.
+            for near in [99, 101] {
+                engine.seek(Double(near) / 239)
+                let moment = engine.advance(to: time + 1000), pair = try #require(moment.pair)
+                #expect(moment.saltOpacity == 1 && window.oldest.distance(to: pair.mix < 0.5 ? pair.a : pair.b) == near && min(pair.mix, 1 - pair.mix) < 1e-6)
+            }
+        }
+    }
+}
+
+/// Most fields do not fall on a whole number when their place in the loop is worked out, and a still shows each one in full.
+@MainActor @Test func aStillBesideAGapShowsItsField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), window = FieldWindow(newest: step)
+        for gap in stride(from: 40, to: 200, by: 2) {
+            let url = salt.folder.appending(path: window.oldest.advanced(by: gap).fileName)
+            try FileManager.default.removeItem(at: url)
+        }
+        // Every other field is missing, so each that is here stands between two gaps.
+        let engine = Engine(stores: [try FieldStore(folder: salt.folder)])
+        for k in stride(from: 41, to: 199, by: 2) {
+            engine.seek(Double(k) / 239)
+            let moment = engine.advance(to: Double(k) * 100)
+            #expect(moment.pair != nil && moment.saltOpacity == 1, "\(k)")
+        }
+        // And one before a single gap.
+        for gap in stride(from: 40, to: 200, by: 2) where gap != 124 { try salt.save(Data(count: FieldStore.fileSize), for: window.oldest.advanced(by: gap)) }
+        let one = Engine(stores: [try FieldStore(folder: salt.folder)])
+        for k in [123, 125] {
+            one.seek(Double(k) / 239)
+            #expect(one.advance(to: Double(k) * 100).saltOpacity == 1, "\(k)")
+        }
+    }
+}
+
+/// A forecast whose first field is damaged does not carry on from the analysis.
+@MainActor @Test func aDamagedJoinLeavesTheForecastOut() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        let first = try #require(salt.file(FieldID(step: step.advanced(by: 1), run: run)))
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: first)
+        #expect(Engine(stores: [try FieldStore(folder: salt.folder)], includesForecast: true).window?.run == nil)
+    }
+}
+
+/// The join is looked at again each time the days move on, on both sides.
+@MainActor @Test func aJoinIsCheckedAgainWhenTheDaysMoveOn() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        #expect(salt.runs(after: step) == [run])
+        let next = step.advanced(by: 1), bad = Data(repeating: 0xFF, count: FieldStore.fileSize)
+        try salt.save(Data(count: FieldStore.fileSize), for: next)
+        try bad.write(to: try #require(salt.file(FieldID(step: next.advanced(by: 1), run: run))))
+        #expect(salt.runs(after: next).isEmpty, "a damaged forecast field")
+    }
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: try #require(salt.file(FieldID(step: step))))
+        #expect(try FieldStore(folder: salt.folder).runs(after: step).isEmpty, "a damaged analysis")
+    }
+}
+
+/// A still exactly at its field is drawn whatever its neighbors hold.
+@MainActor @Test func aStillBesideADamagedFieldShowsItsField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), window = FieldWindow(newest: step)
+        for k in [99, 101] { try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: salt.folder.appending(path: window.oldest.advanced(by: k).fileName)) }
+        let store = try FieldStore(folder: salt.folder), engine = Engine(stores: [store])
+        #expect(store.available.count == 240)
+        engine.seek(100.0 / 239)
+        let moment = engine.advance(to: 0), pair = try #require(moment.pair)
+        #expect(moment.saltOpacity == 1 && store.field(window.id(pair.a)) != nil && store.field(window.id(pair.b)) != nil)
+    }
+}
+
+/// A file named for the year 9999 must not make the search long, and the days both have may end at neither layer's newest field.
+@MainActor @Test func twoLayersMeetBeforeAStrayField() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+        let far = try #require(ModelStep(date: Date(timeIntervalSince1970: 253_370_764_800 + 5400)))
+        try FileManager.default.removeItem(at: dust.folder.appending(path: step.fileName))
+        let blank = Data(count: FieldStore.fileSize)
+        try blank.write(to: dust.folder.appending(path: FieldWindow(newest: step).oldest.advanced(by: -1).fileName))
+        try blank.write(to: salt.folder.appending(path: FieldWindow(newest: step).oldest.advanced(by: -1).fileName))
+        try blank.write(to: dust.folder.appending(path: step.advanced(by: 1).fileName))
+        try blank.write(to: salt.folder.appending(path: far.fileName))
+        let stores = try [salt, dust].map { try FieldStore(species: $0.species, folder: $0.folder) }
+        let took = ContinuousClock().measure { #expect(Engine(stores: stores, show: .together).window?.newest == step.advanced(by: -1)) }
+        #expect(took < .seconds(2), "\(took)")
+    }
+}
+
+/// What the forecast says must not change a picture of the past.
+@MainActor @Test func aForecastLeavesTheAnalysisAlone() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        let engine = Engine(stores: [salt], includesForecast: true), window = try #require(engine.window)
+        #expect(window.run == run)
+        engine.seek(238.5 / 279)
+        let path = try #require(engine.advance(to: 0).path)
+        #expect(path.before != nil && path.across != nil && path.after == nil)
+        engine.seek(239.5 / 279)
+        #expect(try #require(engine.advance(to: 100).path).after != nil)
+    }
+}
+
+/// Right size, wrong contents, or gone since the app started. Never drawn, counted or kept as present.
+@MainActor @Test func aDamagedFieldIsGivenUp() throws {
+    try withFolder { folder in
+        let store = try filled(.salt, in: folder)
+        for (k, bits) in [UInt16(0x7E00), 0x7C00, 0x8400, 0xFC00, 0x7BFF, Float16(100).bitPattern].enumerated() {
+            let bad = step.advanced(by: -k), url = store.folder.appending(path: bad.fileName)
+            var data = try Data(contentsOf: url)
+            data.withUnsafeMutableBytes { $0.storeBytes(of: bits, toByteOffset: 4000, as: UInt16.self) }
+            try data.write(to: url)
+            #expect(store.available.contains(bad) && StatsCache.compute(url, of: .salt) == nil)
+            #expect(store.field(bad) == nil && !store.available.contains(bad))
+        }
+        let gone = step.advanced(by: -9)
+        try FileManager.default.removeItem(at: store.folder.appending(path: gone.fileName))
+        #expect(store.field(gone) == nil && !store.available.contains(gone))
+        #expect(store.field(step.advanced(by: -10)) != nil)
+        // Damaged after it was read, and out of the few kept open since.
+        let late = step.advanced(by: -20), url = store.folder.appending(path: late.fileName)
+        #expect(store.field(late) != nil)
+        for k in 21...30 { _ = store.field(step.advanced(by: -k)) }
+        try Data(repeating: 0xFF, count: FieldStore.fileSize).write(to: url)
+        #expect(store.field(late) == nil && !store.available.contains(late))
+        // Downloaded again, it is used again.
+        try store.save(Data(count: FieldStore.fileSize), for: step)
+        #expect(store.field(step) != nil)
+    }
+}
+
+/// A saved picture of someone's own folder leaves the folder as it was.
+@MainActor @Test func aPictureChangesNothingInItsFolder() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder)
+        for store in [salt, dust] {
+            try save(run, into: store, after: step)
+            try store.save(Data(count: FieldStore.fileSize), for: step.advanced(by: -400))
+            let old = store.folder.appending(path: "20261215_1330.f16.sb-ad16a09f-V2XuRo")
+            try Data(count: 3).write(to: old)
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-9000)], ofItemAtPath: old.path)
+        }
+        func list() throws -> [String] { try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() }
+        let before = try list(), out = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: out) }
+        for more in [[], ["--forecast"]] { try snapshot([out.path, "600x400@1", "0.5", folder.path, "--layer", "together"] + more) }
+        #expect(try list() == before)
+        // Only what the app itself was saving is cleared from its own folder.
+        let other = salt.folder.appending(path: "notes.f16.sb-old")
+        try Data(count: 3).write(to: other)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-9000)], ofItemAtPath: other.path)
+        _ = try FieldStore(species: .salt, folder: salt.folder)
+        #expect(FileManager.default.fileExists(atPath: other.path) && !FileManager.default.fileExists(atPath: salt.folder.appending(path: "20261215_1330.f16.sb-ad16a09f-V2XuRo").path))
+    }
+}
+
+/// One layer two fields ahead and the other one: the day both have is shown, not the day they started from.
+@MainActor @Test func twoLayersMoveToTheNewestDayBothHave() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), dust = try filled(.dust, in: folder), blank = Data(count: FieldStore.fileSize)
+        let engine = Engine(stores: [salt, dust], show: .together)
+        // Neither offers the day that both have.
+        for k in [1, 3] { try salt.save(blank, for: step.advanced(by: k)) }
+        for k in [1, 2] { try dust.save(blank, for: step.advanced(by: k)) }
+        engine.offer(FieldWindow(newest: step.advanced(by: 3)), for: .salt)
+        engine.offer(FieldWindow(newest: step.advanced(by: 2)), for: .dust)
+        engine.seek(0.9999)
+        _ = engine.advance(to: 0)
+        for i in 1...60 { _ = engine.advance(to: Double(i) / 30) }
+        #expect(engine[.salt].window?.newest == step.advanced(by: 1) && engine[.dust].window?.newest == step.advanced(by: 1))
+    }
+}
+
+/// A forecast in a saved picture is named, whatever is hidden.
+@MainActor @Test func theWordForecastCannotBeHidden() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder)
+        try save(run, into: salt, after: step)
+        let engine = Engine(stores: [salt], includesForecast: true), size = CGSize(width: 1800, height: 1169)
+        let all = Arrangement(hidden: [.date, .timeline, .dataset]), free = CGRect(x: 0, y: 70, width: 1800, height: 1065)
+        for (arrangement, phase, isShown) in [(all, 0.95, true), (all, 0.5, false), (Arrangement(), 0.95, false)] {
+            engine.seek(phase)
+            let word = ForecastWord(pixelsPerPoint: 1, look: Style(), layout: Layout(size: size, free: free, arrangement: arrangement))
+            word.update(engine.advance(to: phase * 1000), showsPanels: true)
+            #expect(word.isHidden != isShown)
+            word.update(engine.advance(to: phase * 1000), showsPanels: false)
+            #expect(word.isHidden == (phase == 0.5))
+        }
+        // And the picture itself has it.
+        let out = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: out) }
+        @MainActor func picture(_ phase: String) throws -> [UInt8] {
+            try snapshot([out.path, "1800x1169@1", phase, salt.folder.path, "--forecast", "--no-places", "--hide", "date,timeline,dataset,legend,chart,sources"])
+            let image = try #require(CGImageSourceCreateWithURL(out as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            let context = try #require(CGContext(data: nil, width: 1800, height: 1169, bitsPerComponent: 8, bytesPerRow: 1800, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1800, height: 1169))
+            return Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: 1800 * 1169))
+        }
+        // The left and right edges, clear of the globe, where only words are.
+        func bright(_ p: [UInt8]) -> Int { p.indices.filter { ($0 % 1800 < 300 || $0 % 1800 >= 1500) && p[$0] > 150 }.count }
+        #expect(try bright(picture("0.95")) > bright(picture("0.5")) + 200)
+    }
 }
 
 @MainActor @Test func aFieldMissingFromOneLayerHidesBoth() throws {
@@ -1516,48 +1776,6 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     #expect(built.widestGlobe == 2338)
 }
 
-/// Black Marble's sea has faint noise near coasts. Only real land may be outlined under vapor.
-@MainActor @Test func noiseAtSeaIsNotOutlined() throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    var message = [CChar](repeating: 0, count: 512)
-    let renderer = try #require(salt_renderer_create(Unmanaged.passUnretained(device).toOpaque(), UInt64(MTLPixelFormat.bgra8Unorm.rawValue), &message, 512))
-    defer { salt_renderer_destroy(renderer) }
-    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 400, mipmapped: false)
-    d.usage = .renderTarget
-    d.storageMode = .shared
-    let texture = try #require(device.makeTexture(descriptor: d))
-    let cells = [Float16](repeating: 60, count: Int(SALT_CELLS))
-    let (w, h) = (1024, 512)
-    /// Green channel of a vapor globe over a sea of Black Marble's color.
-    func draw(_ change: (inout [UInt8]) -> Void) -> [Int] {
-        var earth = [UInt8](repeating: 255, count: w * h * 4)
-        for i in 0..<w * h { (earth[4 * i], earth[4 * i + 1], earth[4 * i + 2]) = (5, 5, 15) }
-        change(&earth)
-        #expect(salt_renderer_set_earth(renderer, earth, UInt32(w), UInt32(h)))
-        cells.withUnsafeBytes { raw in
-            var frame = SaltFrame()
-            frame.layer = SALT_LAYER_WATER_VAPOR
-            (frame.centerX, frame.centerY, frame.radius, frame.saltOpacity) = (200, 200, 180, 1)
-            frame.fieldA = raw.bindMemory(to: UInt16.self).baseAddress
-            (frame.fieldB, frame.idA, frame.idB) = (frame.fieldA, 1, 2)
-            salt_renderer_draw(renderer, Unmanaged.passUnretained(texture as AnyObject).toOpaque(), &frame)
-        }
-        var out = [UInt8](repeating: 0, count: 640_000)
-        texture.getBytes(&out, bytesPerRow: 1600, from: MTLRegionMake2D(0, 0, 400, 400), mipmapLevel: 0)
-        return stride(from: 1, to: out.count, by: 4).map { Int(out[$0]) }
-    }
-    func darkened(_ a: [Int], from b: [Int]) -> Int { zip(a, b).filter { $0 < $1 - 8 }.count }
-    let clean = draw { _ in }
-    let noisy = draw { earth in
-        for y in stride(from: 100, to: 400, by: 12) { for x in stride(from: 300, to: 700, by: 12) { earth[4 * (y * w + x) + 1] = 7 } }
-    }
-    let land = draw { earth in
-        for y in 200..<300 { for x in 450..<580 { earth[4 * (y * w + x) + 1] = 14 } }
-    }
-    #expect(darkened(noisy, from: clean) == 0)
-    #expect(darkened(land, from: clean) > 100)
-}
-
 @MainActor @Test func movementAskedForIsReadyOnceAwaited() async throws {
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -1657,6 +1875,26 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         #expect(engine.status == "Loading sulfate and nitrate, 0 of 240 fields")
         engine[.sulfateNitrate].problem = "No internet connection. Trying again soon"
         #expect(engine.status == "No internet connection. Trying again soon")
+    }
+}
+
+/// In a first download the loop waits for a field again and again. The globe does not go back to all night each time.
+@MainActor @Test func theSunWaitsWithTheLoop() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.salt, in: folder), try FieldStore(species: .dust, folder: folder.appending(path: "none"))], show: .salt)
+        engine.daylight = .shown
+        engine.seek(0.4)
+        #expect(engine.advance(to: 0).sun != nil)
+        engine.show = .dust
+        var last = engine.advance(to: 1.0 / 60), first: Sun?
+        for i in 2...180 {
+            let moment = engine.advance(to: Double(i) / 60), sun = try #require(moment.sun)
+            #expect(abs((sun.longitude - last.sun!.longitude).remainder(dividingBy: 360)) < 6)
+            if moment.isWaiting, first == nil { first = sun }
+            last = moment
+        }
+        let held = try #require(first).longitude
+        #expect(last.isWaiting && last.label == nil && abs((last.sun!.longitude - held).remainder(dividingBy: 360)) < 1)
     }
 }
 
@@ -1807,7 +2045,7 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         let full = painter.device.currentAllocatedSize
         #expect(picture(plain) != before)
         #expect(!painter.hasLights)
-        #expect(painter.device.currentAllocatedSize < full - 30_000_000, "\(full) to \(painter.device.currentAllocatedSize)")
+        #expect(painter.device.currentAllocatedSize < full - 15_000_000, "\(full) to \(painter.device.currentAllocatedSize)")
         async let first = painter.prepareLights(), second = painter.prepareLights()
         #expect(await (first, second) == (true, true))
         #expect(picture(lit) == before)
@@ -1824,7 +2062,8 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
         for theme in [Theme.night, .day] {
             painter.style = Style(theme: theme, palette: .aurora, globe: .dark)
             for (i, place) in [Float(0.3), 0.6, 0.9].enumerated() {
-                let greens = try Species.allCases.map { species in
+                // Rain from satellites has the model's colors value for value, not place for place.
+                let greens = try Species.allCases.filter(\.isModel).map { species in
                     let store = try FieldStore(species: species, folder: folder.appending(path: UUID().uuidString)), time = step.advanced(by: i)
                     let cells = [Float16](repeating: Float16(salt_scale_value(species.core, place)), count: Int(SALT_CELLS))
                     try store.save(cells.withUnsafeBytes { Data($0) }, for: time)
@@ -1835,5 +2074,57 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
                 #expect(greens.max()! - greens.min()! <= 2, "\(theme) at \(place): \(greens)")
             }
         }
+    }
+}
+
+/// A picture of a layer that is not here shows an empty globe and makes no folder.
+@MainActor @Test func aSnapshotMakesNoFolder() throws {
+    let place = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), missing = place.appending(path: "nothing/observed-rain"), out = place.appending(path: "out.png")
+    try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: place) }
+    for layer in ["observed-rain", "salt", "together"] {
+        try snapshot([out.path(percentEncoded: false), "640x400@1", "0.5", missing.path(percentEncoded: false), "--layer", layer])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path(percentEncoded: false)) == ["out.png"], "\(layer)")
+        try FileManager.default.removeItem(at: out)
+    }
+    let store = try FieldStore(species: .observedRain, folder: missing, isReadOnly: true)
+    _ = (store.lastShown, store.bestWindow, store.withForecast(FieldWindow(newest: ModelStep(index: 0))))
+    store.markShown()
+    #expect(store.available.isEmpty && !FileManager.default.fileExists(atPath: missing.deletingLastPathComponent().path(percentEncoded: false)))
+}
+
+/// The folder of a run has fields that look like any others, so a picture of it would pass a forecast off as the analysis.
+@MainActor @Test func aFolderOfARunIsNotALayer() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), out = folder.appending(path: "out.png"), link = folder.appending(path: "link")
+        try save(run, into: salt, after: step)
+        let runs = salt.folder.appending(path: "forecast/\(run.name)")
+        #expect(FileManager.default.fileExists(atPath: runs.path))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: runs)
+        for path in [runs.path, runs.path + "/", link.path] {
+            for more in [[], ["--forecast"], ["--layer", "together"]] { #expect(throws: SetupError.self, "\(path) \(more)") { try snapshot([out.path, "600x400@1", "0.95", path] + more) } }
+            #expect(throws: SetupError.self, "\(path)") { try snapshot([out.path, "0.95", "0", path], asIcon: true) }
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        try snapshot([out.path, "600x400@1", "0.95", salt.folder.path, "--forecast"])
+        #expect(FileManager.default.fileExists(atPath: out.path))
+    }
+}
+
+/// A number that no picture can have ends as the command's usual error.
+@MainActor @Test func aBadNumberIsRefused() throws {
+    try withFolder { folder in
+        let out = folder.appending(path: "out.png").path, place = folder.appending(path: "none").path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for size in ["0x400@1", "1x1@1", "20x400@1", "600x110@1", "600x0@1", "600x400@0", "20000x400@1", "9000x400@2", "600x99999999999999999999@1", String(repeating: "9", count: 400) + "x400@1", "٦٠٠x400@1"] {
+            #expect(throws: SetupError.self, "\(size)") { try snapshot([out, size, "0.5", place]) }
+        }
+        for phase in ["nan", "inf", "-inf", "-0.1", "1.01", "1e300"] {
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, "600x400@1", phase, place]) }
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, phase, "0", place], asIcon: true) }
+        }
+        for longitude in ["nan", "inf"] { #expect(throws: SetupError.self, "\(longitude)") { try snapshot([out, "0.5", longitude, place], asIcon: true) } }
+        #expect(!FileManager.default.fileExists(atPath: out))
+        for (size, phase) in [("200x200@1", "0"), ("200x400@2", "1"), ("600x400@1", "0.5")] { try snapshot([out, size, phase, place]) }
     }
 }

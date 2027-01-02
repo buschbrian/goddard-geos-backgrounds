@@ -8,22 +8,50 @@ struct Sight {
     let center: CGPoint, radius: Double
     private let longitude: (cos: Double, sin: Double), latitude: (cos: Double, sin: Double)
 
-    init(center: CGPoint, radius: Double, longitude: Double, latitude: Double) {
-        (self.center, self.radius) = (center, radius)
+    /// The radius is that of the whole globe. Zoomed, the globe reaches past the disc that shows it.
+    init(center: CGPoint, radius: Double, longitude: Double, latitude: Double, zoom: Double = 1) {
+        (self.center, self.radius) = (center, radius * zoom)
         let o = longitude * .pi / 180, a = latitude * .pi / 180
         self.longitude = (cos(o), sin(o))
         self.latitude = (cos(a), sin(a))
     }
 
-    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
-    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+    func project(_ p: SIMD3<Double>) -> (point: CGPoint, z: Double) {
         let x = p.x * longitude.cos - p.z * longitude.sin, east = p.z * longitude.cos + p.x * longitude.sin
         let y = p.y * latitude.cos - east * latitude.sin, z = east * latitude.cos + p.y * latitude.sin
-        let edge = 1 / Self.distance
-        guard z > edge else { return nil }
         let k = radius * (Self.distance * Self.distance - 1).squareRoot() / (Self.distance - z)
-        return (CGPoint(x: center.x + x * k, y: center.y + y * k), (z - edge) / (1 - edge))
+        return (CGPoint(x: center.x + x * k, y: center.y + y * k), z)
     }
+
+    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
+    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+        let edge = 1 / Self.distance, (point, z) = project(p)
+        return z > edge ? (point, (z - edge) / (1 - edge)) : nil
+    }
+
+    /// For a point above the ground. Beyond the globe's edge it shows only outside the globe's outline, by clear points. Nil behind the Earth.
+    func seeAbove(_ p: SIMD3<Double>) -> (point: CGPoint, clear: Double)? {
+        let (point, z) = project(p), clear = z > 1 / Self.distance ? .infinity : hypot(point.x - center.x, point.y - center.y) - radius
+        return clear > 0 ? (point, clear) : nil
+    }
+}
+
+/// Whether a name is there, near the marks of satellites: whole or not at all, never faded under one. It needs more room to come back than to stay.
+struct Clearance {
+    private(set) var value = 1.0
+    private var isClear = true
+
+    /// The step is how much of the way it may come or go now.
+    mutating func step(_ box: CGRect, from marks: [CGRect], by step: Double) {
+        let room = marks.map(box.gap).min() ?? .infinity
+        isClear = room >= (isClear ? 3 : 8)
+        value = min(max(value + (isClear ? step : -step), 0), 1)
+    }
+}
+
+extension CGRect {
+    /// Across or up and down, whichever is more. Below 0 they overlap.
+    func gap(to other: CGRect) -> CGFloat { max(minX - other.maxX, other.minX - maxX, minY - other.maxY, other.minY - maxY) }
 }
 
 /// Names of reported events, at their places on the globe. Covers the screen in text points, like the other text.
@@ -36,7 +64,7 @@ final class EventsLayer: CALayer {
     private final class Label {
         let ring = CALayer(), text = CALayer()
         var event: NaturalEvent?
-        var alpha = 0.0, leaving = false
+        var alpha = 0.0, leaving = false, clearance = Clearance()
         var anchor = CGPoint.zero, box = CGRect.zero
     }
     struct Shown { let name: String, anchor: CGPoint, box: CGRect, opacity: Double }
@@ -53,11 +81,14 @@ final class EventsLayer: CALayer {
     /// Every event, those to choose first at the front.
     var events: [NaturalEvent] = [] { didSet { if events != oldValue { isStale = true } } }
     private var last: CFTimeInterval?
+    private var stage = 0
     private let globe = CALayer(), heading: TextLine, credit: TextLine
-    private var hasRoom = true
-    /// The words beside the globe. The names on it stay.
-    var showsCredit = true {
-        didSet { (heading.isHidden, credit.isHidden) = (!hasRoom || !showsCredit, !showsCredit) }
+    private var layout: Layout?
+    /// On a small screen with a forecast, the line about the present is where the credit would be.
+    private var isRaised = false
+    /// The words beside the globe stay without the panels, and move to the short credit.
+    var showsPanels = true {
+        didSet { if showsPanels != oldValue, let layout { place(layout) } }
     }
 
     init(pixelsPerPoint: CGFloat, look: Style = Style()) {
@@ -92,26 +123,38 @@ final class EventsLayer: CALayer {
     func place(_ layout: Layout) {
         center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom)
         radius = layout.radius / layout.zoom
-        // The last line of how it is made, a block above the sources, or one line above the date where those have no room.
-        let isLine = layout.flanks != nil || layout.sources == nil
-        let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, y = layout.flanks != nil ? layout.method!.minY + Layout.lowerLine(4) : (layout.sources ?? layout.timeline).maxY + 18
+        self.layout = layout
+        // With the full credit: the last line of how it is made, or a block above the sources. Without it: over the short credit,
+        // or, on a small screen, over the date and level with the word Forecast.
+        let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
+        let y = isFull && layout.flanks != nil ? layout.method!.snapped(to: pixelsPerPoint).minY + Layout.lowerLine(4)
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 40 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
-        hasRoom = !isLine
-        heading.isHidden = !hasRoom || !showsCredit
-        credit.say(isLine ? "Events: NASA EONET reports, approximate" : "Reports listed by NASA EONET, approximate")
+        heading.isHidden = !isFull || layout.flanks != nil
+        sayCredit()
     }
 
+    /// It may reach a little into the clear space beside its column.
+    private func sayCredit() { credit.say(EventFeed.credit(wanted) { credit.width(of: $0) <= Layout.labelWidth + 4 }) }
+
+    private var strength = 1.0
     var shown: [Shown] {
-        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity * globe.opacity)) }
+        held.map { Shown(name: $0.event!.name, anchor: $0.anchor, box: $0.box, opacity: Double($0.text.opacity) * strength) }
     }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8) {
+    /// What is kept is for the name of a city visited, which labels make room for. What is clear is for satellites, which pass, so a label comes back.
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil, clear: [CGRect] = []) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        let raised = moment.window?.run != nil && !NowLine.things(moment, look.theme).isEmpty
+        if raised != isRaised, let layout {
+            isRaised = raised
+            place(layout)
+        }
         let elapsed = time.map { min(max($0 - (last ?? $0), 0), 0.25) }
         last = time
         if moment.layers != layers || isStale {
@@ -119,6 +162,7 @@ final class EventsLayer: CALayer {
             (layers, isStale) = (moment.layers, false)
             let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
             wanted = events.filter { kinds.contains($0.kind) }
+            sayCredit()
             gone.removeAll()
             for i in held.indices.reversed() {
                 if let same = wanted.first(where: { $0.id == held[i].event!.id && $0.name == held[i].event!.name }) { held[i].event = same } else { release(i) }
@@ -126,12 +170,18 @@ final class EventsLayer: CALayer {
         }
         // A label never shows without the field it explains.
         let opacity = moment.isWaiting || moment.window == nil ? 0 : min(moment.saltOpacity, moment.captions)
-        globe.opacity = Float(opacity)
+        strength = opacity
+        // On a visit that fades instead of moving, the words beside the globe stay.
+        globe.opacity = Float(opacity * (moment.view?.opacity ?? 1))
         guard opacity > 0, let window = moment.window else { return }
 
         let pair = window.bracket(at: moment.phase)
         let now = pair.a.date.timeIntervalSince1970 + pair.mix * Double(ModelStep.seconds)
-        let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: Double(look.tilt.latitude))
+        let sight = Sight(center: center, radius: radius, longitude: moment.longitude, latitude: moment.view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: moment.view?.zoom ?? 1)
+        // Those that left for a flight or for the city's name may come back after it.
+        let isMoving = moment.view?.isMoving ?? false, next = isMoving ? 1 : kept != nil ? 2 : 0
+        if next != stage { gone.removeAll() }
+        stage = next
 
         for i in held.indices.reversed() {
             let label = held[i]
@@ -143,7 +193,7 @@ final class EventsLayer: CALayer {
         for (i, label) in held.enumerated() {
             var room = CGFloat.infinity
             for other in held[..<i] { room = min(room, Self.gap(label.box, other.box)) }
-            if room < 10 { label.leaving = true }
+            if room < 10 || isMoving || kept.map({ Self.gap(label.box, $0) < 10 }) ?? false { label.leaving = true }
             label.text.opacity *= Float(min(max(room / 5, 0), 1))
             if let elapsed { label.alpha = min(max(label.alpha + elapsed / (label.leaving ? -0.3 : 0.6), 0), 1) } else { label.alpha = label.leaving ? 0 : 1 }
         }
@@ -151,17 +201,20 @@ final class EventsLayer: CALayer {
             gone.insert(held[i].event!.id)
             release(i)
         }
-        for event in wanted {
+        for event in wanted where !isMoving {
             if held.count == Self.most && gone.isEmpty { break }
             guard event.isReadable(secondsPerDay), !held.contains(where: { $0.event!.id == event.id }) else { continue }
             guard let at = spot(event, now, sight) else { gone.remove(event.id); continue }
             // Neighboring fires often share one name, which is worth saying once.
-            guard held.count < Self.most, !gone.contains(event.id),
+            guard held.count < Self.most, !gone.contains(event.id), kept.map({ Self.gap(at.box, $0) >= 24 }) ?? true,
                   !held.contains(where: { $0.event!.name == event.name || Self.gap($0.box, at.box) < 24 }) else { continue }
             hold(event, at, alpha: elapsed == nil ? 1 : 0)
         }
         for label in held {
             label.text.opacity *= Float(label.alpha)
+            let whole = label.box.union(CGRect(x: label.anchor.x - Self.ring, y: label.anchor.y - Self.ring, width: 2 * Self.ring, height: 2 * Self.ring))
+            label.clearance.step(whole, from: clear, by: elapsed.map { $0 / 0.3 } ?? 1)
+            label.text.opacity *= Float(label.clearance.value)
             label.ring.opacity = label.text.opacity
             label.ring.position = label.anchor
             label.text.position = CGPoint(x: label.box.midX, y: label.box.midY)
@@ -191,7 +244,7 @@ final class EventsLayer: CALayer {
 
     private func hold(_ event: NaturalEvent, _ at: Spot, alpha: Double) {
         guard let label = labels.first(where: { $0.event == nil }), let picture = art.name(event.name) else { return }
-        (label.event, label.alpha, label.leaving, label.anchor, label.box) = (event, alpha, false, at.anchor, at.box)
+        (label.event, label.alpha, label.leaving, label.anchor, label.box, label.clearance) = (event, alpha, false, at.anchor, at.box, Clearance())
         label.text.contents = picture
         label.text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
         label.text.opacity = Float(at.strength)

@@ -24,6 +24,8 @@ struct NaturalEvent: Equatable, Sendable {
     /// Burned area, only to choose between fires. It is not shown.
     let hectares: Double
     let spans: [Span]
+    /// Who reported it, as EONET abbreviates them, such as GDACS.
+    let sources: [String]
 
     static let day = 86_400.0
     /// A label comes and goes over this much of the data's time, always inside the time of the reports.
@@ -74,7 +76,7 @@ extension Species {
     /// What can explain something seen in this layer.
     var events: Set<NaturalEvent.Kind> {
         switch self {
-        case .salt, .vapor, .rain: [.storm]
+        case .salt, .vapor, .rain, .observedRain: [.storm]
         case .carbon: [.fire]
         case .allAerosols: [.storm, .fire]
         // Its volcanic part is an average of past years, so an eruption does not explain it.
@@ -101,7 +103,7 @@ enum EventFeed {
     }
     private struct Item: Decodable {
         struct Tag: Decodable { let id: String }
-        struct Source: Decodable { let url: String? }
+        struct Source: Decodable { let id: String?, url: String? }
         struct Geometry: Decodable { let date: String, type: String, coordinates: [Double], magnitudeValue: Double?, magnitudeUnit: String? }
         let id: String, title: String, categories: [Tag], sources: [Lossy<Source>]?, geometry: [Lossy<Geometry>]
     }
@@ -126,7 +128,8 @@ enum EventFeed {
             let spans = NaturalEvent.spans(kind, fixes)
             guard !spans.isEmpty, kind != .fire || hectares >= smallestFire else { return nil }
             seen.insert(item.id)
-            return NaturalEvent(id: item.id, name: name, kind: kind, hectares: hectares, spans: spans)
+            return NaturalEvent(id: item.id, name: name, kind: kind, hectares: hectares, spans: spans,
+                                sources: item.sources?.compactMap { $0.value?.id }.filter { $0.wholeMatch(of: /[A-Za-z0-9_]{1,12}/) != nil } ?? [])
         }
         guard !events.isEmpty else { throw FeedError.badReply("The list of events was empty") }
         return events.sorted { ($0.kind.rawValue, -$0.hectares, $0.id) < ($1.kind.rawValue, -$1.hectares, $1.id) }
@@ -147,6 +150,17 @@ enum EventFeed {
         return (start.lastIndex(of: ",").map { start[..<$0] } ?? start).trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    /// Names those who reported the events, the most frequent first. The best wording that fits, where names count for more than the other words.
+    static func credit(_ events: [NaturalEvent], fits: (String) -> Bool) -> String {
+        let counts = events.flatMap(\.sources).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        let names = counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+        for shown in stride(from: min(names.count, 3), to: 0, by: -1) {
+            let more = names.count - shown, who = "Events: " + names.prefix(shown).joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+            if let words = ["\(who) via NASA EONET, approximate", "\(who), NASA EONET, approximate", "\(who) via NASA EONET"].first(where: fits) { return words }
+        }
+        return "Events: NASA EONET reports, approximate"
+    }
+
     static func fetch() async throws -> Data {
         let (bytes, response) = try await NASAFeed.session.bytes(for: URLRequest(url: URL(string: address)!, timeoutInterval: 60))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw FeedError.badReply("The event server returned an error") }
@@ -162,7 +176,7 @@ enum EventFeed {
 
 /// The last good list, kept on disk. Asks NASA only while events are on, and says nothing when that fails.
 @MainActor
-final class EventStore {
+final class EventStore: OverlayStore {
     static var defaultFile: URL { .applicationSupportDirectory.appending(path: "SeaSaltBackground/events.json") }
     private static let age = 6 * 3_600.0
 
@@ -195,7 +209,7 @@ final class EventStore {
     func load() async {
         guard events.isEmpty else { return }
         let file = file
-        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value { events = kept }
+        if let kept = await Task.detached(operation: { try? EventFeed.decode(Data(contentsOf: file)) }).value, !Task.isCancelled { events = kept }
     }
 
     /// Four times a day. A failure keeps the last list and is tried again in an hour.
@@ -203,11 +217,12 @@ final class EventStore {
         let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
         if !events.isEmpty, let written, (0..<Self.age).contains(now.timeIntervalSince(written)) { return }
         let file = file, fetch = fetch
-        let new = await Task.detached { () -> [NaturalEvent]? in
-            guard let data = try? await fetch(), let events = try? EventFeed.decode(data) else { return nil }
+        let work = Task.detached { () -> [NaturalEvent]? in
+            guard let data = try? await fetch(), let events = try? EventFeed.decode(data), !Task.isCancelled else { return nil }
             try? data.write(to: file, options: .atomic)
             return events
-        }.value
+        }
+        let new = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         if let new, !Task.isCancelled { events = new }
     }
 

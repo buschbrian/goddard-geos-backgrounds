@@ -1,0 +1,37 @@
+name: Linux
+on:
+  push:
+    paths: [linux/**, Sources/SaltCore/**, Resources/**, .github/workflows/linux.yml]
+  pull_request:
+    paths: [linux/**, Sources/SaltCore/**, Resources/**, .github/workflows/linux.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: archlinux:base-devel
+    steps:
+      - name: Tools
+        run: |
+          pacman -Syu --noconfirm --needed cmake foot git grim inter-font jq layer-shell-qt mesa ninja perl procps-ng \
+            qt6-base qt6-declarative qt6-shadertools quickshell sway vulkan-headers vulkan-swrast zlib
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: cmake -G Ninja -S linux -B linux/build && cmake --build linux/build
+      # The desktop test runs the program under a headless sway and leaves its pictures in PICTURES.
+      - name: Test
+        run: PICTURES=$GITHUB_WORKSPACE/pictures ctest --test-dir linux/build --output-on-failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: desktop
+          path: pictures
+          if-no-files-found: error

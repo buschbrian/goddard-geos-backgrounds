@@ -22,7 +22,7 @@ struct Freshness: Equatable {
         clock.setLocalizedDateFormatFromTemplate("jmm")
         var times: [String] = []
         if let checked = all.compactMap(\.checked).min() { times.append("Checked at \(clock.string(from: checked))") }
-        if let next = oldest.next { times.append("next check at \(clock.string(from: next))") }
+        if let next = oldest.next { times.append("\(times.isEmpty ? "Next" : "next") check at \(clock.string(from: next))") }
         return ("Data: " + oldest.state, times.isEmpty ? "Checking now" : times.joined(separator: ", "))
     }
 }
@@ -39,7 +39,7 @@ final class Updater {
     private var beside: [Species] = []
     private var choices = 0
     /// What this pass of downloads was begun for.
-    private var passShow: Show?
+    private var passSpecies: [Species] = []
     /// The layers on screen are done, and the others are loading.
     private var isBehind = false
     /// The others were left when the layer on screen was due for a check.
@@ -51,6 +51,8 @@ final class Updater {
     var onChange: () -> Void = {}
     /// Layers already here stay current while another is on screen, until nobody has looked at them for 30 days.
     var keepsOtherLayers = true
+    /// New fields are stored packed.
+    var compresses = false
 
     private let feed: NASAFeed
     // Tests replace these three.
@@ -96,7 +98,9 @@ final class Updater {
 
     /// When NASA usually has the field after this one. Analyses come in sets of 6 hours that end at 03, 09, 15 and 21 UTC,
     /// two fields of a layer at a time.
-    nonisolated static func due(after newest: ModelStep) -> Date {
+    nonisolated static func due(after newest: ModelStep, of species: Species = .salt) -> Date {
+        // The last of a field's half-hours is listed about 6 hours after the field's end.
+        guard species.isModel else { return newest.advanced(by: 1).date.addingTimeInterval(Double(ModelStep.seconds / 2) + 6 * 3600) }
         let set = 21_600.0, field = newest.advanced(by: 1).date.timeIntervalSince1970
         let end = ((field - 10_800) / set).rounded(.up) * set + 10_800
         let hour = Int(end) % 86_400 / 3600
@@ -107,12 +111,12 @@ final class Updater {
 
     /// Seconds to the next check: when the next field is due, then every 15 minutes, and hourly once it is 3 hours late.
     /// Never more than 3 hours, in case NASA's times change or the Mac's clock is wrong.
-    nonisolated static func wait(after newest: ModelStep, now: Date) -> Double {
-        let left = due(after: newest).timeIntervalSince(now)
+    nonisolated static func wait(after newest: ModelStep, of species: Species = .salt, now: Date) -> Double {
+        let left = due(after: newest, of: species).timeIntervalSince(now)
         return left > 0 ? min(max(left, 60), 10_800) : left > -10_800 ? 900 : 3600
     }
     private var wait: Double {
-        engine.show.species.compactMap { engine[$0].store.available.max() }.map { Self.wait(after: $0, now: now()) }.min() ?? 3600
+        engine.choice.species.compactMap { species in engine[species].store.available.max().map { Self.wait(after: $0, of: species, now: now()) } }.min() ?? 3600
     }
 
     /// Called when the Mac wakes or the network returns. Does nothing if data was checked in the last 10 minutes.
@@ -121,12 +125,17 @@ final class Updater {
         if let nap { nap.cancel() } else { isAskedAgain = true }
     }
 
-    /// Called when the choice of layers changes, or the forecast is turned on or off.
+    /// Called when another layer or subject is chosen. A pass under way goes on if the same has to be loaded, as for rain in another subject.
+    func choiceChanged() {
+        if nap != nil || passSpecies != engine.choice.species { checkNow() }
+    }
+
+    /// Called when what has to be loaded changes, the forecast is turned on or off, or someone asks.
     func checkNow() {
         choices += 1
         nap?.cancel()
         // A pass begun for another choice, or one that has come to the others, must not hold up what was just chosen. Its finished fields stay.
-        if isBehind || passShow != engine.show { work?.cancel() }
+        if isBehind || passSpecies != engine.choice.species { work?.cancel() }
     }
 
     /// Stops loading a layer that is not on screen, so that it can be removed.
@@ -140,7 +149,7 @@ final class Updater {
 
     func freshness(of species: Species) -> Freshness {
         let track = engine[species], newest = track.store.available.max()
-        let inUse = engine.show.species.contains(species) || isKept(track)
+        let inUse = engine.choice.species.contains(species) || isKept(track)
         var state: String {
             if loading == species || beside.contains(species), track.here < FieldWindow.count { return "Loading, \(track.here) of \(FieldWindow.count) fields" }
             guard let newest else { return inUse ? track.problem ?? "Waiting to load" : "Not downloaded" }
@@ -148,7 +157,7 @@ final class Updater {
             if let problem = track.problem { return problem }
             if track.isFilling { return "Partly downloaded" }
             if track.checked == nil { return "Not checked yet" }
-            return now().timeIntervalSince(Self.due(after: newest)) > 10_800 ? "NASA's next fields are late" : "Up to date"
+            return now().timeIntervalSince(Self.due(after: newest, of: species)) > 10_800 ? "NASA's next fields are late" : "Up to date"
         }
         return Freshness(newest: newest, here: track.here, checked: track.checked, next: inUse ? next : nil, state: state)
     }
@@ -162,18 +171,25 @@ final class Updater {
     // MARK: Downloads
 
     func update() async -> Bool {
-        passShow = engine.show
+        passSpecies = engine.choice.species
         isCutShort = false
         let choice = choices
         // The layer on screen comes first.
-        let layers = engine.show.species.filter(engine.layers.contains) + engine.show.species.filter { !engine.layers.contains($0) }
+        let layers = engine.choice.species.filter(engine.layers.contains) + engine.choice.species.filter { !engine.layers.contains($0) }
         var ok = true
         // Two layers shown together load side by side, since a field missing from one hides both.
-        for group in engine.show == .together ? [engine.show.species] : layers.map({ [$0] }) where group.allSatisfy(engine.show.species.contains) {
+        for group in engine.show == .together ? [engine.choice.species] : layers.map({ [$0] }) where group.allSatisfy(engine.choice.species.contains) {
             for species in group { engine[species].store.markShown() }
             ok = await update(group) && ok
         }
-        for species in layers where engine.includesForecast && species.hasForecast && engine.show.species.contains(species) { ok = await updateForecast(species) && ok }
+        var trouble: (species: Species, words: String)?
+        for species in layers where engine.includesForecast && species.hasForecast && engine.choice.species.contains(species) {
+            let isWell = await updateForecast(species)
+            if !isWell, trouble == nil, let words = engine.forecastStatus { trouble = (species, words) }
+            ok = isWell && ok
+        }
+        // One that loaded does not hide that another did not.
+        if let trouble, engine.choice.species.contains(trouble.species) { engine.forecastStatus = trouble.words }
         // The others wait until all is well with these, and one that fails is tried again at the next check.
         // Whole ones take a moment. Then the one with the least to go.
         isBehind = true
@@ -183,7 +199,7 @@ final class Updater {
             _ = await update([species], isShown: false, until: due)
             // Also after the last of them, or the check would wait once more.
             isCutShort = now() >= due
-            if !engine.layers.contains(species), !engine.show.species.contains(species) { engine[species].takePending() }
+            if !engine.layers.contains(species), !engine.choice.species.contains(species) { engine[species].takePending() }
         }
         return ok
     }
@@ -196,7 +212,7 @@ final class Updater {
 
     /// Gets these fields, a few at once, in this order. True if nothing is left to ask for now, and any problem for each layer.
     /// Stops when the choice of layers changes, a field cannot be saved, or six fail with none arriving between them.
-    private func download(_ steps: [(job: Job, step: ModelStep)], while goesOn: () -> Bool, each: () -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
+    private func download(_ steps: [(job: Job, step: ModelStep)], while goesOn: () -> Bool, each: () async -> Void) async -> (isWhole: Bool, problems: [Species: Error]) {
         guard let first = steps.first else { return (true, [:]) }
         let jobs = Dictionary(steps.map { ($0.job.species, $0.job) }) { a, _ in a }, feed = feed
         // Leave the Mac 1 GB, and never download what cannot be saved.
@@ -210,13 +226,14 @@ final class Updater {
                 let species = job.species, catalog = job.catalog, address = job.run.map { NASAFeed.address(of: $0, for: species) }
                 group.addTask { await Download(step, of: species) { try await feed.field($0, of: species, in: catalog, at: address) } }
             }
-            for _ in 0..<NASAFeed.atOnce { addNext() }
-            each()
+            for _ in 0..<NASAFeed.atOnce(first.job.species) { addNext() }
+            await each()
             for await download in group {
                 let job = jobs[download.species]!, track = job.track, id = FieldID(step: download.step, run: job.run)
                 switch download.result {
                 case .success(let field):
-                    do { try (id.run.map(track.store.forecast) ?? track.store)?.save(field, for: id.step) } catch {
+                    let packed = compresses ? await Task.detached(priority: .utility) { FieldStore.pack(field) }.value : nil
+                    do { try (id.run.map(track.store.forecast) ?? track.store)?.save(field, for: id.step, packed: packed) } catch {
                         unsaved = error
                         group.cancelAll()
                         return
@@ -229,7 +246,7 @@ final class Updater {
                     inARow += 1
                     if id.run == nil { track.failed.insert(id.step) }
                 }
-                each()
+                await each()
                 if inARow < 6, !Task.isCancelled, goesOn() { addNext() }
             }
         }
@@ -253,15 +270,17 @@ final class Updater {
         loading = species
         defer { loading = nil; onChange() }
         // A reply may land just after another layer was chosen.
-        func say(_ words: String?) { if engine.show.species.contains(species) { engine.forecastStatus = words } }
+        func say(_ words: String?) { if engine.choice.species.contains(species) { engine.forecastStatus = words } }
         do {
             guard let (run, catalog) = try await feed.run(of: species, after: newest), let fields = store.forecast(run) else {
-                say("No forecast to show yet")
+                say(track.window?.run == nil ? "No forecast to show yet" : "No newer forecast yet")
                 return true
             }
             let window = FieldWindow(newest: newest, run: run), job = Job(species: species, track: track, catalog: catalog, window: window, run: run)
             let steps = track.queue(window.forecast.filter { !fields.available.contains($0.step) }, now: now()).map { (job: job, step: $0.step) }
-            let (isWhole, problems) = await download(steps, while: { engine.includesForecast && engine.show.species.contains(species) }) { say("Loading the forecast") }
+            let (isWhole, problems) = await download(steps, while: { engine.includesForecast && engine.choice.species.contains(species) }) { say("Loading the forecast") }
+            if Task.isCancelled { return false }
+            await engine.readJoins(offering: [species: window])
             if Task.isCancelled { return false }
             engine.offer(FieldWindow(newest: newest), for: species)
             store.pruneForecasts(keeping: [track.window?.run, track.pending?.run].compactMap { $0 })
@@ -289,11 +308,17 @@ final class Updater {
             do {
                 let catalog = try await feed.catalog(of: species)
                 if Task.isCancelled { return false }
-                // NASA's catalog can step back, as its servers do not all change at once. What is here stays.
-                let window = FieldWindow(newest: [catalog.newest, track.window?.newest, track.pending?.newest].compactMap { $0 }.max()!)
+                // NASA's catalog can step back, as its servers do not all change at once. Whole days that are here stay.
+                // A lone field from later cannot be the end of anything, because what lies between is not on the server.
+                let window = ([track.window, track.pending].compactMap { $0 }.filter(track.isNearlyWhole) + [FieldWindow(newest: catalog.newest)]).max { $0.newest < $1.newest }.map { FieldWindow(newest: $0.newest) }!
+                track.store.ignore(after: window.newest)
                 track.load(window, from: catalog, now: now())
                 // With nothing worth showing yet, switch now and fill in as fields arrive.
-                if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true { engine.offer(window, for: species) }
+                if track.window.map({ track.holes(in: $0) > Track.holesAllowed }) ?? true {
+                    await engine.readJoins(offering: [species: window])
+                    if Task.isCancelled { return false }
+                    engine.offer(window, for: species)
+                }
                 jobs.append(Job(species: species, track: track, catalog: catalog, window: window))
             } catch {
                 if Task.isCancelled { return false }
@@ -314,11 +339,15 @@ final class Updater {
             guard let next, jobs.allSatisfy({ $0.window.newest == engine.window?.newest }) else { return all }
             return all.filter { $0.step >= next } + all.filter { $0.step < next }
         }
-        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { isShown ? layers.contains(where: engine.show.species.contains) : now() < due }) {
+        let (isWhole, problems) = await download(inOrder(steps) + inOrder(again), while: { isShown ? layers.contains(where: engine.choice.species.contains) : now() < due }) {
             // Days that are no longer loaded give way to the new ones.
-            for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest { engine.offer(job.window, for: job.species) }
+            for job in jobs where job.track.isFilling && job.track.window?.newest != job.window.newest {
+                await engine.readJoins(offering: [job.species: job.window])
+                engine.offer(job.window, for: job.species)
+            }
             onChange()
         }
+        await engine.readJoins(offering: Dictionary(jobs.map { ($0.species, $0.window) }) { a, _ in a })
         if Task.isCancelled { return false }
         for job in jobs {
             engine.offer(job.window, for: job.species)

@@ -21,9 +21,12 @@ struct Layout {
     static let panelHeight: CGFloat = 205
     /// Without room beside the globe, the chart reaches this far below the right panel.
     static let chartRoom: CGFloat = 24
-    /// Beside the globe: a label over the legend on the left and over each of two numbers on the right. The legend is as tall as the numbers.
+    /// Beside the globe: a label over the legend on the left and over each number on the right, the last of them smaller. The legend is as tall as the numbers.
     static let side = CGSize(width: 224, height: 214)
-    static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 141), (94, 35)]
+    static let sideLines: [(label: CGFloat, number: CGFloat)] = [(200, 152), (119, 71), (38, 12)]
+    /// Two layers have a block of four lines each: the label, the mean, the area and the maximum.
+    static let pairLines: [[CGFloat]] = [[200, 152, 132, 114], [86, 38, 18, 0]]
+    static let number: CGFloat = 48
     static let legend: ClosedRange<CGFloat> = 35...185
 
     let center: CGPoint
@@ -45,8 +48,22 @@ struct Layout {
     /// Beside the middle of the globe, at the edges of the screen, where there is room. The first is the legend's, and the second the numbers', whichever side each is on.
     let flanks: (left: CGRect, right: CGRect)?
 
+    /// Under the title, for what is said about satellites. On a screen without panels, in the upper corner down to where the globe comes close.
+    let card: CGRect?
+    static let cardLines = 7
+    /// How many lines there is room for, and the baseline of each. Under the title they are those of Dataset Details.
+    var cardRoom: Int { card.map { Int((($0.height - 17) / Self.line).rounded()) + 1 } ?? 0 }
+    func cardLine(_ i: Int) -> CGFloat { card!.maxY - 12 - CGFloat(i) * Self.line }
+
     let arrangement: Arrangement
-    func shows(_ panel: Panel) -> Bool { !arrangement.hidden.contains(panel) }
+    func shows(_ panel: Panel) -> Bool { arrangement.shows(panel) }
+    var showsAny: Bool { Panel.allCases.contains(where: shows) }
+    /// Whether the panels, when on, give the full credit.
+    var hasFullCredit: Bool { sources != nil && shows(.sources) }
+    /// The baseline of the short credit: where the full one ends, or a line below the timeline's note.
+    var creditLine: CGFloat { sources.map { $0.minY + Self.noteLine } ?? timeline.minY + Self.noteLine - 16 }
+    /// In a corner the short credit has two lines, so that it stays in its own column, clear of the globe and of the words across from it.
+    var creditLines: Int { sources != nil ? 2 : 1 }
     /// Words keep to the edge of the screen they are at.
     func isOnLeft(_ r: CGRect) -> Bool { r.midX * zoom < center.x }
 
@@ -163,7 +180,8 @@ struct Layout {
         flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
         // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
         let isSwapped = swapped.contains(.bottom), (foot, other) = isSwapped ? (c.scale, c.timeline) : (c.timeline, c.scale)
-        timeline = beside == nil ? foot : other
+        // Beside the globe nothing is under the dates, which end level with the sources.
+        timeline = beside == nil ? foot : other.offsetBy(dx: 0, dy: Self.noteLine - Self.dateLine)
         scale = beside == nil ? other : c.scale
         if best != nil {
             (data, statistics) = swapped.contains(.top) ? (c.statistics, c.data) : (c.data, c.statistics)
@@ -182,5 +200,10 @@ struct Layout {
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
+        let hasTitle = data != nil, scaled = best ?? 1, corner = data ?? (swapped.contains(.top) ? c.statistics : c.data), head = data.map { $0.minY + Self.upperLine(3, ruleAfter: 2) + 12 } ?? corner.maxY
+        card = (1...Self.cardLines).reversed().lazy.map { lines -> CGRect in
+            let height = CGFloat(lines - 1) * Self.line + 17
+            return CGRect(x: corner.minX, y: head - height, width: corner.width, height: height)
+        }.first { hasTitle || clears([$0], scaled) }
     }
 }

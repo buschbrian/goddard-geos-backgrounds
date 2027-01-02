@@ -24,23 +24,30 @@ extension ScreenShape {
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let settings = UserDefaults.standard
-    private var engine: Engine!
-    private var painter: Painter!
+    private let settings: UserDefaults
+    // Not private, so that the tests can set up an app that is not running.
+    var engine: Engine!
+    var painter: Painter!
     private var widestGlobe: CGFloat = 2000
     private var shapes: [ScreenShape] = []
     private var updater: Updater!
-    private let events = EventStore()
-    private var wallpapers: [Wallpaper] = []
+    private var compressor: Compressor!
+    var wallpapers: [Wallpaper] = []
+    var glass: Glass!
     private var statusItem: NSStatusItem!
     private var powerTimer: Timer?
+    var pressure: Pressure?
+    var isOnBattery = { IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String? == kIOPMBatteryPowerKey }
     private let network = NWPathMonitor()
     private var appearance: NSKeyValueObservation?
     private var isMenuOpen = false
-    private lazy var aboutWindow = About.makeWindow()
+    private lazy var aboutWindow = About.makeWindow(engine.choice.unconfirmed)
     private var themeChoice: ThemeChoice { chosen("theme", .night) }
+    private var lighter: Lighter { chosen("lighter", .automatic) }
     private var cities: CityDensity { chosen("cities", .standard) }
     private var style: Style { Style(theme: themeChoice.theme, palette: chosen("colors", .byLayer), globe: chosen("globe", .lights), tilt: chosen("from", .south)) }
+    init(settings: UserDefaults = .standard) { self.settings = settings }
+
     /// Before the 30 days, a speed was saved as seconds for each turn of 17: 24, 240 or 1200 for Fast, Normal and Slow.
     static func keepSpeed(in settings: UserDefaults) {
         let old = settings.double(forKey: "secondsPerTurn")
@@ -53,14 +60,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.keepSpeed(in: settings)
-        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "showBorders": true, "showPanels": true, "show": Show.salt.rawValue, "includeForecast": false])
+        settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "glassFades": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
-            engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
-                            show: settings.string(forKey: "show").flatMap(Show.init) ?? .salt, includesForecast: settings.bool(forKey: "includeForecast"))
+            let choice = Choice(in: settings)
+            engine = Engine(stores: try Species.allCases.filter(choice.unconfirmed.offers).map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
+                            choice: choice, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
-            painter = try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widestGlobe)
+            painter = try makePainter(widestGlobe, style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
             painter.style = style
+            matchDaylight()
         } catch {
             let alert = NSAlert()
             alert.messageText = "Goddard GEOS Backgrounds could not start"
@@ -82,24 +91,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The menu is the only control, so the icon comes back even if it was removed before.
         statusItem.isVisible = true
 
+        glass = Glass(engine: engine, painter: painter)
+        pressure = Pressure { [weak self] in self?.matchPower() }
         rebuild()
+        glass.fades = settings.bool(forKey: "glassFades")
+        glass.strength = chosen("glass", .off)
         appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.applyStyle() }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         powerTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.matchPower() }
+            MainActor.assumeIsolated {
+                self?.matchPower()
+                // The present goes on while the loop is paused.
+                if self?.engine.daylight == .now { self?.redrawIfPaused() }
+            }
         }
         updater = Updater(engine: engine)
         updater.onChange = { [weak self] in
-            guard let self else { return }
-            redrawIfPaused()
-            if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
+            self?.redrawIfPaused()
+            self?.refreshMenu()
         }
+        compressor = Compressor(Species.allCases.filter(engine.choice.unconfirmed.offers).map { ($0, engine[$0].store.folder) })
+        compressor.onChange = { [weak self] in self?.refreshMenu() }
+        updater.compresses = settings.bool(forKey: "compressData")
+        if updater.compresses { compressor.start() } else { Task { await compressor.count() } }
+        engine.onStatistics = { [weak self] in self?.redrawIfPaused() }
         updater.start()
-        events.onChange = { [weak self] in self?.showEvents() }
-        events.run(settings.bool(forKey: "showEvents"))
+        overlays.match()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(matchReduceMotion),
                                                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -129,6 +149,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Bundle.main.url(forResource: "black-marble-2016", withExtension: "jpg") ?? URL(filePath: "Resources/black-marble-2016.jpg")
     }
 
+    static var land: URL {
+        Bundle.main.url(forResource: "land-50m", withExtension: "bin") ?? URL(filePath: "Resources/land-50m.bin")
+    }
+
     static var borders: URL {
         Bundle.main.url(forResource: "borders-50m", withExtension: "bin") ?? URL(filePath: "Resources/borders-50m.bin")
     }
@@ -155,36 +179,67 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    private func build() {
-        // A wider screen than any before needs a larger earth picture, or the lights are soft.
-        if let widest = shapes.map(\.widestGlobe).max(), widest > widestGlobe, let larger = try? Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest) {
-            larger.showsBorders = painter.showsBorders
-            larger.style = painter.style
-            (painter, widestGlobe) = (larger, widest)
+    private func makePainter(_ widest: CGFloat, _ style: Style) throws -> Painter {
+        try Painter(earth: Self.earth, borders: Self.borders, widestGlobe: widest, style: style, isLighter: lighter.isOn())
+    }
+
+    /// A wider screen than any before needs a larger earth picture, or the lights are soft. Lighter has a smaller one.
+    func matchPainter() {
+        let widest = max(shapes.map(\.widestGlobe).max() ?? 0, widestGlobe)
+        if widest > widestGlobe || lighter.isOn() != painter.isLighter, let other = try? makePainter(widest, painter.style) {
+            other.showsBorders = painter.showsBorders
+            other.readiesSun = painter.readiesSun
+            // Said again, this readies its shaders.
+            other.style = painter.style
+            (painter, widestGlobe) = (other, widest)
         }
+    }
+
+    private func build() {
+        matchPainter()
+        // A city that was removed or moved is no place to be.
+        if let place = engine.destination, !Place.own(in: settings).contains(where: place.isSame) { engine.flyBack() }
         // The old windows go once the new ones are up, so the desktop picture never shows between them.
         let old = wallpapers, first = old.isEmpty
         wallpapers = NSScreen.screens.map { Wallpaper(screen: $0, engine: engine, painter: painter, arrangement: Arrangement(in: settings), own: Place.own(in: settings), cities: cities, fadeIn: first) }
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
-        showEvents()
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
+        overlays.draw()
         // A window made while covered is never told so, and would draw unseen.
         wallpapers.forEach { $0.visibilityChanged() }
         old.forEach { $0.close() }
+        glass.painter = painter
+        glass.screens = wallpapers.map { ($0.frame, $0.layout) }
         matchPower()
     }
 
-    private func matchPower() {
-        let source = IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String?
-        let saving = source == kIOPMBatteryPowerKey && !settings.bool(forKey: "fullRateOnBattery")
-        wallpapers.forEach { $0.setFrameRate(saving: saving) }
+    func matchPower() {
+        let saving = isOnBattery() && (painter.isLighter || !settings.bool(forKey: "fullRateOnBattery")), isPressed = pressure?.isOn ?? false   // none yet if it is hot from the start
+        wallpapers.forEach { $0.setFrameRate(saving: saving, isPressed: isPressed) }
+        // Either way the glass draws 30.
+        glass.saving = saving || isPressed
+    }
+
+    /// From the setting, at the start and after a change.
+    private func matchDaylight() {
+        engine.daylight = chosen("daylight", .off)
+        painter.readiesSun = engine.daylight != .off
+    }
+
+    @objc func setDaylight(_ item: NSMenuItem) {
+        settings.set(Daylight.allCases[item.tag].rawValue, forKey: "daylight")
+        matchDaylight()
+        redrawIfPaused()
     }
 
     /// Reduce Motion keeps the globe still unless the menu says otherwise. The data still moves, because that is what the app shows.
     nonisolated static func turnsGlobe(chosen: Bool?, reduceMotion: Bool) -> Bool { chosen ?? !reduceMotion }
 
     @objc private func matchReduceMotion() {
+        engine.cutsFlights = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         engine.turnsGlobe = Self.turnsGlobe(chosen: settings.object(forKey: "turnsGlobe") as? Bool, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        redrawIfPaused()
     }
 
     @objc func toggleTurning() {
@@ -195,23 +250,36 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var contents: MenuContents {
-        MenuContents(engine: engine, loading: updater.loading, freshness: engine.show.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
-                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities, showsEvents: settings.bool(forKey: "showEvents"),
-                     hasEvents: events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay), fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled)
+        MenuContents(engine: engine, loading: updater.loading, freshness: engine.choice.species.map(updater.freshness), style: painter.style, theme: themeChoice, showsPlaces: settings.bool(forKey: "showPlaces"), showsBorders: painter.showsBorders,
+                     showsPanels: settings.bool(forKey: "showPanels"), arrangement: Arrangement(in: settings), hasSides: wallpapers.contains(where: \.hasSides), textSizes: wallpapers.reduce([]) { $0.union($1.textSizes) }, globeSizes: wallpapers.reduce([]) { $0.union($1.globeSizes) }, own: Place.own(in: settings), cities: cities,
+                     fullRateOnBattery: settings.bool(forKey: "fullRateOnBattery"), opensAtLogin: SMAppService.mainApp.status == .enabled, showsHomeValue: settings.bool(forKey: "homeValue"),
+                     overlays: Overlay.chosen(in: settings), empty: overlays.empty,
+                     glass: NSWorkspace.shared.urlForApplication(withBundleIdentifier: Glass.program) == nil ? nil : glass.strength, glassFades: glass.fades, lighter: lighter,
+                     compresses: updater.compresses, saved: compressor.saved, compressing: compressor.progress)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items = contents.items(for: self) }
-    func menuWillOpen(_ menu: NSMenu) { isMenuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        Task { await compressor.count() }
+    }
+    private func refreshMenu() {
+        if isMenuOpen, let menu = statusItem.menu { MenuContents.refresh(menu, with: contents.items(for: self)) }
+    }
     func menuDidClose(_ menu: NSMenu) { isMenuOpen = false }
 
     /// Nothing else draws while paused.
     private func redrawIfPaused() {
-        if engine.paused { wallpapers.forEach { $0.visibilityChanged() } }
+        if engine.paused { wake() }
+    }
+    private func wake() {
+        wallpapers.forEach { $0.visibilityChanged() }
+        glass.redraw()
     }
 
     @objc func togglePause() {
         engine.paused.toggle()
-        wallpapers.forEach { $0.visibilityChanged() }
+        wake()
     }
 
     @objc func jumpToStart() {
@@ -226,8 +294,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func setShow(_ item: NSMenuItem) {
         engine.show = Show.allCases[item.tag]
-        settings.set(engine.show.rawValue, forKey: "show")
-        updater.checkNow()
+        showChoice()
+    }
+    @objc func setSubject(_ item: NSMenuItem) { enter(Subject.allCases[item.tag]) }
+    @objc func nextSubject() { contents.nextSubject.map(enter) }
+    private func enter(_ subject: Subject) {
+        engine.choice = engine.choice(in: subject)
+        showChoice()
+        overlays.match()
+    }
+    private func showChoice() {
+        engine.choice.save(in: settings)
+        updater.choiceChanged()
         redrawIfPaused()
     }
 
@@ -235,12 +313,30 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func setColors(_ item: NSMenuItem) { choose(Palette.allCases[item.tag].rawValue, "colors") }
     @objc func setGlobe(_ item: NSMenuItem) { choose(Globe.allCases[item.tag].rawValue, "globe") }
     @objc func setTilt(_ item: NSMenuItem) { choose(Tilt.allCases[item.tag].rawValue, "from") }
+    @objc func setGlass(_ item: NSMenuItem) {
+        glass.strength = GlassStrength.allCases[item.tag]
+        settings.set(glass.strength.rawValue, forKey: "glass")
+    }
+    @objc func toggleGlassFades() {
+        glass.fades.toggle()
+        settings.set(glass.fades, forKey: "glassFades")
+    }
     private func choose(_ value: String, _ key: String) {
         settings.set(value, forKey: key)
         applyStyle()
     }
 
     @objc func checkForData() { updater.checkNow() }
+
+    /// Turned off, what is packed stays so and can still be read.
+    @objc func toggleCompression() {
+        updater.compresses.toggle()
+        settings.set(updater.compresses, forKey: "compressData")
+        Task {
+            await compressor.stop()
+            if updater.compresses { compressor.start() }
+        }
+    }
 
     @objc func toggleForecast() {
         engine.includesForecast.toggle()
@@ -253,6 +349,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.secondsPerDay = MenuContents.speeds[item.tag].seconds
         settings.set(engine.secondsPerDay, forKey: "secondsPerDay")
         matchPower()
+        redrawIfPaused()
     }
 
     @objc func toggleFullRate() {
@@ -260,10 +357,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         matchPower()
     }
 
+    @objc func setLighter(_ item: NSMenuItem) {
+        settings.set(Lighter.allCases[item.tag].rawValue, forKey: "lighter")
+        build()
+    }
+
     @objc func togglePlaces() {
         settings.set(!settings.bool(forKey: "showPlaces"), forKey: "showPlaces")
         wallpapers.forEach { $0.setPlaces(visible: settings.bool(forKey: "showPlaces")) }
     }
+
+    @objc func toggleHomeValue() {
+        settings.set(!settings.bool(forKey: "homeValue"), forKey: "homeValue")
+        wallpapers.forEach { $0.setHomeValue(visible: settings.bool(forKey: "homeValue")) }
+    }
+
+    @objc func setChart(_ item: NSMenuItem) { arrange { $0.chart = ChartSubject.allCases[item.tag] } }
 
     @objc func setCities(_ item: NSMenuItem) {
         settings.set(CityDensity.allCases[item.tag].rawValue, forKey: "cities")
@@ -274,7 +383,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func toggleBorders() {
         painter.showsBorders.toggle()
         settings.set(painter.showsBorders, forKey: "showBorders")
-        redrawIfPaused()
+        wake()
     }
 
     @objc func togglePanels() {
@@ -282,7 +391,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wallpapers.forEach { $0.setPanels(visible: settings.bool(forKey: "showPanels")) }
     }
 
-    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.hidden.formSymmetricDifference([Panel.allCases[item.tag]]) } }
+    @objc func togglePanel(_ item: NSMenuItem) { arrange { $0.toggle(Panel.allCases[item.tag]) } }
     @objc func swapRow(_ item: NSMenuItem) { arrange { $0.swapped.formSymmetricDifference([Row.allCases[item.tag]]) } }
     @objc func setTextSize(_ item: NSMenuItem) { arrange { $0.text = TextSize.allCases[item.tag] } }
     @objc func setGlobeSize(_ item: NSMenuItem) { arrange { $0.globe = GlobeSize.allCases[item.tag] } }
@@ -329,13 +438,33 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         build()
     }
 
-    @objc func toggleEvents() {
-        settings.set(!settings.bool(forKey: "showEvents"), forKey: "showEvents")
-        events.run(settings.bool(forKey: "showEvents"))
-        showEvents()
+    /// To the city with that place in the list, or back if the globe is there or on its way.
+    @objc func flyToCity(_ item: NSMenuItem) {
+        let own = Place.own(in: settings)
+        guard own.indices.contains(item.tag) else { return }
+        engine.fly(to: own[item.tag])
+        redrawIfPaused()
     }
+    @objc func flyBack() { engine.flyBack() }
 
-    private func showEvents() { wallpapers.forEach { $0.setEvents(settings.bool(forKey: "showEvents") ? events.events : nil) } }
+    @objc func toggleOverlay(_ item: NSMenuItem) {
+        Overlay.allCases[item.tag].toggle(in: settings)
+        overlays.match()
+    }
+    private func shows(_ overlay: Overlay) -> Bool { engine.choice.draws(overlay, chosen: Overlay.chosen(in: settings)) }
+    private lazy var overlays = OverlayRunner(isOn: { [unowned self] in shows($0) }, source: { [unowned self] in source(of: $0) })
+
+    /// All the app knows about each overlay: where it comes from, how it is drawn and when it has nothing to show.
+    private let events = EventStore(), satellites = SatelliteStore()
+    private func source(of overlay: Overlay) -> OverlayRunner.Source {
+        switch overlay {
+        case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
+                            isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
+        case .satellites: .init(store: satellites, draw: { [unowned self] on in
+            wallpapers.forEach { $0.setSatellites(on ? satellites.tracks : nil, hasAnswer: satellites.hasAnswer, isUnanswered: satellites.isUnanswered) }
+        }, isEmpty: { [unowned self] in satellites.hasAnswer && !satellites.has(at: .now) })
+        }
+    }
 
     @objc func toggleLogin() {
         // Turned off in System Settings, only that page can turn it on again.
@@ -358,6 +487,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             await updater.stop(species)
+            await compressor.stop()
+            defer { if updater.compresses { compressor.start() } }
             do { try engine.remove(species) } catch { NSAlert(error: error).runModal() }
         }
     }

@@ -79,6 +79,8 @@ struct ForecastRun: Hashable, Comparable {
     var start: Date { Date(timeIntervalSince1970: Double((first.index + 1) * ModelStep.seconds)) }
     var name: String { Self.nameFormat.string(from: start) }
     var label: String { ModelStep.labelFormat.string(from: start) }
+    /// What the screen says about it.
+    var words: String { "Forecast from " + label.replacing("  ", with: ", ") }
 
     static func < (a: Self, b: Self) -> Bool { a.first < b.first }
     private static let nameFormat = ModelStep.format("yyyyMMdd_HH")
@@ -135,5 +137,11 @@ struct FieldWindow: Equatable {
         let position = min(max(phase, 0), 1) * Double(intervals)
         let i = min(Int(position), intervals - 1)
         return (oldest.advanced(by: i), oldest.advanced(by: i + 1), position - Double(i))
+    }
+
+    /// The time at a point in the loop, between the times of the fields around it.
+    func date(at phase: Double) -> Date {
+        let p = bracket(at: phase)
+        return p.a.date.addingTimeInterval(p.mix * Double(ModelStep.seconds))
     }
 }

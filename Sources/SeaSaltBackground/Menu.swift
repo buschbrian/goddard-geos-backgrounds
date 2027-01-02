@@ -11,12 +11,12 @@ enum LayerState: Equatable {
 
     /// isLoading is true for the choice on screen and for the layer being downloaded now.
     @MainActor
-    init(_ tracks: [Track], isLoading: Bool) {
+    init(_ tracks: [Track], isLoading: Bool, bytes: (Species) -> Int) {
         let missing = tracks.map { track in track.window.map { track.store.missing(in: $0).count } ?? FieldWindow.count }
         let all = FieldWindow.count * tracks.count, have = all - missing.reduce(0, +)
         let toGo = zip(tracks, missing).map { $0.species.downloadBytes / FieldWindow.count * $1 }.reduce(0, +)
         if missing.allSatisfy({ $0 <= Track.holesAllowed }), let newest = tracks.compactMap(\.window?.newest).min(by: { $0.date < $1.date }) {
-            self = .ready(newest: newest, bytes: tracks.map(\.store.bytesOnDisk).reduce(0, +))
+            self = .ready(newest: newest, bytes: tracks.map { bytes($0.species) }.reduce(0, +))
         } else if isLoading {
             self = tracks.first(where: \.isFilling)?.problem.map(LayerState.stopped) ?? .loading(have: have, of: all, toGo: toGo)
         } else {
@@ -56,7 +56,8 @@ enum LayerState: Equatable {
 extension Species {
     /// NASA sends 4 bytes a cell for each variable, and each one's own list of rows and columns as 8 bytes each.
     var downloadBytes: Int {
-        FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
+        guard isModel else { return FieldWindow.count * PictureFeed.perField * PictureFeed.bytes }
+        return FieldWindow.count * variable.split(separator: ",").count * (FieldStore.fileSize * 2 + (Int(SALT_COLUMNS) + Int(SALT_ROWS)) * 8)
     }
 }
 
@@ -81,24 +82,49 @@ struct MenuContents {
     /// How current the chosen layers are.
     var freshness: [Freshness] = []
     var style = Style(), theme = ThemeChoice.night
-    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, showsEvents = false, hasEvents = true, fullRateOnBattery = false, opensAtLogin = false
+    var showsPlaces = true, showsBorders = true, showsPanels = true, arrangement = Arrangement(), hasSides = true, textSizes = Set(TextSize.allCases), globeSizes = Set(GlobeSize.allCases), own: [Place] = [], cities = CityDensity.standard, fullRateOnBattery = false, opensAtLogin = false
+    var showsHomeValue = true
+    /// The person's own switches, and the overlays with nothing to show now.
+    var overlays: Set<Overlay> = [], empty: Set<Overlay> = []
+    /// Nil on a Mac without Visual Studio Code.
+    var glass: GlassStrength?, glassFades = true
+    var lighter = Lighter.automatic, memory = ProcessInfo.processInfo.physicalMemory
+    /// Whether stored fields are packed, what that saves now, and how far it is with those from before.
+    var compresses = false, saved = 0, compressing: (done: Int, all: Int)?
 
-    func state(of show: Show) -> LayerState {
-        LayerState(show.species.map { engine[$0] }, isLoading: show == engine.show || loading.map { show.species == [$0] } ?? false)
+    func state(of show: Show) -> LayerState { state(of: engine.choice.species(of: show)) }
+    private func state(of species: [Species]) -> LayerState {
+        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false, bytes: bytes)
     }
 
-    /// The next choice whose data is already here, so that a key press never starts a large download.
+    /// Each layer's folder is added up once, for as long as these contents are used.
+    private final class Sizes { var known: [Species: Int] = [:] }
+    private let sizes = Sizes()
+    private func bytes(_ species: Species) -> Int {
+        if let known = sizes.known[species] { return known }
+        let size = engine[species].store.bytesOnDisk
+        sizes.known[species] = size
+        return size
+    }
+
+    /// The next choice in the subject whose data is already here, so that a key press never starts a large download.
     var next: Show? {
-        let all = Show.allCases, i = all.firstIndex(of: engine.show)!
+        let all = engine.choice.shows, i = all.firstIndex(of: engine.show)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { show in
             show != .turns && show.species.allSatisfy { engine[$0].isReady }
         }
     }
 
+    /// The next subject that would show what is already here.
+    var nextSubject: Subject? {
+        let all = Subject.allCases.filter(engine.choice.unconfirmed.offers), i = all.firstIndex(of: engine.choice.subject)!
+        return (1..<all.count).map { all[(i + $0) % all.count] }.first { engine.choice(in: $0).species.allSatisfy { engine[$0].isReady } }
+    }
+
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { !engine.show.species.contains($0) && !engine.layers.contains($0) }
-            .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
+        Species.allCases.filter { engine.choice.unconfirmed.offers($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
+            .map { ($0, bytes($0)) }.filter { $0.1 > 0 }
     }
 
     /// A status as a short line with the rest under it, in lines of up to 24 characters.
@@ -115,12 +141,23 @@ struct MenuContents {
         return (isShort ? parts[0] : "Download waiting", lines.isEmpty ? nil : lines.joined(separator: "\n"))
     }
 
+    private var compressionWords: String? {
+        if let compressing { return "Working, \(compressing.done * 100 / max(compressing.all, 1))% done" }
+        return saved > 0 ? "Saves \(LayerState.size(saved))" : nil
+    }
+
     /// After the dates of the analysis.
     private var forecastWords: String {
         guard engine.includesForecast, let window = engine.window else { return "" }
         if !engine.layers.allSatisfy(\.hasForecast) { return "\nNo forecast for this layer" }
-        if window.run != nil { return "\nForecast to \(window.last.dayLabel)" }
+        if window.run != nil { return "\nForecast, experimental\nto \(window.last.dayLabel)" }
         return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
+    }
+
+    /// Why the sun of the time shown is not drawn now, to stand under its line.
+    private var sunNote: String? {
+        let isDrawn = Daylight.shown.time(shown: .now, now: .now, secondsPerDay: engine.secondsPerDay, reducesMotion: engine.cutsFlights) != nil
+        return isDrawn ? nil : engine.cutsFlights ? "Not drawn with Reduce Motion" : "Not drawn at the Fast speed"
     }
 
     static func removalQuestion(_ species: Species, bytes: Int) -> (title: String, text: String) {
@@ -155,31 +192,55 @@ struct MenuContents {
         all.append(item(engine.paused ? "Resume" : "Pause", #selector(App.togglePause), key: "p"))
 
         // The state stands at the end of the line, and only where there is something to say.
-        all.append(heading("Layers"))
-        for (i, show) in Show.allCases.enumerated() {
-            let state = state(of: show), row = item(show.name, #selector(App.setShow), key: i < 9 ? "\(i + 1)" : "", on: engine.show == show, tag: i)
+        func say(_ state: LayerState, before: String = "", on row: NSMenuItem) -> NSMenuItem {
             row.badge = state.badge.map { NSMenuItemBadge(string: $0) }
-            row.toolTip = state.words
-            row.setAccessibilityLabel("\(show.name). \(state.words)")
-            all.append(row)
+            row.toolTip = before + state.words
+            row.setAccessibilityLabel("\(row.title). \(before)\(state.words)")
+            return row
+        }
+        let subject = engine.choice.subject, unconfirmed = engine.choice.unconfirmed, nextSubject = nextSubject
+        // It names the subject in place of a heading, so that the menu is no longer than without subjects.
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+            let choice = engine.choice(in: one)
+            return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
+        } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
+        all += engine.choice.shows.map { show in
+            say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
         func group<T: CaseIterable & Equatable>(_ title: String, _ now: T, _ action: Selector, name: (T) -> String) -> [NSMenuItem] {
             [heading(title)] + T.allCases.enumerated().map { item(name($1), action, on: $1 == now, tag: $0) }
         }
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
-                     item("Country Borders", #selector(App.toggleBorders), on: showsBorders),
-                     item("Storms and Wildfires" + (showsEvents && !hasEvents ? " (none now)" : ""), #selector(App.toggleEvents), key: "v", on: showsEvents)]
+                     item("Country Borders", #selector(App.toggleBorders), on: showsBorders)]
+            // One that is always on in the subject cannot be switched off there.
+            + Overlay.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+                let isOn = engine.choice.draws(one, chosen: overlays)
+                return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
+            }
+            + [heading("Day and Night")] + Daylight.allCases.enumerated().map { i, one in
+                let row = item(one.name, style.theme == .day ? nil : #selector(App.setDaylight), on: engine.daylight == one, tag: i, under: one == .shown ? sunNote : nil)
+                if style.theme == .day { row.toolTip = "The Day theme is sunlit all round" }
+                return row
+            }
             + [heading("How Many Cities")]
             + CityDensity.allCases.enumerated().map { item($1.name, $1 == .own && own.isEmpty ? nil : #selector(App.setCities), on: cities == $1, tag: $0) } + [heading("Your Cities")]
             + own.enumerated().map { i, place in
                 let name = place.name.count > 24 ? place.name.prefix(23) + "…" : place.name
-                return submenu(place.isHome ? "\(name) (Home)" : name, [item("Home City", #selector(App.changeHome), on: place.isHome, tag: i), item("Remove \(name)", #selector(App.removeCity), tag: i)])
+                return submenu(place.isHome ? "\(name) (Home)" : name, [item("Fly Here", #selector(App.flyToCity), on: place.isSame(engine.destination), tag: i), item("Home City", #selector(App.changeHome), on: place.isHome, tag: i)]
+                    + (place.isHome ? [item("Value at Home", #selector(App.toggleHomeValue), on: showsHomeValue)] : [])
+                    + [item("Remove \(name)", #selector(App.removeCity), tag: i)])
             }
             + [item(own.contains(where: \.isHome) ? "Change Home City…" : "Set Home City…", #selector(App.setHome), key: "h"), item("Add a City…", #selector(App.addCity), key: "a")]
+            + (own.firstIndex(where: \.isHome).map { [item("Fly Home", #selector(App.flyToCity), key: "g", on: own[$0].isSame(engine.destination), tag: $0)] } ?? [])
+            + (engine.destination == nil ? [] : [item("Back to the Globe", #selector(App.flyBack))])
         // A panel cannot be chosen while all of them are off.
         let panels = [item("Show Data Panels", #selector(App.togglePanels), key: "d", on: showsPanels), line()]
-            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: !arrangement.hidden.contains($1), tag: $0) }
+            + Panel.allCases.enumerated().map { item($1.name, showsPanels ? #selector(App.togglePanel) : nil, on: arrangement.shows($1), tag: $0) }
+            // Only a home gives the chart a second thing to show.
+            + (own.contains(where: \.isHome) ? [heading("Chart Shows")] + ChartSubject.allCases.enumerated().map {
+                item($1.name, showsPanels && !arrangement.hidden.contains(.chart) ? #selector(App.setChart) : nil, on: arrangement.chart == $1, tag: $0)
+            } : [])
             + [heading("Swap Left and Right")]
             // Without room beside the globe the legend and the numbers are parts of the other rows.
             + Row.allCases.enumerated().map { item($1.name, showsPanels && (hasSides || $1 != .middle) ? #selector(App.swapRow) : nil, on: arrangement.swapped.contains($1), tag: $0) }
@@ -191,22 +252,33 @@ struct MenuContents {
         let colors = group("Colors", style.palette, #selector(App.setColors), name: \.name)
         for (item, palette) in zip(colors.dropFirst(), Palette.allCases) { item.image = Self.swatch(Style(theme: style.theme, palette: palette), engine.species) }
         let next = next
+        let compress = item("Compress Stored Data", #selector(App.toggleCompression), on: compresses, under: compressionWords)
+        compress.toolTip = "Stores each field in about half the space, with every value kept exactly. An older version of this app cannot read those files."
+        // The state of the data, and under it why the forecast is not a newer one.
+        let forecast = engine.includesForecast ? engine.forecastStatus : nil
+        let news = Freshness.summary(freshness).map { [item($0.title, under: $0.times + (forecast.map { "\n" + $0 } ?? ""))] } ?? forecast.map { [item($0)] } ?? []
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
                 submenu("On the Globe", globe),
                 submenu("Panels and Sizes", panels),
                 submenu("Appearance", group("Theme", theme, #selector(App.setTheme), name: \.name) + colors
-                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name)),
+                    + group("Globe", style.globe, #selector(App.setGlobe)) { $0.name(in: style.theme) } + group("View", style.tilt, #selector(App.setTilt), name: \.name))]
+            + (glass.map { now in [submenu("Glass over VS Code", GlassStrength.allCases.enumerated().map { item($1.name, #selector(App.setGlass), on: $1 == now, tag: $0) }
+                + [line(), item("Fade While You Work", #selector(App.toggleGlassFades), on: glassFades)])] } ?? [])
+            + [
                 submenu("Playback", [
                     item("Back to the First Day", #selector(App.jumpToStart), key: "b"),
                     item("Go to the Newest Day", #selector(App.jumpToNewestDay), key: "e"),
                     item(next.map { "Next Layer: \($0.name)" } ?? "Next Layer", next == nil ? nil : #selector(App.setShow), key: "n", tag: next.flatMap(Show.allCases.firstIndex) ?? 0),
                     item("Turn the Globe", #selector(App.toggleTurning), key: "t", on: engine.turnsGlobe),
-                    item("Smoothest Motion on Battery", #selector(App.toggleFullRate), on: fullRateOnBattery),
-                    heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }),
-                submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
+                    // Lighter draws less on battery, whatever this says.
+                    item("Smoothest Motion on Battery", lighter.isOn(memory: memory) ? nil : #selector(App.toggleFullRate), on: fullRateOnBattery),
+                    heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }
+                    + group("Lighter", lighter, #selector(App.setLighter)) { $0 == .automatic ? "Automatic (\($0.isOn(memory: memory) ? "on" : "off") for this Mac)" : $0.name }),
+                submenu("Data", news + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
+                                 compress,
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),
                 line(),
                 item("Open at Login", #selector(App.toggleLogin), on: opensAtLogin),
@@ -222,9 +294,9 @@ struct MenuContents {
             return menu.items = items
         }
         for (old, new) in zip(menu.items, items) {
+            old.title = new.title
             // The menu of a submenu is an action of its own, set by AppKit.
             if let inner = old.submenu, let next = new.submenu { refresh(inner, with: next.items); continue }
-            old.title = new.title
             old.state = new.state
             old.tag = new.tag
             old.badge = new.badge

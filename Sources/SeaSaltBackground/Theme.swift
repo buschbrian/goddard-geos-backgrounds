@@ -26,6 +26,8 @@ enum Theme: String, CaseIterable, Sendable {
     }
     /// The name of a person's home city: warm and light at night, warm and deep by day, so it reads over any layer's color.
     var home: CGColor { self == .day ? CGColor(srgbRed: 0.72, green: 0.16, blue: 0.04, alpha: 1) : CGColor(srgbRed: 1, green: 0.80, blue: 0.28, alpha: 1) }
+    /// How every scale reads.
+    var more: String { self == .day ? "Darker means more" : "Brighter means more" }
     /// Thin rules, tracks and borders.
     func rule(_ alpha: CGFloat) -> CGColor {
         self == .day ? CGColor(srgbRed: 0.10, green: 0.20, blue: 0.38, alpha: alpha) : CGColor(srgbRed: 0.7, green: 0.85, blue: 1, alpha: alpha)
@@ -125,6 +127,19 @@ struct Style: Equatable, Sendable {
 
     func core(layers: Int) -> SaltStyle {
         SaltStyle(look: theme.look, palette: (layers > 1 && !palette.tellsLayersApart ? .byLayer : palette).core)
+    }
+}
+
+/// How satellites look on the globe, all of it here: another shape and another ink than the white of cities and the amber of the home.
+struct SatelliteStyle {
+    let ink: CGColor
+    /// The font of a name, and of the one in the spotlight.
+    let font = NSFont.systemFont(ofSize: 12, weight: .medium), strongFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    /// Half the width of a mark, of the one in the spotlight, and the width of its line.
+    static let half: CGFloat = 5.5, strongHalf: CGFloat = 7, line: CGFloat = 1.5
+
+    init(_ theme: Theme) {
+        ink = theme == .day ? CGColor(srgbRed: 0, green: 0.33, blue: 0.40, alpha: 1) : CGColor(srgbRed: 0.42, green: 0.89, blue: 1, alpha: 1)
     }
 }
 

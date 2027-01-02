@@ -5,6 +5,8 @@ import Foundation
 final class Track {
     let store: FieldStore
     let statistics: StatsCache
+    /// The home city's own values.
+    private(set) lazy var home = HomeCache(store: store)
     let motions: MotionCache
     private(set) var window: FieldWindow?
     private(set) var pending: FieldWindow?
@@ -92,6 +94,14 @@ final class Track {
         motions = MotionCache(store: store)
         window = store.bestWindow
         window = window.map(complete)
+        store.onLoss = { [weak self] id in
+            self?.statistics.forget(id)
+            self?.home.forget(id)
+        }
+        store.onRead = { [weak self] id, source in
+            self?.statistics.check(id, against: source)
+            self?.home.check(id, against: source)
+        }
     }
 
     /// A few fields that keep failing may fade out. They must not hold back everything newer.
@@ -99,14 +109,20 @@ final class Track {
 
     /// Enough fields on disk to take a turn.
     var isReady: Bool { (pending ?? window).map(isNearlyWhole) ?? false }
-    private func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed }
+    /// Days that NASA does not have are no holes, so a new series can have none and still be almost empty. It must not take the place of days that play.
+    func isNearlyWhole(_ window: FieldWindow) -> Bool { holes(in: window) <= Self.holesAllowed && hasEnough(window) }
+    /// Half of the days on disk, or no fewer than there are of other days.
+    private func hasEnough(_ window: FieldWindow) -> Bool {
+        let have = FieldWindow.count - store.missing(in: window).count
+        return have >= FieldWindow.count / 2 || have >= store.available.count - have
+    }
 
     /// A newer window waits for the end of the loop, so the date never jumps mid-turn. True if it is shown at once.
     func offer(_ next: FieldWindow) -> Bool {
         let next = complete(next)
         guard next != window else { pending = nil; return false }
         // Downloads go only to the newest days, so a first load must follow them there or it never ends.
-        if isFilling, next.newest != window?.newest {
+        if isFilling, next.newest != window?.newest, holes(in: next) > Self.holesAllowed || hasEnough(next) {
             window = next
             pending = nil
             return true
@@ -135,7 +151,8 @@ final class Track {
     var offered: [FieldWindow] { [pending, window].compactMap { $0.map { FieldWindow(newest: $0.newest) } } }
     /// Set while the window was chosen to suit another layer too.
     private var isBeside = false
-    var mayPrune: Bool { !isBeside || isReady }
+    /// Older days stay until half of the new ones are here.
+    var mayPrune: Bool { (!isBeside || isReady) && here >= FieldWindow.count / 2 }
 
     /// Only while nothing of this layer is on screen. Used to keep two layers on the same days.
     func show(_ next: FieldWindow) {
@@ -157,9 +174,10 @@ final class Track {
     }
 
     /// The numbers too, so that both are here when the layer is.
-    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil) {
+    func prepareMotion(at phase: Double, in shared: FieldWindow? = nil, home cell: GridCell? = nil) {
         guard let window = shared ?? pending ?? window else { return }
         statistics.prepare(window)
+        if let cell { home.prepare(window, at: cell) }
         let a = window.bracket(at: phase).a
         motions.prepare((-1...2).map { a.advanced(by: $0) }.filter { $0 >= window.oldest && $0 < window.last }.map(window.pair))
     }

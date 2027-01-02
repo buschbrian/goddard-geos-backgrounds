@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// The app's own globe on a rounded square, 1024 pixels wide. tools/icon.sh has the choices used.
 @MainActor
 func drawIcon(to file: URL, folder: URL, species: Species, phase: Double, longitude: Double, style: Style) throws {
-    let store = try FieldStore(species: species, folder: folder), engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!)
+    let store = try FieldStore(species: species, folder: folder, isReadOnly: true), engine = Engine(stores: [store], show: Show(rawValue: species.rawValue)!)
     engine.seek(phase)
     var moment = engine.advance(to: 0)
     guard moment.pair != nil else { throw SetupError(description: "No field at that place in the loop") }
