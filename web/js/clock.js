@@ -1,6 +1,6 @@
 // Where the loop is and which two fields it is between. Speed and turn are those of Engine.advance. Positions count fields from the first.
 const WINDOW = 239;   // steps in the app's 30 days, which are one turn of the globe
-const SECONDS_PER_FIELD = 1;   // the app's usual speed, 8 seconds a day
+export const SECONDS_PER_FIELD = 1;   // the app's usual speed, 8 seconds a day
 
 export class Clock {
   slots = [];
@@ -8,7 +8,8 @@ export class Clock {
   position = 0;
   turned = null;   // turns of the globe, going on where the loop starts again
   paused = false;
-  turnsGlobe = true;
+  turning = 1;   // how much of its usual turning the globe does
+  pace = SECONDS_PER_FIELD;
 
   /** Takes another layer's fields, on the one nearest to this time. */
   take(slots, reel, time) {
@@ -38,9 +39,9 @@ export class Clock {
     const is = (i, state) => this.slots[i]?.state === state;
     let waits = false;
     if (!this.paused && n > 1) {
-      if (this.turnsGlobe) this.turned += elapsed / SECONDS_PER_FIELD / WINDOW;
+      this.turned += (this.turning * elapsed) / SECONDS_PER_FIELD / WINDOW;
       // Holds at a field until the frames after it can be drawn.
-      const i = this.index, to = this.position + elapsed / SECONDS_PER_FIELD, end = i + 1 - 1e-6;
+      const i = this.index, to = this.position + elapsed / this.pace, end = i + 1 - 1e-6;
       waits = !this.reel.passes(i) || (to > end && !this.reel.passes((i + 1) % (n - 1)));
       if (this.reel.passes(i)) this.position = waits ? Math.max(this.position, end) : to;
       // The last field and the first are days apart, so the loop starts again with a cut, never a blend.

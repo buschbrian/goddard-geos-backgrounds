@@ -1,5 +1,6 @@
 // Reads, checks and unpacks fields and works out movement with the app's own core, away from the page's own thread.
 import Core from "../core/core.js";
+import { broad } from "./broad.js";
 
 const FIELD = 1152 * 721 * 2, MOTION = 576 * 361 * 4;   // SALT_CELLS and SALT_MOTION_VALUES, as half floats
 const kept = new Map();   // fields by address, for the movement between them
@@ -32,7 +33,9 @@ const ready = Core().then((core) => {
     performance.measure("movement", { start });
     return core.HEAPU8.slice(motion, motion + MOTION);
   }
-  return { field, movement };
+  /** The means around each place, for the tour. */
+  const around = ({ url }) => (kept.has(url) ? new Uint8Array(broad(kept.get(url)).buffer) : null);
+  return { field, movement, around };
 });
 
 onmessage = async ({ data }) => {

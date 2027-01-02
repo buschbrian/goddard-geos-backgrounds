@@ -1,5 +1,5 @@
-// The app's globe: Sources/SaltCore/Shaders.hpp, Night theme with city lights, the whole globe, one layer, no sun.
-// What is left out here: the other looks, a closer view and a second layer.
+// The app's globe: Sources/SaltCore/Shaders.hpp, Night theme with city lights, one layer, no sun.
+// What is left out here: the other looks and a second layer. A closer view is not the app's: here the camera comes down, and the disc grows past the screen.
 
 @group(0) @binding(1) var earth: texture_2d<f32>;
 @group(0) @binding(2) var land: texture_2d<f32>;
@@ -56,6 +56,12 @@ fn sampleField(field: texture_2d<f32>, cell: vec2f, contrast: f32) -> f32 {
     let around = vec4f(nw.y, ne.x, sw.z, se.w);
     sum = clamp(sum, min(min(around.x, around.y), min(around.z, around.w)), max(max(around.x, around.y), max(around.z, around.w)));
     sum = (exp(sum) - 1.0) * u.scaleBottom;
+  } else if (CLOSE) {
+    // Beside a steep edge the curve dips under every value there, which close in shows as black spots. So here it stays within the four
+    // values around. The whole globe is drawn as in the app. It comes in with the first of the zoom, so that nothing jumps.
+    let around = vec4f(nw.y, ne.x, sw.z, se.w);
+    let within = clamp(sum, min(min(around.x, around.y), min(around.z, around.w)), max(max(around.x, around.y), max(around.z, around.w)));
+    sum = mix(sum, within, saturate((u.zoom - 1.0) * 4.0));
   }
   return max(sum, 0.0);
 }
@@ -96,7 +102,7 @@ fn rampColor(t: f32) -> vec4f {
   return mix(ramp[i], ramp[i + 1], at - f32(i));
 }
 
-// Pixels from the shore, where the land map crosses one half. Read a texel or more apart, so the map's own steps do not show in the line.
+// Pixels from the shore of the whole globe, where the land map crosses one half. Read a texel or more apart, so the map's own steps do not show in the line.
 fn shoreDistance(uv: vec2f, dx: vec2f, dy: vec2f) -> f32 {
   let size = vec2f(textureDimensions(land));
   let reach = clamp(1.0 / max(max(length(dx * size), length(dy * size)), 1e-4), 1.0, 8.0);
@@ -134,9 +140,14 @@ fn encodeColor(color: vec3f, noise: f32, covered: f32) -> vec4f {
 
   // Derivatives need every pixel to come this far, so clamp to the disc instead of branching.
   let q = p * min(1.0, 0.9999 / max(r, 1e-4));
-  let ray = normalize(vec3f(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
+  var ray = normalize(vec3f(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
   let b = kDistance * ray.z;
-  let n = vec3f(0.0, 0.0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+  var n = vec3f(0.0, 0.0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+  if (CLOSE) {
+    ray = normalize(vec3f(q * u.distance / u.reach, -u.distance));
+    let b = u.distance * ray.z;
+    n = vec3f(0.0, 0.0, u.distance) + ray * (-b - sqrt(max(b * b - u.distance * u.distance + 1.0, 0.0)));
+  }
   let facing = saturate(dot(n, -ray));
 
   let cl = cos(u.latitude);
@@ -154,20 +165,26 @@ fn encodeColor(color: vec3f, noise: f32, covered: f32) -> vec4f {
   if (r > 1.0 + 3.0 * edge) { return encodeColor(color, noise, 0.0); }
 
   // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
+  // Where a texel covers several pixels the taps also spread across it, or its square would show.
+  var spread = vec2f();
+  if (CLOSE) { spread = 1.4 * (1.0 - 1.0 / u.zoom) / vec2f(textureDimensions(earth)); }
   var lights = vec3f();
   for (var i = 0; i < 4; i++) {
     let o = vec2f(f32(i & 1), f32(i >> 1)) * 0.5 - 0.25;
-    var texel = textureSampleGrad(earth, wide, uv + dx * o.x + dy * o.y, dx * 0.5, dy * 0.5).rgb;
+    var texel = textureSampleGrad(earth, wide, select(uv + dx * o.x + dy * o.y, uv + dx * o.x + dy * o.y + o * spread, CLOSE), dx * 0.5, dy * 0.5).rgb;
     // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
     let bright = dot(texel, vec3f(0.2126, 0.7152, 0.0722));
     let lit = smoothstep(0.035, 0.16, bright);
     texel = mix(bright * vec3f(0.55, 0.95, 1.90), texel, max(lit, 0.08));
     lights += 0.25 * (texel * mix(1.5, 1.9, lit) + vec3f(0.0008, 0.0020, 0.0056));
   }
+  // Closer, a large city fills many pixels and would be one white patch, so its brightest parts are eased to keep their shape.
+  if (CLOSE) { lights /= 1.0 + max(max(lights.r, lights.g), lights.b) * (1.0 - 1.0 / u.zoom); }
   var surface = lights * mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
   // Black Marble's Antarctica is a flat pale fill. Dim it so it does not outshine the salt.
   surface = mix(vec3f(0.0035, 0.0060, 0.0130) * smoothstep(0.0, 0.5, facing), surface, smoothstep(-1.12, -1.02, lat) * 0.88 + 0.12);
 
+  let line = textureLoad(lines, vec2u(position.xy), 0);
   var haze = 0.0;
   if (u.hasField > 0.5) {
     var cell = vec2f((lon / (2.0 * kPi) + 0.5) * 1152.0 + 0.5, (lat / kPi + 0.5) * 720.0 + 0.5);
@@ -191,16 +208,18 @@ fn encodeColor(color: vec3f, noise: f32, covered: f32) -> vec4f {
     // a long way off. Past 86 degrees there is no shore, only sea in the north and land in the south, so there it is read closer.
     let share = min(cos(lat) / 0.069756, 1.0);
     let closer = vec2f(share * share, 1.0);
-    let coast = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(uv, dx * closer, dy * closer));
+    var coast = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(uv, dx * closer, dy * closer));
+    // Closer, the map's texels would show as steps.
+    if (CLOSE) { coast = mix(coast, line.g, u.drawnCoast); }
     surface *= 1.0 - 0.88 * (1.0 - exp(-40.0 * cover * cover)) * coast * smoothstep(0.1, 0.4, facing);
   }
 
-  // Lights bloom a little in clear air and more under salt haze.
-  let near = textureSampleLevel(earth, plain, uv, 2.0).rgb;
-  let far = textureSampleLevel(earth, plain, uv, 3.5).rgb;
+  // Lights bloom a little in clear air and more under salt haze, as wide on the screen as on the whole globe.
+  let near = textureSampleLevel(earth, plain, uv, select(2.0, max(2.0 - log2(u.zoom), 1.0), CLOSE)).rgb;
+  let far = textureSampleLevel(earth, plain, uv, select(3.5, max(3.5 - log2(u.zoom), 1.5), CLOSE)).rgb;
   let warm = max(near.r - near.b * 1.05, 0.0) + max(far.r - far.b * 1.05, 0.0);
   surface += vec3f(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
 
   surface += air * side * pow(1.0 - facing, 5.0) * 0.34;
-  return encodeColor(mix(color, surface, coverage), noise, textureLoad(lines, vec2u(position.xy), 0).r);
+  return encodeColor(mix(color, surface, coverage), noise, line.r);
 }
