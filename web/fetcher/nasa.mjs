@@ -17,6 +17,7 @@ export class NotYet extends Error {}
 const PART = 8 + CELLS * 4 + 16 + 16 + (ROWS + COLUMNS) * 8, PAGE = 1_000_000;
 const EQUATOR = 360;
 const MARK = Buffer.from("\nData:\n");
+const UNPACKERS = new Map([["identity", null], ["gzip", createGunzip], ["x-gzip", createGunzip], ["deflate", createInflate]]);
 
 /** One request at a time, a pause between them, and none after the first failure. */
 export class Server {
@@ -78,7 +79,7 @@ export class Server {
           return done(Object.assign(new Failure(`The server answered ${reply.statusCode}${isBusy ? ", which means busy" : ""}${after ? `, and asks for a wait: ${JSON.stringify(after)}` : ""}`), { isBusy }));
         }
         const packing = (reply.headers["content-encoding"] ?? "identity").trim().toLowerCase();
-        const unpacker = { identity: null, gzip: createGunzip, "x-gzip": createGunzip, deflate: createInflate }[packing];
+        const unpacker = UNPACKERS.get(packing);
         if (unpacker === undefined) return done(new Failure("The reply is packed in a way that was not asked for"));
         const body = unpacker ? reply.pipe(unpacker()) : reply;
         reply.on("data", heard).on("error", lost).on("aborted", () => lost(new Error("ECONNRESET")));
