@@ -1,0 +1,77 @@
+/* The page and its slots. Words on the left hug the left edge and words on the right hug the right, 24 points in. */
+:root {
+  color-scheme: dark;
+  /* A theme changes these, and color-scheme. ink, tint and light are red, green and blue. */
+  --page: #000; --ink: 230 242 255;
+  --words: rgb(var(--ink) / 0.9); --dim: rgb(var(--ink) / 0.7); --rule: rgb(var(--ink) / 0.2);
+  --behind: rgb(0 0 0 / 0.6);   /* behind the words where the Earth is */
+  --edge: 24px;
+  /* Glass: what it is tinted with, and the light on it. */
+  --tint: 12 18 32; --light: 255 255 255;
+  --bar: 34px;   /* the height of the controls */
+  --type: Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+}
+html, body { height: 100%; margin: 0; background: var(--page); }
+body { position: relative; overflow: hidden; color: var(--words); font: 13px/18px var(--type); font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+[hidden] { display: none !important; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#globe { touch-action: none; cursor: grab; }
+#globe:active { cursor: grabbing; }
+#marks { pointer-events: none; }
+h1 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
+h2 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 600; }
+a { color: inherit; white-space: nowrap; }
+p, dl, dd { margin: 0; }
+p:empty, [data-slot]:empty { display: none; }
+#date { white-space: pre-wrap; }
+
+#rooms i { position: absolute; visibility: hidden; pointer-events: none; }
+#rooms i:nth-child(1) { left: 24px; top: 20px; width: 300px; height: 140px; }
+#rooms i:nth-child(2) { right: 24px; top: 38px; width: 220px; height: 192px; }
+#rooms i:nth-child(3) { left: 24px; bottom: 20px; width: 495.890625px; height: 90px; }
+#rooms i:nth-child(4) { right: 24px; bottom: 20px; width: 317px; height: 34px; }
+@media (max-width: 1199.98px), (max-height: 599.98px) { #rooms i:nth-child(2) { display: none; } }
+@media (max-width: 884.98px) { #rooms i:nth-child(3) { bottom: 62px; } #rooms i:nth-child(4) { right: auto; left: 24px; } }
+
+/* Two columns at the edges. What is first in each is at the top, and what is last in the left one is at the bottom. */
+.side { position: absolute; top: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 24px; pointer-events: none; }
+.side a, .side button, .side input { pointer-events: auto; }
+#left { left: var(--edge); align-items: flex-start; text-align: left; max-width: 320px; }
+#right { right: var(--edge); top: 38px; bottom: calc(20px + var(--bar) + 24px); align-items: flex-end; text-align: right; max-width: 320px; }
+#head { max-width: 300px; }
+#foot { margin-top: auto; display: flex; flex-direction: column; gap: 24px; }
+.narrow { display: none; }
+/* Beside the controls where there is room for both, and above them where there is not. */
+@media (max-width: 1039.98px) { #left { bottom: calc(20px + var(--bar) + 14px); } }
+
+[data-slot=numbers] { max-width: 220px; }
+[data-slot=numbers] dt:not(:first-child) { margin-top: 12px; }
+[data-slot=numbers] dd { font-size: 22px; line-height: 28px; font-weight: 600; }
+[data-slot=numbers] p { margin-top: 12px; }
+/* Only where there is room beside the globe. */
+@media (max-width: 1199.98px), (max-height: 599.98px) { [data-slot=numbers] { display: none; } }
+
+#bar { position: absolute; right: var(--edge); bottom: 20px; display: flex; gap: 8px; }
+
+/* Closer, the Earth is behind the words. */
+.close :is(#head, [data-slot=method], [data-slot=legend], [data-slot=sources], [data-slot=numbers], [data-slot=chart]):not(:empty) { background: var(--behind); box-shadow: 0 0 0 var(--around, 10px) var(--behind); border-radius: 1px; }
+
+@media (max-width: 599.98px) {
+  :root { --edge: 16px; --bar: 44px; --around: 5px; }
+  #rooms { display: none; }
+  #left { left: var(--edge); right: var(--edge); max-width: none; top: max(14px, env(safe-area-inset-top)); bottom: calc(14px + env(safe-area-inset-bottom) + var(--bar) + 12px); }
+  /* As tall as its words ever are, so that the globe keeps its place. */
+  #head { max-width: none; min-height: 86px; }
+  /* On a phone these go in the menu. */
+  [data-slot=method], #right, #motion, #unit, .wide { display: none !important; }
+  .narrow { display: block; }
+  #foot { gap: 14px; align-self: stretch; }
+  /* Room for the color scale, before there is one and after. */
+  [data-slot=legend], [data-slot=legend]:empty { display: block; min-height: 80px; }
+  #bar { left: var(--edge); right: var(--edge); bottom: calc(14px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 12px; }
+}
+/* As tall with events as without, so that the timeline over it is clear of the tour's buttons. */
+@media (max-width: 599.98px) and (min-height: 700px) { [data-slot=sources] { min-height: 76px; } }
+/* So low that the words alone nearly fill it. */
+@media (max-width: 599.98px) and (max-height: 479.98px) { [data-slot=legend]:empty { display: none; } }

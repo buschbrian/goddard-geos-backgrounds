@@ -1,0 +1,60 @@
+name: Web
+# The tests of the browser version. Nothing is published, and no server of NASA's is asked.
+on:
+  push:
+    paths: ["web/**", "Sources/SaltCore/**", ".github/workflows/web.yml"]
+  pull_request:
+    paths: ["web/**", "Sources/SaltCore/**", ".github/workflows/web.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Needs nothing but Node, so it answers in a minute and also when Emscripten cannot be had.
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --version
+      - name: Test the page
+        run: node --test $(find web/js web/cloudflare -name '*.test.mjs')
+
+  # With the app's own core, built as in fields.yml.
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      EMSCRIPTEN: 7.0.5
+      # The commit of Emscripten's installer that its tag 7.0.5 named on January 1, 2027.
+      EMSDK: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Emscripten
+        run: |
+          git init --quiet "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK"
+          git -C "$RUNNER_TEMP/emsdk" checkout --quiet FETCH_HEAD
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
+          echo "EM_CONFIG=$RUNNER_TEMP/emsdk/.emscripten" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Core
+        run: |
+          em++ --version | grep -F " $EMSCRIPTEN"
+          web/tools/build-core.sh
+      - name: Test the page with the core
+        run: node --test $(find web/js web/cloudflare -name '*.test.mjs')
+      - name: Test the fetcher
+        run: node --test $(find web/fetcher -name '*.test.mjs')
+      - name: Put the site together
+        run: web/tools/build-site.sh

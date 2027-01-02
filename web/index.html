@@ -2,110 +2,65 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Where the data is, beside this page or at a full address. It ends in a slash. -->
 <meta name="data-base" content="data/">
 <title>GEOS Visualization Background</title>
+<script>
+// A page kept in Dusk or Day opens in its own color. js/look/start.js sets these again, with the rest.
+{
+  let theme;
+  try { theme = new URLSearchParams(location.search).get("theme") ?? JSON.parse(localStorage["geos.v1"]).theme; } catch { /* Night. */ }
+  if (theme === "device") theme = matchMedia("(prefers-color-scheme: light)").matches ? "day" : "night";
+  const own = { dusk: ["dark", "rgb(7.65 15.81 38.25 / 1)", "230 242 255"], day: ["light", "rgb(251.175 246.84 237.15 / 1)", "18 33 69"] }[theme];
+  if (own) ["color-scheme", "--page", "--ink"].forEach((name, i) => document.documentElement.style.setProperty(name, own[i]));
+}
+</script>
 <link rel="icon" href="data:,">
-<style>
-  :root { color-scheme: dark; }
-  html, body { height: 100%; margin: 0; background: #000; }
-  body { position: relative; overflow: hidden; color: rgb(230 242 255 / 0.9); font: 13px/18px Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
-  [hidden] { display: none !important; }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
-  canvas:active { cursor: grabbing; }
-  header, footer { position: absolute; inset-inline: 24px; }
-  header { top: 20px; right: auto; pointer-events: none; }
-  footer { bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: end; pointer-events: none; }
-  footer a, #controls, #view { pointer-events: auto; }
-  h1 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; opacity: 0.75; }
-  h2 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 600; }
-  a { color: inherit; white-space: nowrap; }
-  p, dl { margin: 0; }
-  /* As large as its words ever are, so that the globe keeps its place beside them. */
-  header .clear { width: 300px; min-height: 140px; }
-  #numbers { position: absolute; top: 38px; right: 24px; width: 220px; pointer-events: none; }
-  #numbers dt:not(:first-child) { margin-top: 12px; }
-  #numbers dd { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; }
-  #numbers p { margin-top: 12px; }
-  /* Only where there is room beside the globe. They keep their place while hidden, so that the globe keeps its own. */
-  #numbers { display: none; }
-  @media (min-width: 1200px) and (min-height: 600px) {
-    #numbers, #numbers[hidden] { display: block !important; min-height: 192px; }
-    #numbers[hidden] { visibility: hidden; }
-  }
-  #date { white-space: pre-wrap; }
-  p:empty { display: none; }
-  #newest { display: block; min-height: 18px; }
-  #controls { display: flex; flex-wrap: wrap; gap: 8px; }
-  select, button { font: inherit; padding: 6px 10px; }
-  button { min-width: 64px; }
-  #tour { min-width: 84px; }
-  /* Above the footer, beside the other controls where those are under the words, or above them where they are beside. Not counted as words, so the globe keeps its place. */
-  #view { position: absolute; right: 0; bottom: calc(100% + 16px); display: flex; gap: 8px; }
-  @media (min-width: 600px) and (max-width: 899.98px) { #view { bottom: 0; } #controls { margin-right: 200px; } }
-  @media (min-width: 900px) { #view { bottom: 50px; } }
-  /* Closer, the Earth is behind the words. */
-  .close .clear { background: rgb(0 0 0 / 0.6); box-shadow: 0 0 0 10px rgb(0 0 0 / 0.6); border-radius: 1px; }
-  /* The tour: the date, one line, and nothing else until someone touches something. */
-  #on-tour { position: absolute; inset: auto 0 0; padding: 120px 32px 28px; background: linear-gradient(transparent, rgb(0 0 0 / 0.6)); text-shadow: 0 0 2px rgb(0 0 0 / 0.9), 0 1px 12px rgb(0 0 0 / 0.9); pointer-events: none; }
-  #tour-date { font-size: clamp(30px, 4.6vw, 96px); line-height: 1.2; font-weight: 600; }
-  #tour-date span { display: inline-block; white-space: nowrap; margin-right: 0.5em; }
-  #tour-line { margin-top: 6px; font-size: clamp(13px, 1.1vw, 22px); line-height: 1.4; }
-  header, footer, #numbers, #on-tour { transition: opacity 0.4s, visibility 0.4s; }
-  .tour header, .tour footer, .tour #numbers, body:not(.tour) #on-tour { opacity: 0; visibility: hidden !important; }
-  .tour, .tour canvas { cursor: none; }
-</style>
+<link rel="stylesheet" href="css/page.css">
+<link rel="stylesheet" href="css/glass.css">
+<link rel="stylesheet" href="css/playback.css">
+<link rel="stylesheet" href="css/tour.css">
+<link rel="stylesheet" href="css/look.css">
+<link rel="stylesheet" href="css/panels.css">
+<link rel="stylesheet" href="css/events.css">
+<link rel="stylesheet" href="css/places.css">
 </head>
 <body>
 <canvas id="globe" role="img" aria-label="A dark globe with city lights. The layer named on this page is drawn over it in color."></canvas>
-<header>
-  <div class="clear">
-  <h1>GEOS Visualization Background</h1>
-  <div id="words" hidden>
-    <h2 id="name"></h2>
-    <p id="unit"></p>
-    <p id="date"></p>
-    <p id="kind"></p>
-    <p>This page estimates motion between 3-hour steps</p>
+<!-- The room that the whole globe keeps clear of on a wide screen. Nothing is written in these, so that no words can move the globe. -->
+<div id="rooms" aria-hidden="true"><i class="clear"></i><i class="clear"></i><i class="clear"></i><i class="clear"></i></div>
+<div id="left" class="side">
+  <header id="head">
+    <h1>GEOS Visualization Background</h1>
+    <div id="words" hidden>
+      <div data-slot="data"><h2 id="name"></h2><p id="unit"></p></div>
+      <div data-slot="date"><p id="date"></p><p data-slot="now"></p><p id="kind"></p><p id="motion">This page estimates motion between 3-hour steps</p></div>
+    </div>
+    <p id="status" role="status" hidden></p>
+  </header>
+  <section data-slot="method" aria-label="How it is made"></section>
+  <div id="foot">
+    <section data-slot="legend" aria-label="Color scale"></section>
+    <footer data-slot="sources">
+      <p>A NASA model, not a measurement</p>
+      <p class="wide">Model: GEOS-FP, NASA Goddard</p>
+      <p class="wide">Lights: NASA Black Marble</p>
+      <p class="wide">Map: Natural Earth</p>
+      <p class="wide">Data: NASA Center for Climate Simulation</p>
+      <p class="wide" id="newest"></p>
+      <p class="narrow">GEOS-FP, NASA Goddard · Black Marble · Natural Earth</p>
+      <p>Not made or endorsed by NASA. <a href="https://github.com/buschbrian/geos-visualization-background">Source code</a></p>
+    </footer>
   </div>
-  <p id="status" role="status" hidden></p>
-  </div>
-</header>
-<section id="numbers" class="clear" aria-label="Numbers" hidden>
-  <dl>
-    <dt id="mean-name"></dt><dd id="mean"></dd>
-    <dt id="share-name"></dt><dd id="share"></dd>
-    <dt id="peak-name"></dt><dd id="peak"></dd>
-  </dl>
-  <p>Numbers calculated by this project</p>
-</section>
-<footer>
-  <div class="clear">
-    <p>A NASA model, not a measurement</p>
-    <p>Model: GEOS-FP, NASA Goddard · Lights: NASA Black Marble · Map: Natural Earth</p>
-    <p>Data: NASA Center for Climate Simulation</p>
-    <p id="newest"></p>
-    <p>This page is not made or endorsed by NASA. <a href="https://github.com/buschbrian/geos-visualization-background">Source code</a></p>
-  </div>
-  <div id="controls" class="clear" hidden>
-    <select id="layer" aria-label="Layer"></select>
-    <select id="days" aria-label="Days">
-      <option value="3">3 days</option>
-      <option value="10">10 days</option>
-      <option value="30">30 days</option>
-    </select>
-    <button id="pause" type="button">Pause</button>
-  </div>
-  <div id="view" hidden>
-    <button id="whole" type="button" title="Back to the whole globe (0)" hidden>Whole globe</button>
-    <button id="tour" type="button" title="Goes by itself to each day’s strongest region (T)">Tour</button>
-  </div>
-</footer>
-<section id="on-tour" aria-label="Tour">
-  <p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
-  <p id="tour-line"><span id="tour-layer"></span>, over each day’s strongest region · A NASA model (GEOS-FP, NASA Goddard), not a measurement · Not made or endorsed by NASA</p>
-</section>
+</div>
+<div id="right" class="side">
+  <section data-slot="numbers" aria-label="Numbers"></section>
+  <section data-slot="chart" aria-label="Chart"></section>
+</div>
+<section data-slot="tour" aria-label="Tour"></section>
+<div data-slot="sheet"><div id="menu" hidden></div></div>
+<nav id="bar" aria-label="Controls" hidden></nav>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

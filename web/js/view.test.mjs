@@ -19,7 +19,7 @@ test("the whole globe is drawn exactly where the page puts it", () => {
   const camera = new Camera(), clock = new Clock();
   clock.turned = 0.3;
   camera.advance(1 / 60, clock.longitude, 1);
-  assert.deepEqual(camera.view(clock.longitude), { longitude: clock.longitude, latitude: LATITUDE, height: WHOLE, lift: 0, opacity: 1 });
+  assert.deepEqual(camera.view(clock.longitude), { longitude: clock.longitude, latitude: LATITUDE, height: WHOLE, lift: 0, aside: 0, opacity: 1 });
   assert.equal(camera.turning, 1);
 });
 
@@ -276,4 +276,108 @@ test("the clock keeps its speed and turn unless it is told otherwise", () => {
   clock.advance(0.1);
   near(clock.position, 0.1 + 0.1 / PACE);
   near(clock.turned, 0.1 / 239);
+});
+
+const playing = (length, start = START) => Array.from({ length }, (_, i) => ({ time: start + i * STEP, state: "here" })), ready = { passes: () => true, joins: () => true };
+
+test("the tour's speed is its own, and the one a person chose comes back", () => {
+  const clock = new Clock();
+  clock.take(playing(9), ready, START);
+  for (const speed of [0.25, 1, 5]) {
+    clock.speed = speed;
+    clock.pace = PACE;
+    assert.equal(clock.pace, PACE);
+    clock.pace = null;
+    assert.equal(clock.pace, speed);
+  }
+  // Chosen during the tour, it waits for its end.
+  clock.pace = PACE;
+  clock.speed = 0.25;
+  assert.equal(clock.pace, PACE);
+  clock.pace = null;
+  clock.turned = 0;
+  clock.advance(0.1);
+  near(clock.position, 0.4);
+  near(clock.turned, 0.4 / 239);   // one turn in 30 days at any speed
+  clock.turnsGlobe = false;
+  clock.advance(0.1);
+  near(clock.position, 0.8);
+  near(clock.turned, 0.4 / 239);
+});
+
+test("a jump goes to the first field or to the newest 24 hours, and neither turns the globe nor starts a loop that is stopped", () => {
+  const clock = new Clock();
+  clock.take(playing(240), ready, START + 100 * STEP);
+  clock.stop();
+  const { longitude } = clock;
+  clock.toNewestDay();
+  assert.equal(clock.slots.at(-1).time - clock.time, 8 * STEP);
+  clock.toFirstDay();
+  assert.deepEqual([clock.position, clock.longitude, clock.paused], [0, longitude, true]);
+  clock.take(playing(5), ready, START);
+  clock.toNewestDay();
+  assert.equal(clock.position, 0);
+});
+
+test("new fields keep the time shown and the globe where it is", () => {
+  const clock = new Clock();
+  clock.take(playing(24), ready, START + 10 * STEP);
+  const { time, longitude } = clock;
+  clock.take(playing(24, START + 2 * STEP), ready, time);
+  assert.deepEqual([clock.time, clock.longitude, clock.position], [time, longitude, 8]);
+});
+
+test("taking turns, the loop ends at its last field and does not wait for its start", () => {
+  const clock = new Clock(), run = () => { let moment; for (let i = 0; i < 20; ++i) moment = clock.advance(0.1); return moment; };
+  clock.take(playing(4), { passes: (i) => i > 0, joins: () => true }, START + 2 * STEP);
+  clock.repeats = false;
+  const over = run();
+  assert.deepEqual([over.isOver, over.waits, clock.position, over.time], [true, false, 3, START + 3 * STEP]);
+  // Switched off there, it goes on as it did, which is to wait for the start here.
+  clock.repeats = true;
+  const waiting = run();
+  assert.deepEqual([waiting.isOver, waiting.waits, clock.position], [false, true, 3]);
+  clock.reel = ready;
+  clock.advance(0.1);
+  assert.ok(clock.position < 0.2);
+  // A last field that is not ready is waited for.
+  clock.take(playing(4), { passes: (i) => i < 2, joins: () => true }, START + 2 * STEP);
+  clock.repeats = false;
+  assert.deepEqual([run().isOver, run().waits], [false, true]);
+});
+
+test("the tour tells where it is, why, and what comes next", () => {
+  const slots = slotsOf([...day([...A, 5]), ...day([...A, 4.6], [...B, 5]), ...day([...A, 4.4], [...C, 5]), ...day().map(() => null)]), tour = new Tour(slots, 0);
+  const at = (position) => { tour.follow(position); tour.follow(position); tour.view(position, screen, false); return tour.now; };
+  const place = ([latitude, longitude]) => ({ latitude, longitude });
+  const unknown = tour.now;
+  assert.deepEqual([unknown.place, unknown.isDue, unknown.start, unknown.total, unknown.next], [null, true, 0, 4, { start: 8, place: null, stays: null }]);
+  let now = at(1);
+  assert.deepEqual([now.start, now.place, now.mean, now.stays, now.isDue, now.day, now.days, now.nextDay], [0, place(A), 5, false, false, 1, 4, 8]);
+  assert.deepEqual(now.next, { start: 8, place: place(A), stays: true });
+  now = at(8);
+  assert.deepEqual([now.start, now.place, now.stays, now.isGliding, now.strongest], [8, place(A), true, false, { ...place(B), mean: 5 }]);
+  near(now.mean, 4.6, 1e-6);
+  assert.deepEqual(now.next, { start: 16, place: place(C), stays: false });
+  now = at(16);
+  assert.deepEqual([now.start, now.place, now.mean, now.stays, now.isGliding], [16, place(C), 5, false, true]);
+  assert.equal(at(23).isGliding, false);
+  now = at(24);
+  assert.deepEqual([now.place, now.mean, now.strongest, now.count, now.stays, now.nextDay], [place(C), null, null, 0, true, 0]);
+  assert.deepEqual(now.next, { start: 0, place: place(A), stays: false });
+});
+
+test("after a jump the tour glides from where it is, and waits to say why until it knows", () => {
+  const slots = slotsOf([...day([...A, 5]), ...day([...B, 5]), ...day([...C, 5])]), { broad } = slots[17], tour = new Tour(slots, 0);
+  tour.follow(0);
+  slots[17].broad = null;
+  tour.follow(20);
+  assert.ok(tour.now.isDue && isAt(tour.view(20, screen, true), A));
+  slots[17].broad = broad;
+  tour.follow(20);
+  assert.ok(!tour.now.isDue && tour.now.isGliding && isAt(tour.view(20, screen, true), A) && isAt(tour.view(20 + 1 / PACE, screen, true), C));
+  // Back to the first day, where the day after is judged from the new place.
+  tour.follow(0);
+  tour.follow(0);
+  assert.deepEqual([tour.now.day, tour.now.next.stays], [1, false]);
 });

@@ -1,5 +1,5 @@
 // Answers data/* from the bucket, on the same address as the page. Cloudflare serves the page's own files without asking this.
-const NAME = /^data\/v1\/(?:index\.json|[a-z-]+\/(?:index\.json|\d{8}_\d{4}\.f16z))$/;
+export const NAME = /^data\/v1\/(?:index\.json|events\.json|[a-z-]+\/(?:index\.json|places\.bin|\d{8}_\d{4}\.f16z))$/;
 
 const refuse = (status, words, headers) => new Response(`${words}\n`, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
@@ -16,8 +16,8 @@ export default {
     const object = isHead ? await FIELDS.head(key) : await FIELDS.get(key, known ? { onlyIf: new Headers({ "If-None-Match": known }) } : {});
     if (!object) return refuse(404, "Not found", shared);
     const isField = key.endsWith(".f16z"), headers = {
-      "Content-Type": isField ? "application/octet-stream" : "application/json",
-      // A field never changes under its name. An index does, every few hours.
+      "Content-Type": isField || key.endsWith(".bin") ? "application/octet-stream" : "application/json",
+      // A field never changes under its name. The others do, every few hours.
       "Cache-Control": isField ? "public, max-age=31536000, immutable" : "public, max-age=300",
       "ETag": object.httpEtag, "X-Content-Type-Options": "nosniff", ...shared,
     };

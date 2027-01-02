@@ -48,7 +48,7 @@ jobs:
           em++ --version | grep -F " $EMSCRIPTEN"
           web/tools/build-core.sh
       - name: Test
-        run: node --test web/fetcher/fetcher.test.mjs
+        run: node --test $(find web/fetcher -name '*.test.mjs')
       - name: Fetch and publish
         env:
           NEW_BUCKET: ${{ inputs.new_bucket }}

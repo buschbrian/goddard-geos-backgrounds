@@ -1,0 +1,55 @@
+/* Only the Date, on tour: the date in large over a shade, and whose numbers these are. */
+[data-slot=tour] { position: absolute; inset: auto 0 0; padding: 120px 32px 28px; background: linear-gradient(transparent, var(--behind)); text-shadow: 0 0 2px var(--page), 0 1px 12px var(--page); pointer-events: none; }
+/* No wider than its words, which is what names on the globe keep clear of. */
+[data-slot=tour] > * { width: fit-content; }
+#tour-date { font-size: clamp(30px, 4.6vw, 96px); line-height: 1.2; font-weight: 600; }
+#tour-date span { display: inline-block; white-space: nowrap; margin-right: 0.5em; }
+#tour-place { margin-top: 6px; font-size: clamp(15px, 1.35vw, 27px); line-height: 1.4; font-weight: 500; }
+#tour-place span:not(:last-child)::after { content: " · "; }
+#tour-line { margin-top: 4px; font-size: clamp(12px, 0.95vw, 19px); line-height: 1.4; color: var(--dim); }
+
+/* In the tour every panel keeps its place. Only the Date leaves the globe, and the date in large. */
+#head, #bar, [data-slot=tour], #left > .panel, #foot > .panel, #right > .panel { transition: opacity 0.4s, visibility 0.4s; }
+.tour #bar, .tour.only-date :is(#head, .panel), body:not(.tour) [data-slot=tour], .tour:not(.only-date, .said-below) [data-slot=tour] { opacity: 0; visibility: hidden !important; }
+.tour, .tour #globe { cursor: none; }
+.tour.only-date #tour-place { display: none; }
+/* On a phone the tour's panel lies over the credit, and the same is said where the controls are after a touch. */
+body:not(.only-date) :is(#tour-date, #tour-place, [data-slot=tour] .key) { display: none; }
+body:not(.only-date) [data-slot=tour] > * { width: auto; margin: 0; justify-content: flex-start; font-size: 11px; line-height: 15px; color: var(--dim); }
+
+/* The tour's panel. js/panels/index.js gives it its one place, and it grows upward from there. Its buttons come after a touch. */
+#tour-panel { position: absolute; box-sizing: border-box; padding: 11px 16px; border-radius: 14px; max-height: calc(100% - 20px - var(--bar) - 10px - 20px); overflow: auto; animation: glass-in 0.16s ease-out; transform-origin: 50% 100%; }
+#tour-card:not(.on), #tour-card.on + #tour-at, .tour #tour-buttons { display: none; }
+#tour-card p + p { margin-top: 5px; }
+#tour-card p:first-child { font-weight: 600; }
+#tour-panel p { text-wrap: pretty; }
+#tour-credit { display: none; margin-top: 6px; font-size: 11px; line-height: 15px; color: rgb(var(--light) / 0.82); }
+#tour-at p:first-child { font-weight: 600; }
+#tour-why { margin-top: 8px; }
+#tour-why p + p { margin-top: 6px; }
+#tour-buttons { display: flex; gap: 8px; margin-top: 12px; }
+#tour-buttons button { flex: 1; min-height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: rgb(var(--light) / 0.14); color: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+#tour-buttons button:hover, #tour-buttons button[aria-expanded=true] { background: rgb(var(--light) / 0.24); }
+#tour-buttons button:focus-visible { outline: 2px solid rgb(var(--light) / 0.9); outline-offset: 2px; }
+@media (pointer: coarse) { #tour-buttons button { min-height: 44px; border-radius: 22px; } }
+@media (max-width: 599.98px) {
+  [data-slot=tour] { padding: 90px 16px calc(20px + env(safe-area-inset-bottom)); }
+  /* After a touch there is room for the buttons and not for the reason, which "Why here?" gives. */
+  body:not(.tour) #tour-at p + p { display: none; }
+  #tour-panel #tour-buttons { margin-top: 8px; }
+  #tour-place span { display: block; }
+  #tour-place span::after { content: none !important; }
+  #tour-panel { left: 8px; right: 8px; bottom: calc(14px + env(safe-area-inset-bottom) + var(--bar) + 4px); width: auto; max-height: 60%; padding: 8px 12px; line-height: 17px; border-radius: 18px; }
+  body:not(.only-date) [data-slot=tour] { inset: auto var(--edge) calc(10px + env(safe-area-inset-bottom)); padding: 0; background: none; }
+}
+@media (prefers-reduced-motion: reduce) { #tour-panel { animation: none; } }
+/* In a small window: one column of what the tour needs, and the globe beside it. */
+@media (min-width: 600px) {
+  .small-tour :is(h1, #head .on-wide:not(:last-of-type), #kind, .legend .note) { display: none !important; }
+  .small-tour .scale { font-size: 11px; }
+  .small-tour #tour-panel { padding: 8px 12px; }
+  .small-tour #tour-credit { display: block; }
+  .small-tour #tour-buttons { margin-top: 8px; }
+  /* Both are in Options too, and with them the controls would reach over the column. */
+  .small-tour #bar .picks { display: none; }
+}

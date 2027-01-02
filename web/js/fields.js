@@ -33,6 +33,11 @@ export function slots(fields, days) {
   });
 }
 
+/** The fewest days that hold a time, of counts from few to many, or undefined where none does. */
+export function daysFor(fields, time, counts) {
+  return counts.find((days) => { const all = slots(fields, days); return all.length && time >= all[0].time - STEP / 2 && time <= all.at(-1).time + STEP / 2; });
+}
+
 const VERSION = 1;
 /** One of the published indexes, or what is wrong with it, in words. */
 export async function index(address) {

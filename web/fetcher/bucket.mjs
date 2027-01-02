@@ -1,29 +1,32 @@
-// The layout of the bucket, version 1: data/v1/index.json, data/v1/<layer>/index.json and data/v1/<layer>/<time>.f16z.
+// The layout of the bucket, version 1: data/v1/index.json, data/v1/<layer>/index.json, data/v1/<layer>/<time>.f16z and data/v1/<layer>/places.bin.
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { FIELD, HEADER, isValid, pack, shortest, stats } from "./core.mjs";
 import { LAYERS, nameOf, oldestFor, timeOf } from "./layers.mjs";
 import { AGENT } from "./nasa.mjs";
+import { merge, open as openPlaces, sample } from "./places.mjs";
 
 const ROOT = "data/v1", HOUR = 3_600_000;
-const indexOf = (name) => `${ROOT}/${name}/index.json`;
+const indexOf = (name) => `${ROOT}/${name}/index.json`, placesOf = (name) => `${ROOT}/${name}/places.bin`;
 const seconds = (time) => new Date(time).toISOString().replace(/\.\d+Z$/, "Z");
 
-/** A file of the bucket as JSON, or null if it is not there. Anything else that goes wrong is an error: a bucket that cannot be read is not an empty one. */
-async function readJSON(bucket, path) {
-  let text;
+/** A file of the bucket, or null if it is not there. Anything else that goes wrong is an error: a bucket that cannot be read is not an empty one. */
+export async function readBytes(bucket, path) {
   if (/^https?:\/\//.test(bucket)) {
     const reply = await fetch(`${bucket.replace(/\/*$/, "/")}${path}`, { headers: { "User-Agent": AGENT }, redirect: "error", signal: AbortSignal.timeout(30_000) });
     if (reply.status === 404) return null;
     if (reply.status !== 200) throw new Error(`The bucket answered ${reply.status} for ${path}`);
-    text = await reply.text();
-  } else {
-    try { text = await readFile(join(bucket, path), "utf8"); } catch (error) {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    }
+    return new Uint8Array(await reply.arrayBuffer());
   }
-  try { return JSON.parse(text); } catch { throw new Error(`${path} in the bucket is not JSON`); }
+  try { return await readFile(join(bucket, path)); } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+async function readJSON(bucket, path) {
+  const bytes = await readBytes(bucket, path);
+  if (!bytes) return null;
+  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error(`${path} in the bucket is not JSON`); }
 }
 
 /** What the program may build on. An index that it did not write itself, or that is damaged, stops the run before anything is asked. */
@@ -45,7 +48,7 @@ function check(name, index, now) {
 
 /** The bucket as its indexes have it, and what a run changes in it, written to a folder laid out the same way. */
 export class Bucket {
-  #layers = new Map();   // name: { fields: Map(time, entry), refused: Map(time, { count, again }), isChanged }
+  #layers = new Map();   // name: { fields: Map(time, entry), refused: Map(time, { count, again }), places, samples: Map(time, values), isChanged }
   #listed = [];
 
   /** bucket is an address or a folder that holds data/v1. Without one, or with isNew and no index there, it starts with nothing. */
@@ -62,9 +65,12 @@ export class Bucket {
       const index = bucket === undefined ? null : await readJSON(bucket, indexOf(name));
       if (!index && made.#listed.includes(name)) throw new Error(`The bucket lists ${name} and has no index for it`);
       if (index) check(name, index, now);
+      const places = index ? await readBytes(bucket, placesOf(name)) : null;
       made.#layers.set(name, {
         fields: new Map((index?.fields ?? []).map((field) => [timeOf(field.time, LAYERS[name]), field])),
         refused: new Map((index?.refused ?? []).map(({ time, count, again }) => [timeOf(time, LAYERS[name]), { count, again: Date.parse(again) }])),
+        places: places && openPlaces(places, `${placesOf(name)} in the bucket`),
+        samples: new Map(),
         isChanged: false,
       });
     }
@@ -81,7 +87,7 @@ export class Bucket {
     await writeFile(file, data, { flag: "wx" });
   }
 
-  /** Checks, packs and writes one exact field, and lists it. */
+  /** Checks, packs and writes one exact field, and lists it with its values at the cities. */
   async keep(name, time, field) {
     const layer = LAYERS[name], mine = this.#layers.get(name);
     if (mine.fields.has(time)) throw new Error(`${name} ${nameOf(time)} is there already`);
@@ -89,6 +95,7 @@ export class Bucket {
     const packed = pack(field), numbers = Object.entries(stats(layer, field)).map(([key, value]) => [key, shortest(value)]);
     await this.#write(`${ROOT}/${name}/${nameOf(time)}.f16z`, packed);
     mine.fields.set(time, { time: nameOf(time), bytes: packed.length, ...Object.fromEntries(numbers) });
+    mine.samples.set(time, sample(field));
     mine.refused.delete(time);
     mine.isChanged = true;
   }
@@ -100,7 +107,7 @@ export class Bucket {
     mine.isChanged = true;
   }
 
-  /** Writes the indexes that changed, the first one last, and the list of files to delete. The 30 days end at the newest field that is here. */
+  /** Writes the cities' values and the indexes that changed, the first one last, and the list of files to delete. The 30 days end at the newest field that is here. */
   async finish() {
     const gone = [], updated = seconds(this.now);
     for (const [name, mine] of this.#layers) {
@@ -112,6 +119,7 @@ export class Bucket {
       const refused = [...mine.refused].sort(([a], [b]) => a - b).map(([time, { count, again }]) => ({ time: nameOf(time), count, again: seconds(again) }));
       const words = [`"version": 1`, `"layer": ${JSON.stringify(name)}`, `"updated": "${updated}"`, `"level": ${LAYERS[name].level}`, `"fields": ${rows(fields)}`];
       if (refused.length) words.push(`"refused": ${rows(refused)}`);
+      if (mine.samples.size) await this.#write(placesOf(name), merge(mine.places, mine.samples, oldest));
       await this.#write(indexOf(name), `{\n  ${words.join(",\n  ")}\n}\n`);
     }
     const layers = [...this.#layers].filter(([, mine]) => mine.fields.size).map(([name]) => name);
