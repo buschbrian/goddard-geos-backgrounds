@@ -8,6 +8,8 @@ const FACE = 'Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif';
 export class Claims {
   #taken = [];
   clear() { this.#taken = []; }
+  /** What is taken so far, as { box, rank }. */
+  get taken() { return this.#taken.map(({ box, rank }) => ({ box, rank: RANKS[rank] })); }
   /** False if something of the same rank or a higher one is there. One of a lower rank gives way. */
   claim(box, rank, gap = 2) {
     const own = RANKS.indexOf(rank);
@@ -45,6 +47,11 @@ export class Marks {
   claim(box, rank) {
     if (!this.#page) for (const own of (this.#page = this.page())) this.#claims.claim(own, "page");
     return this.#claims.claim(box, rank);
+  }
+  /** What is taken so far, as { box, rank }, for names that fade as they come near it. */
+  get taken() {
+    if (!this.#page) for (const own of (this.#page = this.page())) this.#claims.claim(own, "page");
+    return this.#claims.taken;
   }
 
   #wipe() {

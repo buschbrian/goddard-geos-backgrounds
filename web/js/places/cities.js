@@ -1,15 +1,9 @@
 // The cities on the globe, as PlacesLayer.swift and Resources/cities.txt have them. Change them there first.
 // Their order is that of the columns of places.bin. New ones only go at the end of cities.txt, and none is taken away or moved.
-const RADIANS = Math.PI / 180;
-
-/** On a globe of radius 1: y is north, and z is where the equator meets Greenwich. */
-export function pointAt(latitude, longitude) {
-  const a = latitude * RADIANS, o = longitude * RADIANS;
-  return [Math.cos(a) * Math.sin(o), Math.sin(a), Math.cos(a) * Math.cos(o)];
-}
+import { point } from "../sight.js";
 
 /** A city to find your way by. At most one of a person's own is the home. */
-export const place = (name, latitude, longitude, isHome = false) => ({ name, latitude, longitude, isHome, point: pointAt(latitude, longitude), isSouth: latitude < 0 });
+export const place = (name, latitude, longitude, isHome = false) => ({ name, latitude, longitude, isHome, point: point(latitude, longitude), isSouth: latitude < 0 });
 /** The same city, home or not. */
 export const isSame = (a, b) => !!a && !!b && a.name === b.name && a.latitude === b.latitude && a.longitude === b.longitude;
 
@@ -42,13 +36,38 @@ export function readCities(text) {
 }
 
 const folded = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[.'’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-/** Cities of a list for what someone types, the nearest match first and then in the order of the list. Accents and punctuation do not matter. */
-export function search(text, cities, most = 8) {
-  const wanted = folded(text);
-  if (!wanted) return [];
-  const ranked = cities.flatMap((city) => {
-    const name = folded(city.name), rank = name === wanted ? 0 : name.startsWith(wanted) ? 1 : name.includes(` ${wanted}`) ? 2 : name.includes(wanted) ? 3 : 4;
-    return rank < 4 ? [{ city, rank }] : [];
+const searched = ({ name, where = "" }, others = []) => ({ names: [name, ...others].map(folded), all: folded(`${name} ${where}`) });
+
+/** What a name is looked up in, from the text of world.txt: { name, where, latitude, longitude }, the largest first. A city of the globe's own list
+ *  is there with the place that it has on the globe, because only for that one are the 30 days known. */
+export function readWorld(text, cities) {
+  const own = new Map(cities.map((city) => [city.name, city])), near = (a, b) => Math.hypot(a.latitude - b.latitude, a.longitude - b.longitude) < 0.3;
+  const world = text.split("\n").flatMap((line) => {
+    const [name, region, country, ...rest] = line.split("\t"), [latitude, longitude] = rest.map(Number), city = own.get(name);
+    if (rest.length < 2 || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return [];
+    const one = { name, where: [region !== name && region, country].filter(Boolean).join(", "), latitude, longitude };
+    if (city && near(city, one)) {
+      own.delete(name);
+      Object.assign(one, { latitude: city.latitude, longitude: city.longitude });
+    }
+    return [{ ...one, ...searched({ name, where: `${region} ${country}` }, rest[2]?.split("|")) }];
   });
-  return ranked.sort((a, b) => a.rank - b.rank).slice(0, most).map(({ city }) => city);
+  return [...world, ...listed([...own.values()])];
+}
+/** The globe's own list for the same, where the other cannot be had. */
+export const listed = (cities) => cities.map(({ name, latitude, longitude }) => ({ name, where: "", latitude, longitude, ...searched({ name }) }));
+
+/** Cities for what someone types, the nearest match first and then in the order of the list. Accents and punctuation do not matter, and a region or
+ *  country may follow the name. */
+export function search(text, world, most = 8) {
+  const wanted = folded(text), found = [[], [], [], [], [], []];
+  if (!wanted) return [];
+  const words = wanted.split(" ");
+  for (const one of world) {
+    const has = (test) => one.names.some(test);
+    const rank = has((name) => name === wanted) ? 0 : one.all.startsWith(`${wanted} `) || (words.length > 1 && one.all.startsWith(wanted)) ? 1 : has((name) => name.startsWith(wanted)) ? 2
+      : has((name) => name.includes(` ${wanted}`)) ? 3 : words.length > 1 && has((name) => wanted.startsWith(`${name} `)) && words.every((word) => ` ${one.all}`.includes(` ${word}`)) ? 4 : has((name) => name.includes(wanted)) ? 5 : 6;
+    found[rank]?.push(one);
+  }
+  return found.flat().slice(0, most);
 }

@@ -2,14 +2,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { heightOf } from "../camera.js";
+import { LATITUDE, WHOLE, around, heightOf } from "../camera.js";
 import { LAYERS } from "../layers.js";
 import { cellOf, half, indexOf } from "./cell.js";
-import { DENSITIES, FIRST, isCrowded, place, readCities, search } from "./cities.js";
+import { DENSITIES, FIRST, isCrowded, listed, place, readCities, readWorld, search } from "./cities.js";
+import { CLOSEST, Flight } from "./flight.js";
 import { hourOf, read, sumOf, valuesAt, write } from "./file.js";
 import { adding, changingHome, coordinates, here, keepOwn, note, position, readOwn, showing } from "./home.js";
 import { KINDS, Names, gap } from "./names.js";
-import { MENU, ask, confirm, entry, named, nothing, remove } from "./words.js";
+import { HomeValues } from "./values.js";
+import { MENU, NO_FILE, NO_LINE, VALUE, ask, confirm, entry, named, nothing, remove } from "./words.js";
 
 const source = (file) => readFileSync(new URL(`../../../Sources/SeaSaltBackground/${file}`, import.meta.url), "utf8");
 const CITIES = readCities(readFileSync(new URL("../../resources/cities.txt", import.meta.url), "utf8")), ALL = CITIES.most, RADIANS = Math.PI / 180;
@@ -22,7 +24,7 @@ const measure = (text, kind) => Math.ceil(text.length * KINDS[kind].size * 0.52)
 /** As Sight in EventsLayer.swift, with the camera at any distance. */
 function look({ x, y, radius }, longitude, latitude, distance = 6) {
   const o = longitude * RADIANS, a = latitude * RADIANS;
-  return { x, y, radius, distance, latitude, see: ([px, py, pz]) => {
+  return { x, y, radius, distance, latitude, see: ({ x: px, y: py, z: pz }) => {
     const east = px * Math.cos(o) - pz * Math.sin(o), out = pz * Math.cos(o) + px * Math.sin(o);
     const north = py * Math.cos(a) - out * Math.sin(a), z = out * Math.cos(a) + py * Math.sin(a), k = (radius * Math.sqrt(distance ** 2 - 1)) / (distance - z), edge = 1 / distance;
     return z > edge ? { x: x + east * k, y: y - north * k, facing: (z - edge) / (1 - edge) } : null;
@@ -183,14 +185,117 @@ test("closer in, names keep to the screen and there is always one's own", () => 
 });
 
 test("a city is found by what someone types, and nothing else is", () => {
-  const found = (text) => search(text, ALL).map((c) => c.name);
-  assert.equal(found("reykjavik")[0], "Reykjavík");
-  for (const text of [" WASHINGTON dc", "Washington, D.C.", "washington"]) assert.deepEqual(found(text), ["Washington, D.C."]);
-  assert.equal(found("lake")[0], "Salt Lake City");
-  assert.equal(found("london")[0], "London");
-  assert.ok(found("san").length === 8 && found("san").every((name) => /san/i.test(name)));
-  for (const text of ["", "  ", "...", "Zzyzx", "40.69, -111.88"]) assert.deepEqual(found(text), []);
-  assert.ok(ALL.every((city) => found(city.name)[0] === city.name), "each is the first for its own name");
+  const world = readWorld(readFileSync(new URL("./world.txt", import.meta.url), "utf8"), ALL), found = (text) => search(text, world), first = (text) => { const [one] = found(text); return one && `${one.name} | ${one.where}`; };
+  for (const [text, expected] of [["new york", "New York | United States of America"], ["reykjavik", "Reykjavík | Suðurnes, Iceland"], [" WASHINGTON dc", "Washington, D.C. | District of Columbia, United States of America"], ["paris", "Paris | Île-de-France, France"],
+    ["London, Ontario", "London | Ontario, Canada"], ["portland maine", "Portland | Maine, United States of America"], ["Portland, Oregon", "Portland | Oregon, United States of America"], ["bombay", "Mumbai | Maharashtra, India"], ["denv", "Denver | Colorado, United States of America"]])
+    assert.equal(first(text), expected, text);
+  assert.ok(found("san").length === 8);
+  for (const text of ["", "  ", "...", "Zzyzx", "40.69, -111.88", "Paris, Zzyzx", "Paris, Texas"]) assert.deepEqual(found(text), [], text);
+  // Every city of the globe is there, at the place that it has there, and so with its 30 days.
+  const there = new Set(world.map((one) => `${one.name} ${one.latitude} ${one.longitude}`));
+  assert.ok(ALL.every((city) => there.has(`${city.name} ${city.latitude} ${city.longitude}`)));
+  assert.ok(world.length >= 7342 && world.length < 7342 + 20, `${world.length}`);
+  assert.ok(world.every((one) => Math.abs(one.latitude) <= 90 && Math.abs(one.longitude) <= 180 && one.name));
+  // Without the file the globe's own list does.
+  assert.deepEqual([search("lake", listed(ALL))[0].name, search("new york", listed(ALL))], ["Salt Lake City", []]);
+});
+
+/** A flight from the globe that turns once in 240 seconds, 120 frames a second, and the view in each. */
+function watch(city, turned = 100, { isCut = false, from = { east: 0, latitude: LATITUDE, height: WHOLE } } = {}) {
+  const flight = new Flight(city, { from, usual: LATITUDE, isCut }), all = [];
+  let time = 0;
+  return { flight, all, run(seconds) { for (let i = 0; i < Math.round(seconds * 120) && !flight.isOver; ++i) { time += 1 / 120; all.push(flight.advance(1 / 120, turned - time * 1.5)); } return all.at(-1); }, get turned() { return turned - time * 1.5; } };
+}
+/** The largest change of speed between two frames, in degrees a second and as a part of the height. */
+function jolt(all) {
+  const worst = (value, gap = (a, b) => a - b) => Math.max(...all.slice(2).map((_, i) => Math.abs(gap(value(all[i + 2]), value(all[i + 1])) - gap(value(all[i + 1]), value(all[i]))) * 120));
+  return { longitude: worst((v) => v.longitude, (a, b) => around(a - b)), latitude: worst((v) => v.latitude), closer: worst((v) => Math.log(v.height)) };
+}
+test("a visit is smooth, takes the short way, stays 20 seconds and ends where the globe would be", () => {
+  const suva = place("Suva", -18.13, 178.44);
+  for (const turned of [-150, 20, 100, 178]) for (const city of [MILLCREEK, suva]) {
+    const w = watch(city, turned), there = w.run(4.1);
+    assert.ok(Math.abs(around(there.longitude - city.longitude)) < 1e-6 && there.latitude === city.latitude && there.height === CLOSEST);
+    const way = w.all.slice(1).reduce((sum, view, i) => sum + around(view.longitude - w.all[i].longitude), 0);
+    assert.ok(Math.abs(way) < 190, `the short way: ${way}`);
+    const still = w.run(19.5);
+    assert.ok(Math.abs(around(still.longitude - city.longitude)) < 1e-6 && !w.flight.isReturning && w.flight.visit.showsPlace, "it stays");
+    const last = w.run(5);
+    assert.ok(w.flight.isOver && Math.abs(around(last.longitude - w.turned)) < 1e-6 && last.latitude === LATITUDE && last.height === WHOLE);
+    const most = jolt(w.all);
+    assert.ok(most.longitude < 2 && most.latitude < 1 && most.closer < 0.03, JSON.stringify(most));
+  }
+});
+test("a visit turns around smoothly at any time, and one from close in comes back to the whole globe", () => {
+  for (const seconds of [0.02, 0.7, 1.6, 2.4, 3.8, 9]) {
+    const w = watch(MILLCREEK);
+    w.run(seconds);
+    w.flight.turnAround();
+    w.run(0.9);
+    w.flight.turnAround();
+    assert.equal(w.run(5.5).height, CLOSEST);
+    w.flight.turnAround();
+    assert.equal(w.run(4.5).height, WHOLE);
+    const most = jolt(w.all);
+    assert.ok(most.longitude < 5 && most.latitude < 2 && most.closer < 0.1, `${seconds}: ${JSON.stringify(most)}`);
+  }
+  const w = watch(MILLCREEK, 100, { from: { east: 30, latitude: 50, height: 0.5 } });
+  assert.ok(Math.abs(w.run(0.05).height - 0.5) < 0.01);
+  assert.deepEqual([w.run(30).height, w.all.at(-1).latitude, w.flight.isOver], [WHOLE, LATITUDE, true]);
+});
+test("with Reduce Motion the globe is never seen on the way", () => {
+  const w = watch(MILLCREEK, 100, { isCut: true });
+  w.run(23);
+  assert.ok(w.flight.isOver && w.all.some((view) => view.height === CLOSEST && view.opacity === 1));
+  w.all.slice(1).forEach((view, i) => {
+    const before = w.all[i];
+    assert.ok([WHOLE, CLOSEST].includes(view.height) && Math.abs(view.opacity - before.opacity) < 0.05);
+    if (view.height !== before.height) assert.ok(view.opacity < 0.01 || before.opacity < 0.01);
+  });
+});
+
+test("the home's values come from the file where it is a listed city's cell, and else from the fields on screen", async () => {
+  const time = Date.UTC(2026, 11, 15, 13, 30), index = { fields: ["20261215_1030", "20261215_1330"].map((time) => ({ time })) }, settled = () => new Promise((done) => setTimeout(done));
+  const file = write(ALL, [[hourOf(time - 3 * 3_600_000), Uint16Array.from(ALL, () => 0x3800)]]), slots = [{ time, state: "here" }, { time: time + 1, state: "waiting" }];
+  let changes = 0, bytes = file, asked = [], answer = [0.25];
+  const values = new HomeValues({ load: async () => bytes, onChange: () => ++changes }), reel = { values: async (i, cells) => { asked.push([i, ...cells]); return answer; } };
+  await values.match(place("A", 40.8, -111.95, true), "salt", index, ALL);
+  assert.deepEqual(values.series, { name: "A", layer: "salt", fields: [{ time: "20261215_1030", value: 0.5 }, { time: "20261215_1330", value: null }], words: "" });
+  assert.deepEqual([values.at(time - 3 * 3_600_000), values.at(time), changes], [0.5, null, 1]);
+  values.follow(reel, slots, 0);
+  values.follow(reel, slots, 0);
+  await settled();
+  assert.deepEqual([values.at(time), asked], [0.25, [[0, indexOf(MILLCREEK)]].map(([i]) => [i, indexOf({ latitude: 40.8, longitude: -111.95 })])]);
+  // Nowhere near a listed city there is no line, but there is the value on screen.
+  await values.match(place("B", -50, -130, true), "salt", index, ALL);
+  assert.deepEqual([values.series.fields, values.series.words, values.at(time)], [null, NO_LINE, null]);
+  // A field that leaves before it is read is asked for again.
+  answer = null;
+  values.follow(reel, slots, 0);
+  await settled();
+  answer = [NaN];
+  values.follow(reel, slots, 0);
+  await settled();
+  assert.deepEqual([values.at(time), asked.length], [null, 3]);
+  // A file that is missing or damaged leaves the rest working, and an answer for an earlier home is not taken.
+  for (bytes of [null, new Uint8Array(3)]) { await values.match(MILLCREEK, "salt", index, ALL); assert.deepEqual([values.series.fields, values.series.words], [null, NO_FILE]); }
+  bytes = file;
+  const late = values.match(MILLCREEK, "salt", index, ALL);
+  await values.match(null, "salt", index, ALL);
+  await late;
+  assert.equal(values.series, null);
+});
+
+test("no name is in a box that the page keeps, and names take their time when one opens", () => {
+  for (const density of ["standard", "most"]) {
+    const places = names(density), at = look(DISCS[1], 20, 30), all = places.update(at, { at: 0 }), pane = { x: 720, y: 200, width: 300, height: 500 };
+    assert.ok(all.some((one) => gap(one.box, pane) < 0));
+    const [, first] = [1, 2].map((i) => places.update(at, { at: i / 60, blocks: [pane] }));
+    assert.ok(places.isFading && first.some((one) => gap(one.box, pane) < 0 && one.opacity > 0.8 && one.opacity < 1), density);
+    let last;
+    for (let i = 3; i < 100; ++i) last = places.update(at, { at: i / 60, blocks: [pane] });
+    assert.ok(!places.isFading && last.length > 2 && last.every((one) => gap(one.box, pane) >= 0), density);
+  }
 });
 
 test("coordinates as people write them", () => {
@@ -208,12 +313,12 @@ test("coordinates as people write them", () => {
 test("your own cities are kept, with one home at most", () => {
   const murray = place("Murray", 40.67, -111.89), own = adding(MILLCREEK, [murray, place("Old", 0, 0, true)]);
   assert.deepEqual(own.map((c) => [c.name, c.isHome]), [["Murray", false], ["Old", false], ["Millcreek", true]]);
-  assert.deepEqual(readOwn(keepOwn(own)), own);
+  assert.deepEqual(readOwn(JSON.parse(JSON.stringify(keepOwn(own)))), own);
   assert.deepEqual(adding(place("Millcreek", 1, 2), own).map((c) => [c.name, c.latitude, c.isHome]), [["Murray", 40.67, false], ["Old", 0, false], ["Millcreek", 1, true]]);
   assert.deepEqual(changingHome(0, own).map((c) => c.isHome), [true, false, false]);
   assert.deepEqual(changingHome(2, own).map((c) => c.isHome), [false, false, false]);
-  for (const text of [null, undefined, "", "{", "{}", "[null, 3]", '[{"name":"","latitude":1,"longitude":1}]', '[{"name":"A","latitude":91,"longitude":1}]', '[{"name":"A","latitude":"1","longitude":1}]']) assert.deepEqual(readOwn(text), []);
-  assert.deepEqual(readOwn('[{"name":"A","latitude":1,"longitude":1,"home":true},{"name":"B","latitude":1,"longitude":1,"home":true}]').map((c) => c.isHome), [true, false]);
+  for (const saved of [null, undefined, "", {}, [null, 3], [{ name: "", latitude: 1, longitude: 1 }], [{ name: "A", latitude: 91, longitude: 1 }], [{ name: "A", latitude: "1", longitude: 1 }]]) assert.deepEqual(readOwn(saved), []);
+  assert.deepEqual(readOwn([{ name: "A", latitude: 1, longitude: 1, home: true }, { name: "B", latitude: 1, longitude: 1, home: true }]).map((c) => c.isHome), [true, false]);
   const views = TILTS.map((latitude) => ({ latitude })), south = views[3];
   assert.deepEqual([showing(40.69, south, views), showing(40.69, views[1], views), showing(-33.9, south, views)], [views[1], views[1], south]);
 });
@@ -248,6 +353,7 @@ test("the words are the app's", () => {
   const menu = source("Menu.swift"), dialog = source("Cities.swift"), all = menu + source("Arrangement.swift");
   const { charts, ...rest } = MENU;
   for (const words of [...Object.values(rest), ...Object.values(charts)]) assert.ok(all.includes(`"${words}"`), words);
+  assert.ok(source("About.swift").includes(VALUE));
   const long = place("Wolverhampton Mammoth Meadows", 1, 1, true);
   assert.deepEqual([entry(long), remove(long), entry(ALL[1])], ["Wolverhampton Mammoth M… (Home)", "Remove Wolverhampton Mammoth M…", "London"]);
   const count = ALL.length, [south, north] = [{ name: "From the South" }, { name: "From the North" }];
