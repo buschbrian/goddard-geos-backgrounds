@@ -13,7 +13,7 @@ You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 2
     ./make-app.sh
     open "build/Goddard GEOS Backgrounds.app"
 
-The first run downloads about 800 MB from NASA's public server, which takes about five minutes. The globe appears right away and the data follows as fields arrive. After that it keeps itself current, as described [below](#how-it-stays-current). No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
+The first run downloads about 800 MB from NASA's public server, at most four requests at a time. It took about five minutes at ten at a time, and has not been timed at four. The globe appears right away and the data follows as fields arrive. After that it keeps itself current, as described [below](#how-it-stays-current). No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 

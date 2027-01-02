@@ -153,8 +153,8 @@ Task<QByteArray> NASAFeed::ask(QString address, int timeout, qint64 largest) con
         if (e.kind != FeedError::Missing || address.contains(u".dods?")) pace->failed();
         error = std::current_exception();
     } catch (const NetworkError &e) {
-        // Without a network the server was not asked.
-        if (e.kind == NetworkError::NoAnswer) pace->failed();
+        // Without a network the server was not asked. A failed secure greeting counts: a server that refuses an address answers so.
+        if (e.kind == NetworkError::NoAnswer || e.kind == NetworkError::Insecure) pace->failed();
         error = std::current_exception();
     }
     std::rethrow_exception(error);

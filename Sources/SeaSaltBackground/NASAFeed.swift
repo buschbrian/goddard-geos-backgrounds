@@ -56,7 +56,7 @@ struct NASAFeed {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/\(species.collection)/\(species.collection).\(run.name)"
     }
 
-    /// Requests to one server at once, whatever number of layers wait for it. It was ten until January 1, 2027, when NASA's stopped answering after a burst.
+    /// Requests to one server at once, whatever number of layers wait for it. It was ten until January 1, 2027.
     static let atOnce = 4
     /// A field made of pictures asks for six.
     static func atOnce(_ species: Species) -> Int { species.isModel ? atOnce : 1 }
@@ -212,6 +212,8 @@ struct ServerReply: Sendable {
     var retryAfter: String?
     /// NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
     var isAnswer: Bool { status == 200 || status == 404 }
+    /// The server's own word that it wants fewer requests.
+    var isBusy: Bool { status == 429 || status == 503 }
 }
 
 /// Shares each server out among all layers, and leaves it alone for a while when it fails or asks for that. It never asks twice by itself.
@@ -242,34 +244,34 @@ actor HostPace {
         try check(host)
         do {
             let reply = try await fetch(address)
-            if !reply.isAnswer { failed(host, asks: Self.wait(reply)) } else {
+            if !reply.isAnswer { failed(host, asks: Self.wait(reply), isBusy: reply.isBusy) } else {
                 // One answer, as of a list whose fields then fail, does not make the next rest short again.
                 if hosts[host]!.failures == 0 { hosts[host]!.rests = 0 }
                 hosts[host]!.failures = 0
             }
             return reply
         } catch {
-            // Not a Mac without a network, or one that wants a sign-in.
-            if let code = (error as? URLError)?.code, [.timedOut, .cannotConnectToHost, .networkConnectionLost, .badServerResponse].contains(code) { failed(host) }
+            // Not a Mac without a network. A reset at the secure greeting counts: a server that refuses an address answers so.
+            if let code = (error as? URLError)?.code, [.timedOut, .cannotConnectToHost, .networkConnectionLost, .badServerResponse, .secureConnectionFailed].contains(code) { failed(host) }
             throw error
         }
     }
 
     private func check(_ host: String) throws { if let until = hosts[host]?.until, until > now() { throw Self.resting } }
 
-    private func failed(_ host: String, asks: Double? = nil) {
+    private func failed(_ host: String, asks: Double? = nil, isBusy: Bool = false) {
         let now = now()
         hosts[host]!.failures += 1
         if let asks { hosts[host]!.until = max(hosts[host]!.until, now + min(asks, Self.longestAsked)) }
-        // Those already under way when the rest began do not make it longer.
-        guard hosts[host]!.failures >= Self.patience, hosts[host]!.until <= now else { return }
+        // Those already under way when the rest began do not make it longer. A busy server is left alone at once.
+        guard isBusy || hosts[host]!.failures >= Self.patience, hosts[host]!.until <= now else { return }
         hosts[host]!.until = now + min(Self.rest * Double(1 << min(hosts[host]!.rests, 10)), Self.longestRest)
         hosts[host]!.rests += 1
     }
 
     /// A number of seconds or a date, with a reply that says the server is busy.
     private static func wait(_ reply: ServerReply) -> Double? {
-        guard reply.status == 429 || reply.status == 503, let words = reply.retryAfter,
+        guard reply.isBusy, let words = reply.retryAfter,
               let seconds = Double(words) ?? headerFormat.date(from: words)?.timeIntervalSinceNow, seconds.isFinite, seconds > 0 else { return nil }
         return seconds
     }

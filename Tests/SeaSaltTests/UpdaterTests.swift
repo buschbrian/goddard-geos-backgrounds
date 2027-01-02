@@ -636,7 +636,12 @@ private final class Clock: Sendable {
     #expect(await ask(.success(ServerReply(status: 404))), "a page that is not there is an answer")
     for _ in 0..<2 { #expect(await ask(bad)) }
     // No network here says nothing about the server.
-    for code in [URLError.Code.notConnectedToInternet, .secureConnectionFailed, .cancelled] { #expect(await ask(.failure(URLError(code)))) }
+    for code in [URLError.Code.notConnectedToInternet, .cancelled] { #expect(await ask(.failure(URLError(code)))) }
+    #expect(await ask(good))
+    // A server that resets the secure greeting is failing, as one that gives no answer is.
+    for _ in 0..<HostPace.patience { #expect(await ask(.failure(URLError(.secureConnectionFailed)))) }
+    #expect(await !ask(good))
+    clock.pass(HostPace.longestRest)
     #expect(await ask(good))
     // A busy server says how long, in seconds or as a date, within reason.
     let date = ModelStep.format("EEE, d MMM yyyy HH:mm:ss 'GMT'").string(from: .now.addingTimeInterval(300))
@@ -647,11 +652,14 @@ private final class Clock: Sendable {
         clock.pass(5)
         #expect(await ask(good), "\(words)")
     }
-    // Words that are no time, and another error with a time, count as any failure does.
+    // A busy server that names no time is still left alone at once, for the ordinary rest.
     for (status, words) in [(429, "soon"), (503, "0"), (503, "nan")] {
         #expect(await ask(.success(ServerReply(status: status, retryAfter: words))))
+        #expect(await !ask(good), "\(words)")
+        clock.pass(HostPace.longestRest)
         #expect(await ask(good), "\(words)")
     }
+    // Another error with a time counts as any failure does.
     #expect(await ask(.success(ServerReply(status: 500, retryAfter: "120"))))
     #expect(await ask(good))
 }
