@@ -108,7 +108,7 @@ float salt_picture_rate(uint8_t red, uint8_t green, uint8_t blue) {
 
 SaltPictureResult salt_picture_add(const uint8_t *rgba, size_t columns, size_t rows, size_t bytesPerRow, float *sum) {
     // Pixels to a cell, each way. The cells' middles are on the edges of the map, so the first column's cell is half at each end of a row.
-    const double across = double(columns) / SALT_COLUMNS, down = double(rows) / (SALT_ROWS - 1);
+    const double across = double(columns) / double(SALT_COLUMNS), down = double(rows) / (SALT_ROWS - 1);
     std::vector<double> line(SALT_COLUMNS);
     std::vector<float> values(columns);
     size_t colored = 0;

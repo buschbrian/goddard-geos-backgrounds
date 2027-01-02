@@ -460,7 +460,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .events: .init(store: events, draw: { [unowned self] on in wallpapers.forEach { $0.setEvents(on ? events.events : nil) } },
                             isEmpty: { [unowned self] in !events.has(engine.layers, in: engine.window, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay) })
         case .satellites: .init(store: satellites, draw: { [unowned self] on in
-            wallpapers.forEach { $0.setSatellites(on ? satellites.tracks : nil, hasAnswer: satellites.hasAnswer) }
+            wallpapers.forEach { $0.setSatellites(on ? satellites.tracks : nil, hasAnswer: satellites.hasAnswer, isUnanswered: satellites.isUnanswered) }
         }, isEmpty: { [unowned self] in satellites.hasAnswer && !satellites.has(at: .now) })
         }
     }

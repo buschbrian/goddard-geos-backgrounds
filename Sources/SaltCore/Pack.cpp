@@ -29,7 +29,7 @@ size_t salt_pack(const uint16_t *field, uint8_t *out, size_t capacity) {
     if (capacity <= SALT_PACKED_HEADER) return 0;
     std::vector<uint8_t> planes(raw);
     for (size_t row = 0; row < SALT_ROWS; ++row) {
-        const uint16_t *now = field + row * SALT_COLUMNS, *north = now - SALT_COLUMNS;
+        const uint16_t *now = field + row * SALT_COLUMNS, *north = row ? now - SALT_COLUMNS : nullptr;
         uint8_t *low = planes.data() + row * SALT_COLUMNS, *high = low + cells;
         uint16_t west = 0;
         for (size_t i = 0; i < SALT_COLUMNS; ++i) {
@@ -74,7 +74,7 @@ bool salt_unpack(const uint8_t *bytes, size_t length, uint16_t *out) {
     for (size_t row = 0; row < SALT_ROWS; ++row) {
         const uint8_t *low = planes.data() + row * SALT_COLUMNS, *high = low + cells;
         uint16_t *now = out + row * SALT_COLUMNS;
-        const uint16_t *north = now - SALT_COLUMNS;
+        const uint16_t *north = row ? now - SALT_COLUMNS : nullptr;
         for (size_t i = 0; i < SALT_COLUMNS; ++i) now[i] = unfold(uint16_t(low[i] | high[i] << 8));
         uint16_t step = 0;
         for (size_t i = 0; i < SALT_COLUMNS; ++i) now[i] = step = uint16_t(step + now[i]);

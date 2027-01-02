@@ -105,6 +105,12 @@ struct SatelliteTrack: Equatable, Sendable, Codable {
         longest = 1.5 * (zip(times.dropFirst(), times).map { $0 - $1 }.min() ?? 0)
     }
 
+    /// What a track read from disk must be: two points or more, in order, each above the ground and no farther out than those read.
+    var isSound: Bool {
+        times.count > 1 && places.count == times.count && times.allSatisfy(\.isFinite) && zip(times, times.dropFirst()).allSatisfy(<)
+            && places.allSatisfy { (1...61).contains(($0 * $0).sum().squareRoot()) }
+    }
+
     /// On the arc between the two points around that time, at a height between theirs. Nil outside the points, and in a gap.
     func place(at time: Double) -> SIMD3<Double>? {
         guard let first = times.first, let last = times.last, first <= time, time <= last else { return nil }
@@ -138,7 +144,7 @@ enum SatelliteFeed {
     /// Of the center's points, mostly one a minute: one in so many, and how many satellites to a request.
     /// At 2 minutes the arc between the points of a low orbit is within 3 km of the points left out.
     private static let low = (every: 2, count: 10), high = (every: 4, count: 12)
-    static let largest = 20_000_000
+    static let largest = 20_000_000, largestList = 2_000_000
     private static let base = "https://sscweb.gsfc.nasa.gov/WS/sscr/2/"
 
     static func batches(_ ends: [String: Date], now: Date) -> [Batch] {
@@ -166,12 +172,20 @@ enum SatelliteFeed {
     static func fetch(_ address: String, now: Date, session: URLSession = NASAFeed.session) async throws -> Data {
         var request = URLRequest(url: URL(string: address)!, timeoutInterval: 60)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request), http = response as? HTTPURLResponse
+        let (bytes, response) = try await session.bytes(for: request), http = response as? HTTPURLResponse
+        defer { bytes.task.cancel() }
         if http?.statusCode == 429 || http?.statusCode == 503, let wait = http?.value(forHTTPHeaderField: "Retry-After") {
             // A number of seconds or a date. A mistake there must not end the layer for good.
             if let seconds = Double(wait) ?? headerFormat.date(from: wait)?.timeIntervalSince(now), seconds.isFinite { throw Busy(seconds: min(max(seconds, 60), 7 * 86_400)) }
         }
         guard http?.statusCode == 200 else { throw FeedError.badReply("The satellite server returned an error") }
+        let most = address == listAddress ? largestList : largest
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            // Stopped as it arrives, so that a reply without end is not held.
+            if data.count > most { throw FeedError.badReply("The satellite server's reply is too long") }
+        }
         return data
     }
 
@@ -189,13 +203,13 @@ enum SatelliteFeed {
         return out
     }
 
-    /// Satellites and points that cannot be right are left out. A reply with none at all is refused.
-    static func decode(_ data: Data) throws -> [SatelliteTrack] {
+    /// Satellites that were not asked for, and satellites and points that cannot be right, are left out. A reply with none at all is refused.
+    static func decode(_ data: Data, of asked: [String]? = nil) throws -> [SatelliteTrack] {
         guard data.count <= largest, let root = try? JSONSerialization.jsonObject(with: data), let reply = plain(root) as? [String: Any],
               let result = plain(reply["Result"]) as? [String: Any], let list = plain(result["Data"]) as? [Any] else { throw FeedError.badReply("The satellites could not be read") }
         var seen: Set<String> = []
         let tracks = list.compactMap { entry -> SatelliteTrack? in
-            guard let one = plain(entry) as? [String: Any], let id = one["Id"] as? String, let satellite = Satellite.all.first(where: { $0.id == id }), !seen.contains(id),
+            guard let one = plain(entry) as? [String: Any], let id = one["Id"] as? String, let satellite = Satellite.all.first(where: { $0.id == id }), !seen.contains(id), asked?.contains(id) != false,
                   let times = plain(one["Time"]) as? [Any], let systems = plain(one["Coordinates"]) as? [Any],
                   let at = systems.lazy.compactMap({ plain($0) as? [String: Any] }).first(where: { $0["CoordinateSystem"] as? String == "GEO" }),
                   let x = plain(at["X"]) as? [Double], let y = plain(at["Y"]) as? [Double], let z = plain(at["Z"]) as? [Double],
@@ -242,8 +256,8 @@ final class SatelliteStore: OverlayStore {
     private let file: URL
     private let fetch: @Sendable (String, Date) async throws -> Data
     private var task: Task<Void, Never>?
-    /// Set when the center asks for fewer requests.
-    private var quietUntil: Date?
+    /// No request before this, whatever the switch does and whatever positions there are.
+    private var notBefore: Date?
     private var kept = Kept() {
         didSet { if kept.tracks != oldValue.tracks { onChange() } }
     }
@@ -253,6 +267,10 @@ final class SatelliteStore: OverlayStore {
         didSet { if hasAnswer != oldValue { onChange() } }
     }
     var onChange: () -> Void = {}
+    /// Whether the last request failed with nothing back from the center.
+    private(set) var isUnanswered = false {
+        didSet { if isUnanswered != oldValue { onChange() } }
+    }
 
     /// Fetch is given an address and the time.
     init(file: URL? = nil, fetch: @escaping @Sendable (String, Date) async throws -> Data = { try await SatelliteFeed.fetch($0, now: $1) }) {
@@ -278,7 +296,8 @@ final class SatelliteStore: OverlayStore {
     func load() async {
         guard tracks.isEmpty else { return }
         let file = file
-        if let old = await Task.detached(operation: { try? PropertyListDecoder().decode(Kept.self, from: Data(contentsOf: file)) }).value, !Task.isCancelled { kept = old }
+        if let old = await Task.detached(operation: { try? PropertyListDecoder().decode(Kept.self, from: Data(contentsOf: file)) }).value, !Task.isCancelled,
+           old.tracks.allSatisfy(\.isSound), Set(old.tracks.map(\.id)).count == old.tracks.count { kept = old }
     }
 
     func has(at now: Date) -> Bool { tracks.contains { $0.place(at: now.timeIntervalSince1970) != nil } }
@@ -293,9 +312,11 @@ final class SatelliteStore: OverlayStore {
     func refresh(now: Date = .now) async -> Double {
         let fresh = freshFor(now)
         if fresh > 0 { return fresh }
-        if let quietUntil, now < quietUntil { return quietUntil.timeIntervalSince(now) }
-        let fetch = fetch, until = now + Self.spare
-        // Those that a try before this one already brought.
+        if let notBefore, now < notBefore { return notBefore.timeIntervalSince(now) }
+        // A request that the switch cuts off counts as one.
+        notBefore = now + Self.retryEmpty
+        let fetch = fetch, until = now + (SatelliteFeed.after - Self.spare)
+        // Those that a try before this one already brought, and that last past the next check.
         let here = Set(tracks.filter { $0.times.last! > until.timeIntervalSince1970 && $0.place(at: now.timeIntervalSince1970) != nil }.map(\.id))
         let work = Task.detached { () -> (new: [SatelliteTrack], problem: Error?) in
             var new: [SatelliteTrack] = []
@@ -303,7 +324,7 @@ final class SatelliteStore: OverlayStore {
                 let ends = try SatelliteFeed.ends(await fetch(SatelliteFeed.listAddress, now), now: now).filter { !here.contains($0.key) }
                 for batch in SatelliteFeed.batches(ends, now: now) {
                     try Task.checkCancellation()
-                    new += try SatelliteFeed.decode(await fetch(SatelliteFeed.address(batch, now: now), now)).filter { $0.place(at: now.timeIntervalSince1970) != nil }
+                    new += try SatelliteFeed.decode(await fetch(SatelliteFeed.address(batch, now: now), now), of: batch.ids).filter { $0.place(at: now.timeIntervalSince1970) != nil }
                 }
                 return (new, nil)
             } catch { return (new, error) }
@@ -315,15 +336,20 @@ final class SatelliteStore: OverlayStore {
         // Those that are over go, so that one the center drops does not stay in the file.
         next.tracks = tracks.filter { !ids.contains($0.id) && $0.times.last! > now.timeIntervalSince1970 } + new
         var wait = Self.retry
-        if problem == nil, next.tracks.contains(where: { $0.place(at: now.timeIntervalSince1970) != nil }) { wait = SatelliteFeed.after - Self.spare }
-        if let busy = problem as? SatelliteFeed.Busy {
-            quietUntil = now + busy.seconds
-            wait = busy.seconds
+        if problem == nil, next.tracks.contains(where: { $0.place(at: now.timeIntervalSince1970) != nil }) {
+            wait = SatelliteFeed.after - Self.spare
+            // One that the center left out and that runs out before then brings one check an hour ahead of its end.
+            let left = next.tracks.filter { !ids.contains($0.id) }.map { $0.times.last! - now.timeIntervalSince1970 }.filter { $0 > Self.retry && $0 < wait }.min()
+            if let left { wait = max(left - Self.retry, Self.retry) }
         }
+        if let busy = problem as? SatelliteFeed.Busy { wait = busy.seconds }
         next.due = now + wait
         kept = next
+        isUnanswered = problem.map { !($0 is FeedError || $0 is SatelliteFeed.Busy) } ?? false
         hasAnswer = true
         let isEmpty = !has(at: now)
+        let pause = isEmpty && !(problem is SatelliteFeed.Busy) ? Self.retryEmpty : wait
+        notBefore = now + pause
         if !new.isEmpty || problem == nil {
             let file = file
             await Task.detached {
@@ -332,6 +358,6 @@ final class SatelliteStore: OverlayStore {
                 try? coder.encode(next).write(to: file, options: .atomic)
             }.value
         }
-        return isEmpty && !(problem is SatelliteFeed.Busy) ? Self.retryEmpty : wait
+        return pause
     }
 }
