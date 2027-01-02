@@ -837,16 +837,14 @@ private let kinds = [CGSize(width: 1512, height: 982), CGSize(width: 1080, heigh
                         let panels = Panel.allCases.filter { $0 != .details }, hidden = Set(panels.indices.filter { bits & (1 << $0) != 0 }.map { panels[$0] })
                         let all = screen(engine, layouts(size, Arrangement(hidden: hidden))[0].layout, size: size).map(\.text), what = "\(size) \(name) \(phase) without \(hidden.map(\.rawValue).sorted()): \(all)"
                         let count = all.count { $0.lowercased().contains("experimental") }, hasLine = !hidden.contains(.timeline) || isLoading
-                        #expect(isForecast ? count == 1 : count <= 1, "\(what)")
-                        #expect(hasLine || !all.contains { $0.contains("Dashed") }, "\(what)")
-                        // The picture of an assimilated field is not called a forecast.
-                        #expect(isForecast || hasLine || !all.contains { $0.contains("xperimental") }, "\(what)")
+                        #expect(count == (isForecast || hasLine ? 1 : 0), "\(what)")
+                        #expect(hasLine == all.contains { $0.contains("Dashed") }, "\(what)")
                     }
                     let off = screen(engine, layouts(size)[0].layout, size: size, showsPanels: false).map(\.text)
                     #expect(off.count { $0.contains("xperimental") } == (isForecast ? 1 : 0), "\(size) \(off)")
                 }
                 for size in kinds + [CGSize(width: 900, height: 1440)] {
-                    for hidden in [[], [.date], [.timeline], [.sources], [.date, .chart]] as [Set<Panel>] {
+                    for hidden in [[], [.date], [.timeline], [.sources], [.date, .chart], Set(Panel.allCases)] as [Set<Panel>] {
                         for swapped in [[], Set(Row.allCases)] as [Set<Row>] {
                             let layout = layouts(size, Arrangement(hidden: hidden, swapped: swapped))[0].layout, found = problems(screen(engine, layout, size: size, drawn: true), layout, size: size)
                             #expect(found.isEmpty, "\(size) \(name) \(phase) without \(hidden), swapped \(swapped):\n\(found.joined(separator: "\n"))")
@@ -1014,5 +1012,35 @@ private let sunNow = "Sunlight: now, 20:30 UTC"
         update(after: 0)
         #expect(line.isHidden)
         #expect(NowLine.words(["sunlight", "satellites"], at: clock) == "Sunlight, satellites: now, 20:31 UTC")
+    }
+}
+
+/// With a forecast on a small screen the line about the sunlight of now is over the timeline, and the words about satellites are over it, with the credit of the events or without.
+@MainActor @Test func satelliteWordsClearTheLightOfNow() throws {
+    let report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS"])
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true), size = CGSize(width: 1024, height: 640)
+        for (name, layout) in layouts(size) {
+            let words = SatelliteWords(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+            words.frame = CGRect(x: 0, y: 0, width: size.width / layout.zoom, height: size.height / layout.zoom)
+            for phase in [0.5, 0.95] {
+                for showsPanels in [true, false] {
+                    for events in [[], [report]] {
+                        // The same second, so that only the sunlight is news.
+                        for daylight in [Daylight.off, .now, .off] {
+                            setNow(engine)
+                            engine.daylight = daylight
+                            engine.seek(phase)
+                            words.update(engine.advance(to: 0), at: evening, knows: true, isMissing: false, showsPanels: showsPanels, hasEvents: !events.isEmpty, describing: nil) { nil }
+                            let mine = seen(in: words, drawn: true), all = screen(engine, layout, size: size, showsPanels: showsPanels, drawn: true, events: events) + mine
+                            // Words across the globe may be a little out of level on a small screen without panels.
+                            let found = problems(all, layout, size: size).filter { !$0.hasPrefix("baselines") }, what = "\(name) \(phase) panels \(showsPanels) \(daylight) \(events.count)"
+                            #expect(layout.data == nil && mine.contains { $0.text == SatelliteWords.credit } && all.contains { $0.text == sunNow } == (daylight == .now), "\(what)")
+                            #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                        }
+                    }
+                }
+            }
+        }
     }
 }

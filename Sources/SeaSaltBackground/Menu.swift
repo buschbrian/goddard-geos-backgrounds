@@ -11,12 +11,12 @@ enum LayerState: Equatable {
 
     /// isLoading is true for the choice on screen and for the layer being downloaded now.
     @MainActor
-    init(_ tracks: [Track], isLoading: Bool) {
+    init(_ tracks: [Track], isLoading: Bool, bytes: (Species) -> Int) {
         let missing = tracks.map { track in track.window.map { track.store.missing(in: $0).count } ?? FieldWindow.count }
         let all = FieldWindow.count * tracks.count, have = all - missing.reduce(0, +)
         let toGo = zip(tracks, missing).map { $0.species.downloadBytes / FieldWindow.count * $1 }.reduce(0, +)
         if missing.allSatisfy({ $0 <= Track.holesAllowed }), let newest = tracks.compactMap(\.window?.newest).min(by: { $0.date < $1.date }) {
-            self = .ready(newest: newest, bytes: tracks.map(\.store.bytesOnDisk).reduce(0, +))
+            self = .ready(newest: newest, bytes: tracks.map { bytes($0.species) }.reduce(0, +))
         } else if isLoading {
             self = tracks.first(where: \.isFilling)?.problem.map(LayerState.stopped) ?? .loading(have: have, of: all, toGo: toGo)
         } else {
@@ -92,14 +92,24 @@ struct MenuContents {
     /// Whether stored fields are packed, what that saves now, and how far it is with those from before.
     var compresses = false, saved = 0, compressing: (done: Int, all: Int)?
 
-    func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
+    func state(of show: Show) -> LayerState { state(of: engine.choice.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
-        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false)
+        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false, bytes: bytes)
+    }
+
+    /// Each layer's folder is added up once, for as long as these contents are used.
+    private final class Sizes { var known: [Species: Int] = [:] }
+    private let sizes = Sizes()
+    private func bytes(_ species: Species) -> Int {
+        if let known = sizes.known[species] { return known }
+        let size = engine[species].store.bytesOnDisk
+        sizes.known[species] = size
+        return size
     }
 
     /// The next choice in the subject whose data is already here, so that a key press never starts a large download.
     var next: Show? {
-        let all = engine.choice.subject.shows, i = all.firstIndex(of: engine.show)!
+        let all = engine.choice.shows, i = all.firstIndex(of: engine.show)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { show in
             show != .turns && show.species.allSatisfy { engine[$0].isReady }
         }
@@ -107,14 +117,14 @@ struct MenuContents {
 
     /// The next subject that would show what is already here.
     var nextSubject: Subject? {
-        let all = Subject.allCases, i = all.firstIndex(of: engine.choice.subject)!
+        let all = Subject.allCases.filter(engine.choice.unconfirmed.offers), i = all.firstIndex(of: engine.choice.subject)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { engine.choice(in: $0).species.allSatisfy { engine[$0].isReady } }
     }
 
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { !engine.choice.species.contains($0) && !engine.layers.contains($0) }
-            .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
+        Species.allCases.filter { engine.choice.unconfirmed.offers($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
+            .map { ($0, bytes($0)) }.filter { $0.1 > 0 }
     }
 
     /// A status as a short line with the rest under it, in lines of up to 24 characters.
@@ -140,7 +150,7 @@ struct MenuContents {
     private var forecastWords: String {
         guard engine.includesForecast, let window = engine.window else { return "" }
         if !engine.layers.allSatisfy(\.hasForecast) { return "\nNo forecast for this layer" }
-        if window.run != nil { return "\nForecast to \(window.last.dayLabel)" }
+        if window.run != nil { return "\nForecast, experimental\nto \(window.last.dayLabel)" }
         return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
     }
 
@@ -188,13 +198,13 @@ struct MenuContents {
             row.setAccessibilityLabel("\(row.title). \(before)\(state.words)")
             return row
         }
-        let subject = engine.choice.subject, nextSubject = nextSubject
+        let subject = engine.choice.subject, unconfirmed = engine.choice.unconfirmed, nextSubject = nextSubject
         // It names the subject in place of a heading, so that the menu is no longer than without subjects.
-        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().map { i, one in
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
             let choice = engine.choice(in: one)
             return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
         } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
-        all += subject.shows.map { show in
+        all += engine.choice.shows.map { show in
             say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
@@ -204,8 +214,8 @@ struct MenuContents {
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders)]
             // One that is always on in the subject cannot be switched off there.
-            + Overlay.allCases.enumerated().map { i, one in
-                let isOn = subject.draws(one, chosen: overlays)
+            + Overlay.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+                let isOn = engine.choice.draws(one, chosen: overlays)
                 return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
             }
             + [heading("Day and Night")] + Daylight.allCases.enumerated().map { i, one in
@@ -244,6 +254,9 @@ struct MenuContents {
         let next = next
         let compress = item("Compress Stored Data", #selector(App.toggleCompression), on: compresses, under: compressionWords)
         compress.toolTip = "Stores each field in about half the space, with every value kept exactly. An older version of this app cannot read those files."
+        // The state of the data, and under it why the forecast is not a newer one.
+        let forecast = engine.includesForecast ? engine.forecastStatus : nil
+        let news = Freshness.summary(freshness).map { [item($0.title, under: $0.times + (forecast.map { "\n" + $0 } ?? ""))] } ?? forecast.map { [item($0)] } ?? []
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
@@ -263,7 +276,7 @@ struct MenuContents {
                     item("Smoothest Motion on Battery", lighter.isOn(memory: memory) ? nil : #selector(App.toggleFullRate), on: fullRateOnBattery),
                     heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }
                     + group("Lighter", lighter, #selector(App.setLighter)) { $0 == .automatic ? "Automatic (\($0.isOn(memory: memory) ? "on" : "off") for this Mac)" : $0.name }),
-                submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
+                submenu("Data", news + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
                                  compress,
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),

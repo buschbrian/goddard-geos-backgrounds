@@ -55,7 +55,7 @@ static void draw(QStringList arguments) {
     if (const auto name = option("--events")) {
         QFile file(*name);
         if (!file.open(QFile::ReadOnly)) throw std::runtime_error("--events needs a saved reply");
-        events = eventfeed::decode(file.readAll());
+        events = eventfeed::decode(file.read(eventfeed::largest + 1));
     }
     const auto set = [&]<class T, class Raw>(const QString &name, const std::vector<T> &all, Raw raw) {
         std::set<T> some;
@@ -102,6 +102,8 @@ static void draw(QStringList arguments) {
     std::vector<std::shared_ptr<FieldStore>> stores;
     for (Species s : show::species(show)) {
         const QString folder = arguments.size() < 4 ? FieldStore::defaultFolder(s) : show == Show::Together ? arguments[3] + "/" + species::folderName(s) : arguments[3];
+        // A run's fields have the same names, and would be shown as analyses.
+        if (const QDir real(QDir(folder).canonicalPath()); ForecastRun::named(real.dirName())) throw std::runtime_error("FIELDS is a forecast run. Give the folder that its forecast folder is in, and --forecast");
         stores.push_back(std::make_shared<FieldStore>(s, folder, true));
     }
     Engine engine(stores, show, forecast);

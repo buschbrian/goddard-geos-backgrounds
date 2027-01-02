@@ -260,6 +260,31 @@ private func isWhole(_ png: Data) -> Bool { png.withUnsafeBytes { salt_png_is_wh
     #expect(try Catalog(times: real).newest.label == "1 Jan 2027  06:00–09:00 UTC" && Catalog(times: real).first.label == "1 Jan 1998  00:00–03:00 UTC")
 }
 
+/// One half-hour alone gives bounds that cross, which is no range.
+@Test func aListOfTimesTooShortForAFieldIsRefused() {
+    for times in ["2027-01-01T00:30:00Z", "1969-12-31T20:30:00Z", "2027-01-01T00:30:00Z/2027-01-01T02:00:00Z/PT30M"] {
+        #expect(throws: FeedError.self, "\(times)") { try Catalog(times: "<Domain>\(times)</Domain>") }
+    }
+}
+
+/// A header can claim far more than was asked for, so the size is held against it before anything is opened.
+@Test func aPictureOfAnotherSizeIsRefusedByItsHeader() {
+    let good = FakeGIBS.flat(FakeGIBS.light)
+    func refusal(_ png: Data) -> FeedError? {
+        do { _ = try PictureFeed.field([png], columns: 36, rows: 18); return nil } catch { return error as? FeedError }
+    }
+    // The claim is large, and the data behind it is enough that the packing ratio alone does not give it away.
+    let claim = Parts(good).changed { parts in
+        parts.all[0].data.replaceSubrange(0..<8, with: Parts.number(2048) + Parts.number(2048))
+        parts.all[parts.packed[0]].data = Data(count: 20_000)
+    }
+    guard case .badField("NASA's picture has another size") = refusal(claim) else { Issue.record("\(String(describing: refusal(claim)))"); return }
+    // No picture of this size packs to more than its rows.
+    let long = Parts(good).changed { $0.all.insert(("tEXt", Data(count: 100_000)), at: 1) }
+    guard case .badReply = refusal(long) else { Issue.record("\(String(describing: refusal(long)))"); return }
+    #expect(refusal(good) == nil)
+}
+
 /// Stands in for NASA's map server, up to a field and with any half-hours missing.
 @MainActor private final class Server {
     var newest = step

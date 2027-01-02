@@ -548,7 +548,7 @@ private slots:
         Show show = Show::Salt;
         double phase = 0.6;
         std::vector<std::shared_ptr<FieldStore>> stores;
-        const auto store = [&](Species species, const char *folder) { stores.push_back(std::make_shared<FieldStore>(species, data + folder)); };
+        const auto store = [&](Species species, const char *folder) { stores.push_back(std::make_shared<FieldStore>(species, data + folder, true)); };
         if (name == "rain-outlines") { show = Show::Rain; phase = 0.3; s.look.globe = Globe::Outlines; store(Species::Rain, "rain"); }
         else if (name == "vapor-dusk") { show = Show::Vapor; phase = 0.5; s.look.theme = Theme::Dusk; store(Species::Vapor, "vapor"); }
         else if (name == "dust-2x") { show = Show::Dust; phase = 0.5; store(Species::Dust, "dust"); }

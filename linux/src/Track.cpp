@@ -23,6 +23,10 @@ int Track::missing() const {
 int Track::holes(const FieldWindow &window) const {
     return int(std::ranges::count_if(store->missing(window), [this](const ModelStep &s) { return !isGone({s, {}}); }));
 }
+bool Track::hasEnough(const FieldWindow &window) const {
+    const qsizetype have = FieldWindow::count - qsizetype(store->missing(window).size());
+    return have >= FieldWindow::count / 2 || have >= store->available().size() - have;
+}
 
 /// A new field can fail its check while NASA is still writing it, so three tries come soon. Then 1, 2, 4 hours and so on, to a day.
 static constexpr int tries = 3;
@@ -86,7 +90,7 @@ bool Track::offer(const FieldWindow &days) {
     const FieldWindow next = complete(days);
     if (next == shown) { waiting.reset(); return false; }
     // Downloads go only to the newest days, so a first load must follow them there or it never ends.
-    if (isFilling() && !(shown && next.newest == shown->newest)) {
+    if (isFilling() && !(shown && next.newest == shown->newest) && (holes(next) > holesAllowed || hasEnough(next))) {
         shown = next;
         waiting.reset();
         return true;

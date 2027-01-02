@@ -36,7 +36,7 @@ parts below, which keep their own terms.
   https://nasa-gibs.github.io/gibs-api-docs/
 - Storm and wildfire reports, downloaded when chosen: NASA Earth Observatory
   Natural Event Tracker (EONET), which lists reports from the Global Disaster
-  Alert and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
+  Awareness and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
   Integrated Reporting of Wildfire Information (IRWIN) and others.
 - Positions of satellites, downloaded when chosen: provided by NASA's
   Satellite Situation Center, a service of the Space Physics Data Facility,
@@ -45,4 +45,5 @@ parts below, which keep their own terms.
   and laboratories that each entry names, gathered on January 1, 2027.
 - Places typed by name, looked up when asked for: Apple's map service.
 
-This project is not made or endorsed by NASA.
+This is an independent project. It is not made, sponsored or endorsed by NASA
+or its Goddard Space Flight Center.

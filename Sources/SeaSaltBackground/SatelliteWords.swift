@@ -7,10 +7,16 @@ import AppKit
 final class SatelliteWords: CALayer {
     /// For the short credit. The card has the same source.
     static let credit = "Satellites: NASA SSCWeb", missing = "Satellite positions not available: NASA sent none"
+    /// When the request failed, so nothing is known of what NASA has.
+    static let unanswered = "Satellite positions not available"
+    var isUnanswered = false { didSet { if isUnanswered != oldValue { written = nil } } }
 
     private let layout: Layout, now: TextLine, lines: [TextLine], positions: TextLine, rule = CALayer()
     private struct Key: Equatable { let second: Int, day: String?, id: String?, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool }
     private var written: Key?
+    /// On a small screen with a forecast, the line about the sunlight of now is where these words would be.
+    private var isRaised = false
+    private let theme: Theme
     /// Whether the words are under the title, in the place of Dataset Details.
     private(set) var isCard = false
     /// Where there are words. Satellites and their names keep clear of them.
@@ -18,7 +24,7 @@ final class SatelliteWords: CALayer {
 
     init(pixelsPerPoint: CGFloat, look: Style, layout: Layout) {
         func text(_ weight: NSFont.Weight = .regular, _ alpha: CGFloat = 0.9) -> TextLine { TextLine(size: Layout.text, weight: weight, alpha: alpha, scale: pixelsPerPoint, theme: look.theme) }
-        self.layout = layout
+        (self.layout, theme) = (layout, look.theme)
         (now, positions) = (text(), text())
         lines = (1..<Layout.cardLines).map { $0 == 1 ? text(.semibold, 1) : text() }
         super.init()
@@ -31,7 +37,7 @@ final class SatelliteWords: CALayer {
     }
     override init(layer: Any) {
         let other = layer as! SatelliteWords
-        (layout, now, lines, positions) = (other.layout, TextLine(layer: other.now), other.lines.map(TextLine.init(layer:)), TextLine(layer: other.positions))
+        (layout, theme, now, lines, positions) = (other.layout, other.theme, TextLine(layer: other.now), other.lines.map(TextLine.init(layer:)), TextLine(layer: other.positions))
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { nil }
@@ -45,8 +51,9 @@ final class SatelliteWords: CALayer {
     /// Knows is whether any satellite has a position for now. Without one nothing says now, and only what is missing is said.
     func update(_ moment: Engine.Moment, at time: Date, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool, describing id: String?, card: () -> SatelliteCard?) {
         let key = Key(second: Int(time.timeIntervalSince1970.rounded(.down)), day: moment.day, id: id, knows: knows, isMissing: isMissing, showsPanels: showsPanels, hasEvents: hasEvents)
-        if key != written {
-            written = key
+        let raised = moment.window?.run != nil && !NowLine.things(moment, theme).isEmpty
+        if key != written || raised != isRaised {
+            (written, isRaised) = (key, raised)
             write(moment, at: time, key, card)
         }
         // The card goes with the other words beside the globe, which are away during a visit.
@@ -60,7 +67,7 @@ final class SatelliteWords: CALayer {
         isCard = !isHidden && showsPanels && layout.showsAny && layout.card != nil
         guard !isHidden else { return taken = [] }
 
-        now.say(knows ? Self.now(time, day: moment.day) : Self.missing)
+        now.say(knows ? Self.now(time, day: moment.day) : isUnanswered ? Self.unanswered : Self.missing)
         let about = isCard && knows ? card()?.lines(name: lines[0], text: lines[1], width: Layout.labelWidth, most: layout.cardRoom - 1) ?? [] : []
         for (i, line) in lines.enumerated() {
             line.isHidden = i >= about.count
@@ -75,7 +82,7 @@ final class SatelliteWords: CALayer {
         // Over the short credit, and over that of the events.
         positions.isHidden = !knows || showsPanels && layout.hasFullCredit
         let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block)
-        var foot = (showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + CGFloat(layout.creditLines) * Layout.line) + (key.hasEvents ? Layout.line : 0)
+        var foot = (showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 40 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line) + (key.hasEvents ? Layout.line : 0)
         for line in [positions.isHidden ? nil : positions, isCard ? nil : now].compactMap({ $0 }) {
             line.put(x: isLeft ? block.minX : block.maxX, baseline: foot, edge: isLeft ? .left : .right)
             foot += Layout.line

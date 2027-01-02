@@ -38,6 +38,7 @@ public:
     /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.
     void ignoreAfter(const ModelStep &newest);
     QString file(const FieldID &) const;
+    /// Null if its folder cannot be made or is a link.
     FieldStore *forecast(const ForecastRun &) const;
     FieldWindow withForecast(const FieldWindow &) const;
     std::vector<ForecastRun> runs(const ModelStep &after) const;

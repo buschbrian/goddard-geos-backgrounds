@@ -31,11 +31,14 @@ struct FieldStore::Private {
     void close(const ModelStep &step) { std::erase_if(open, [&](const auto &known) { return known.first == step; }); }
     QString runsFolder() const { return folder + u"/forecast"_s; }
     QString folderOf(const ForecastRun &run) const { return runsFolder() + u'/' + run.name(); }
+    /// A link leads to someone else's folder, where nothing may be saved or deleted.
+    bool isLinked(const QString &path) const { return !isReadOnly && QFileInfo(path).isSymLink(); }
     /// Newest first.
     std::vector<ForecastRun> runs() const {
         std::vector<ForecastRun> all;
+        if (isLinked(runsFolder())) return all;
         for (const QString &name : QDir(runsFolder()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            if (const auto run = ForecastRun::named(name)) all.push_back(*run);
+            if (const auto run = ForecastRun::named(name); run && !isLinked(folderOf(*run))) all.push_back(*run);
         }
         std::ranges::sort(all, std::greater());
         return all;
@@ -48,8 +51,8 @@ struct FieldStore::Private {
 
 FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : species(s), folder(path), d(new Private{s, path, {}, {}, {}, isReadOnly}) {
     if (!isReadOnly && !QDir().mkpath(path)) throw std::runtime_error("The folder for " + species::name(s).toLower().toStdString() + " could not be made");
-    // Only the names that QTemporaryFile and the Mac app give.
-    static const QRegularExpression part(u"^\\d{8}_\\d{4}\\.f16z?\\.([A-Za-z0-9]{6}|sb-.*)$"_s);
+    // Only the names that this program and the Mac app give.
+    static const QRegularExpression part(u"^(\\d{8}_\\d{4}\\.f16z?|last-shown)\\.sb-"_s);
     const QDateTime old = QDateTime::currentDateTimeUtc().addSecs(-3600);
     for (const QFileInfo &file : QDir(path).entryInfoList(QDir::Files)) {
         const QString name = file.fileName();
@@ -74,6 +77,7 @@ const QSet<ModelStep> &FieldStore::available() const { return d->available; }
 /// Each run is a store of its own, in its own folder, so a forecast can never replace an analysis.
 FieldStore *FieldStore::forecast(const ForecastRun &run) const {
     if (const auto known = d->forecasts.find(run); known != d->forecasts.end()) return known->second.get();
+    if (d->isLinked(d->runsFolder()) || d->isLinked(d->folderOf(run))) return nullptr;
     try {
         auto &made = d->forecasts[run] = std::make_unique<FieldStore>(species, d->folderOf(run), d->isReadOnly);
         made->onLoss = [this, run](const FieldID &id) { if (onLoss) onLoss({id.step, run}); };
@@ -214,7 +218,7 @@ void FieldStore::save(const QByteArray &field, const ModelStep &step) {
     const QString path = folder + u'/' + step.fileName();
     // First, because a packed file is read before a plain one.
     QFile::remove(packedFile(path));
-    QTemporaryFile part(path + u".XXXXXX"_s);
+    QTemporaryFile part(path + u".sb-XXXXXX"_s);
     // The name makes the file a real one before it is renamed.
     const bool isWritten = part.open() && !part.fileName().isEmpty() && part.write(field) == field.size() && part.flush();
     if (!isWritten) throw SaveError(part.errorString().toStdString(), part.isOpen() && part.error() == QFileDevice::ResourceError);
@@ -237,9 +241,9 @@ QDateTime FieldStore::lastShown() const {
 bool FieldStore::wasShown() const { return QFileInfo::exists(folder + shownMark); }
 void FieldStore::markShown() {
     if (d->isReadOnly) return;
-    // Written anew, so that its date changes.
-    QFile mark(folder + shownMark);
-    if (mark.open(QIODevice::WriteOnly)) mark.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
+    // Made anew, so that its date changes, and put in its place, so that a link there is not followed.
+    QTemporaryFile mark(folder + shownMark + u".sb-XXXXXX"_s);
+    if (mark.open() && std::rename(QFile::encodeName(mark.fileName()).constData(), QFile::encodeName(folder + shownMark).constData()) == 0) mark.setAutoRemove(false);
 }
 
 qint64 FieldStore::bytesOnDisk() const {

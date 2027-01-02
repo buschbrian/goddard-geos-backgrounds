@@ -96,7 +96,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         for (i, step) in window.steps.enumerated() where i > 232 {
             let one = field(i)
             try plain.save(one, for: step)
-            try packed.save(one, for: step, packed: i % 2 == 0 ? try #require(FieldStore.pack(one)) : nil)
+            try packed.save(one, for: step, packed: i % 2 == 0 ? Optional(try #require(FieldStore.pack(one))) : nil)
         }
         for k in 1...40 {
             let step = newest.advanced(by: k), one = field(k)
@@ -326,7 +326,8 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         let data = try #require(store.field(newest))
         #expect(data === reading.wait() && data === store.prepare(FieldID(step: newest))?.wait())
         store.keepOpen([])
-        #expect(try #require(store.field(newest)) !== data)
+        let again: NSData = try #require(store.field(newest))
+        #expect(again !== data)
         // Gone before it was read, it is given up when that is noticed.
         store.keepOpen([])
         try FileManager.default.removeItem(at: folder.appending(path: newest.fileName + "z"))
@@ -512,5 +513,54 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         #expect(!store.has(first))
         let (ready, direct, waits) = try await both(newest)
         #expect(ready == [older] && direct == ready && waits == 0)
+        // Spoiled while it is open.
+        let other = FieldID(step: newest.advanced(by: 1), run: older)
+        #expect(store.field(other) != nil && store.runs(after: newest) == [older])
+        try Data(count: packed.count).write(to: FieldStore.packedFile(try #require(store.file(other))))
+        #expect(store.runs(after: newest).isEmpty && !store.has(other))
+    }
+}
+
+/// Another copy of the app saves the field anew while this one puts the packed copy of the old one in its place.
+@MainActor @Test func aFieldSavedByAnotherCopyWhileItIsPackedStays() async throws {
+    try await inFolder { folder in
+        let one = try FieldStore(folder: folder), other = try FieldStore(folder: folder), file = try #require(one.file(FieldID(step: newest)))
+        try one.save(field(1), for: newest)
+        // Before and after the packed copy is in its place, as the other copy clears that first.
+        #expect(try #require(try Conversion(file, of: .salt)).finish { if $0 == .placed { try other.save(field(2), for: newest) } } == false)
+        #expect(try names(in: folder) == [newest.fileName] && FieldStore.read(file, of: .salt)?.isEqual(to: field(2)) == true)
+        #expect(try #require(try Conversion(file, of: .salt)).finish { if $0 == .placed { try field(3).write(to: file, options: .atomic) } } == false)
+        #expect(try names(in: folder) == [newest.fileName] && FieldStore.read(file, of: .salt)?.isEqual(to: field(3)) == true)
+        // Saved packed, or cleared away with its packed copy.
+        #expect(try #require(try Conversion(file, of: .salt)).finish { if $0 == .placed { try other.save(field(4), for: newest, packed: FieldStore.pack(field(4))) } })
+        #expect(try names(in: folder) == [newest.fileName + "z"] && FieldStore.read(file, of: .salt)?.isEqual(to: field(4)) == true)
+    }
+}
+
+/// A folder where nothing new can be written, though files can still be deleted.
+@MainActor @Test func aFailedSaveLeavesThePackedField() async throws {
+    try await inFolder { folder in
+        let store = try FieldStore(folder: folder)
+        try store.save(field(1), for: newest, packed: FieldStore.pack(field(1)))
+        let lock = try Process.run(URL(filePath: "/bin/chmod"), arguments: ["+a", "everyone deny add_file", folder.path])
+        lock.waitUntilExit()
+        #expect(lock.terminationStatus == 0)
+        #expect(throws: (any Error).self) { try store.save(field(2), for: newest) }
+        #expect(try names(in: folder) == [newest.fileName + "z"])
+        #expect(try FieldStore(folder: folder).field(newest)?.isEqual(to: field(1)) == true)
+    }
+}
+
+/// Only files are ever cleared away, whatever a folder is called.
+@MainActor @Test func aFolderNamedLikeAFieldStays() async throws {
+    try await inFolder { folder in
+        let mine = folder.appending(path: newest.fileName + "z"), notes = mine.appending(path: "notes.txt")
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: notes)
+        let store = try FieldStore(folder: folder)
+        try store.save(field(), for: newest)
+        #expect(FileManager.default.fileExists(atPath: notes.path) && store.field(newest)?.isEqual(to: field()) == true)
+        store.prune(before: newest.advanced(by: 1))
+        #expect(FileManager.default.fileExists(atPath: notes.path) && !FileManager.default.fileExists(atPath: folder.appending(path: newest.fileName).path))
     }
 }

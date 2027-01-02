@@ -1,9 +1,13 @@
 // Downloads from a stand-in for NASA's server.
+#include "Events.h"
 #include "Updater.h"
 #include "data_help.h"
 #include <QHash>
+#include <QScopeGuard>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <cmath>
 
 using Layers = std::vector<Species>;
@@ -18,6 +22,11 @@ struct FakeNASA {
     /// Every field asked for, as fields after `step`.
     std::vector<int> asked;
     int pages = 0;
+    /// Requests under way now, and the most there were.
+    int running = 0, most = 0;
+    /// Seconds on the clock that the wait after failures goes by. Without one an hour passes at every look, so that none holds up a test of something else.
+    std::optional<double> clock;
+    double hours = 0;
     bool isOutOfRange = false;
     /// Called for each field, before it is sent. Throw to fail, or return other data.
     std::function<QByteArray(int, const QString &)> fault = [](int, const QString &) { return QByteArray(); };
@@ -48,7 +57,14 @@ struct FakeNASA {
 
     NASAFeed feed() {
         NASAFeed feed;
-        feed.get = [this](QString address, int) { return answer(address); };
+        feed.get = [this](QString address, int, qint64 largest) -> Task<QByteArray> {
+            most = std::max(most, ++running);
+            const auto after = qScopeGuard([this] { --running; });
+            const QByteArray reply = co_await answer(address);
+            if (reply.size() > largest) throw FeedError(FeedError::BadReply, u"too long"_s);
+            co_return reply;
+        };
+        feed.pace->now = [this] { return clock ? *clock : hours += 3600; };
         return feed;
     }
     Task<QByteArray> answer(QString encoded) {
@@ -95,6 +111,27 @@ static QString first(const QString &address) {
     static const QRegularExpression name(u"\\?(\\w+)"_s);
     return name.match(address).captured(1);
 }
+/// Answers one request at a time on this computer, each with the same bytes.
+struct Local {
+    QTcpServer server;
+    QByteArray bytes;
+    Local(const QByteArray &reply) : bytes(reply) {
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            QTcpSocket *client = server.nextPendingConnection();
+            QObject::connect(client, &QTcpSocket::readyRead, client, [this, client] {
+                if (!client->readAll().contains("\r\n\r\n")) return;
+                client->write(bytes);
+                client->disconnectFromHost();
+            });
+        });
+        if (!server.listen(QHostAddress::LocalHost)) qFatal("no port");
+    }
+    Task<QByteArray> fetch(qint64 largest = 1000) const { return NASAFeed::fetch(u"http://127.0.0.1:%1/x"_s.arg(server.serverPort()), 5, largest); }
+};
+static QByteArray http(const char *status, const QByteArray &body, const QByteArray &header = {}) {
+    return QByteArray("HTTP/1.1 ") + status + "\r\n" + header + "Connection: close\r\n\r\n" + body;
+}
+
 static Task<void> anHour() { return sleepFor(3600); }
 
 class DataUpdater : public QObject {
@@ -188,6 +225,65 @@ private slots:
         Updater updater(engine, nasa.feed());
         QVERIFY(finish(updater.update()));
         QVERIFY(engine.store(Species::Salt).available().size() == 50 && !engine.status() && engine.window()->newest == step);
+    }
+
+    /// A series that begins anew far from the days here makes them all count as not coming. They stay until half of the new ones are here.
+    void aNewSeriesDoesNotTakeTheMonthThatPlays() {
+        for (const bool arrives : {false, true}) {
+            const QTemporaryDir folder;
+            FakeNASA nasa;
+            const auto store = filled(Species::Salt, folder.path());
+            Engine engine({store});
+            Updater updater(engine, nasa.feed());
+            nasa.newest = 300;
+            nasa.count = 1;
+            nasa.fault = [&](int, const QString &) -> QByteArray { if (!arrives) throw NetworkError(NetworkError::NoAnswer, u"timed out"_s); return {}; };
+            QCOMPARE(finish(updater.update()), arrives);
+            QVERIFY(!engine[Species::Salt].pending());
+            // The loop restarts.
+            engine[Species::Salt].takePending();
+            QCOMPARE(store->missing({step, {}}).size(), size_t(0));
+            QVERIFY(engine.window()->newest == step);
+            QVERIFY(FieldStore(Species::Salt, store->folder).bestWindow()->newest == step);
+            nasa.fault = [](int, const QString &) { return QByteArray(); };
+            nasa.newest = 430;
+            nasa.count = 131;
+            QVERIFY(finish(updater.update()));
+            engine[Species::Salt].takePending();
+            QVERIFY(engine.window()->newest == step.advanced(430) && store->available().size() == 131);
+        }
+        // Nor the part of a month.
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        const auto store = stored(Species::Salt, folder.path(), range(-199, 0));
+        Engine engine({store});
+        Updater updater(engine, nasa.feed());
+        nasa.newest = 300;
+        nasa.count = 1;
+        nasa.fault = [](int, const QString &) -> QByteArray { throw NetworkError(NetworkError::NoAnswer, u"timed out"_s); };
+        QVERIFY(!finish(updater.update()));
+        QVERIFY(store->available().size() == 200 && engine.window()->newest == step);
+        // Beside a layer that has the new series only, too.
+        const QTemporaryDir mixed;
+        const auto old = filled(Species::Salt, mixed.path()), fresh = stored(Species::Dust, mixed.path(), {});
+        Engine uneven({old, fresh}, Show::Together);
+        Updater third(uneven, nasa.feed());
+        nasa.fault = [](int, const QString &address) -> QByteArray { if (address.contains(u"ssexttau")) throw NetworkError(NetworkError::NoAnswer, u"timed out"_s); return {}; };
+        for (int i = 0; i < 3; ++i) finish(third.update());
+        for (int i = 0; i < 900; ++i) uneven.advance(i / 5.0);
+        QVERIFY(fresh->available().size() == 1 && old->missing({step, {}}).empty());
+        // Two layers together meet on the days both have, not on the one new field.
+        const QTemporaryDir other;
+        const auto salt = filled(Species::Salt, other.path()), dust = filled(Species::Dust, other.path());
+        Engine both({salt, dust}, Show::Together);
+        Updater pair(both, nasa.feed());
+        nasa.fault = [](int, const QString &) { return QByteArray(); };
+        QVERIFY(finish(pair.update()));
+        both.jumpToStart();
+        both.setShow(Show::Salt);
+        both.setShow(Show::Together);
+        for (int i = 0; i < 900; ++i) both.advance(i / 5.0);
+        QVERIFY(both.window()->newest == step && salt->missing({step, {}}).empty() && dust->missing({step, {}}).empty());
     }
 
     /// A catalog that steps back, as when NASA reloads it, must not bring back older days.
@@ -321,6 +417,162 @@ private slots:
         const int pages = nasa.pages;
         updater.checkNow();
         QTRY_VERIFY(nasa.pages > pages);
+    }
+
+    /// Carbon needs two replies for each field here, and still no more are under way at once.
+    void neverMoreRequestsAtOnceThanTheLimit() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        nasa.lacks = u"brexttau"_s;
+        Engine engine({stored(Species::Carbon, folder.path(), range(-239, -40))}, Show::Carbon);
+        Updater updater(engine, nasa.feed());
+        QVERIFY(finish(updater.update()));
+        QCOMPARE(nasa.most, NASAFeed::atOnce);
+        QVERIFY(engine.store(Species::Carbon).available().size() == 240 && nasa.running == 0);
+    }
+
+    /// Seven layers, and a server that gives catalogs and refuses every field. One layer finds out for all of them.
+    void aServerInTroubleIsLeftAlone() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        std::vector<std::shared_ptr<FieldStore>> stores;
+        for (const Species s : species::all()) stores.push_back(stored(s, folder.path(), {}));
+        Engine engine(stores, Show::Turns);
+        Updater updater(engine, nasa.feed());
+        nasa.clock = 1000;
+        const auto asks = [&] {
+            nasa.asked.clear();
+            nasa.pages = 0;
+            finish(updater.update());
+            return nasa.pages + int(nasa.asked.size());
+        };
+        nasa.fault = [](int, const QString &) -> QByteArray { throw BusyError(0); };
+        QCOMPARE(asks(), 1 + NASAFeed::atOnce);
+        QCOMPARE(asks(), 0);
+        QVERIFY(engine.status()->contains(u"not answering"));
+        *nasa.clock += Pace::shortest - 1;
+        QCOMPARE(asks(), 0);
+        *nasa.clock += 1;
+        QCOMPARE(asks(), 1 + NASAFeed::atOnce);
+        // Twice as long the second time.
+        *nasa.clock += Pace::shortest * 2 - 1;
+        QCOMPARE(asks(), 0);
+        *nasa.clock += 1;
+        // As long as the server says, but no more than an hour.
+        nasa.fault = [](int, const QString &) -> QByteArray { throw BusyError(2000); };
+        QCOMPARE(asks(), 1 + NASAFeed::atOnce);
+        *nasa.clock += 1999;
+        QCOMPARE(asks(), 0);
+        *nasa.clock += 1;
+        nasa.fault = [](int, const QString &) -> QByteArray { throw BusyError(1e9); };
+        QCOMPARE(asks(), 1 + NASAFeed::atOnce);
+        *nasa.clock += Pace::longestAsked - 1;
+        QCOMPARE(asks(), 0);
+        *nasa.clock += 1;
+        // Without a word about it, or with an error page as if all were well, after a few.
+        for (const bool isPage : {false, true}) {
+            nasa.fault = [isPage](int, const QString &) -> QByteArray { if (!isPage) throw NetworkError(NetworkError::NoAnswer, u"timed out"_s); return "<html>busy</html>"; };
+            const int few = asks();
+            QVERIFY2(few > NASAFeed::atOnce && few < 1 + NASAFeed::atOnce + Pace::patience, qPrintable(QString::number(few)));
+            QCOMPARE(asks(), 0);
+            *nasa.clock += Pace::longest;
+        }
+        // Well again, and nothing was given up.
+        nasa.fault = [](int, const QString &) { return QByteArray(); };
+        QVERIFY(finish(updater.update()));
+        for (const auto &store : stores) QCOMPARE(store->available().size(), 240);
+    }
+
+    /// Without a network the server was not asked, so the first try after it returns is not held up.
+    void beingOfflineIsNotTheServersFault() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        nasa.clock = 1000;
+        Engine engine({stored(Species::Salt, folder.path(), range(-239, -3))});
+        Updater updater(engine, nasa.feed());
+        nasa.catalogFault = []() -> QByteArray { throw NetworkError(NetworkError::Offline, u"offline"_s); };
+        for (int i = 0; i < 5; ++i) QVERIFY(!finish(updater.update()));
+        nasa.catalogFault = [] { return QByteArray(); };
+        QVERIFY(finish(updater.update()));
+    }
+
+    void whatTheServerSaysIsTakenAsItIsMeant() {
+        const auto fails = [](const QByteArray &reply) -> std::pair<int, double> {
+            const Local local(reply);
+            try { finish(local.fetch()); } catch (const BusyError &e) { return {-1, e.wait}; } catch (const FeedError &e) { return {e.kind, 0}; } catch (const NetworkError &) { return {-2, 0}; }
+            return {-3, 0};
+        };
+        QCOMPARE(finish(Local(http("200 OK", QByteArray(1000, 'a'))).fetch()).size(), 1000);
+        QCOMPARE(fails(http("200 OK", QByteArray(1001, 'a'))).first, int(FeedError::BadReply));
+        QCOMPARE(fails(http("200 OK", QByteArray(20'000'000, 'a'))).first, int(FeedError::BadReply));
+        QCOMPARE(fails(http("404 Not Found", "Error")).first, int(FeedError::Missing));
+        QCOMPARE(fails(http("500 Internal Server Error", "Error")).first, int(FeedError::BadReply));
+        QCOMPARE(fails(http("429 Too Many Requests", "Error", "Retry-After: 120\r\n")), (std::pair{-1, 120.0}));
+        QCOMPARE(fails(http("503 Service Unavailable", "Error")), (std::pair{-1, 0.0}));
+        const QDateTime now = at(u"2027-01-01T08:00:00Z"_s);
+        QCOMPARE(NASAFeed::retryAfter("Fri, 01 Jan 2027 08:05:00 GMT", now), 300.0);
+        for (const char *none : {"", "soon", "-5", "nan", "inf", "Fri, 01 Jan 2027 07:00:00 GMT"}) QCOMPARE(NASAFeed::retryAfter(none, now), 0.0);
+    }
+
+    /// A list of events with an error's status is no list, though it can be read.
+    void anErrorDoesNotReplaceTheEvents() {
+        const QTemporaryDir folder;
+        const QString file = folder.filePath(u"events.json"_s);
+        const auto list = [](const QByteArray &id) {
+            return QByteArray(R"({"events": [{"id": ")" + id + R"(", "title": "A fire", "categories": [{"id": "wildfires"}], "sources": [],
+                "geometry": [{"date": "2026-12-20T00:00:00Z", "type": "Point", "coordinates": [0, 0], "magnitudeValue": 9000, "magnitudeUnit": "hectare"}]}]})");
+        };
+        Local local(http("200 OK", list("good")));
+        EventStore store(file, [&] { return local.fetch(eventfeed::largest); });
+        finish(store.refresh());
+        QCOMPARE(store.events().size(), size_t(1));
+        local.bytes = http("404 Not Found", list("bad"));
+        finish(store.refresh(QDateTime::currentDateTimeUtc().addSecs(7 * 3600)));
+        QCOMPARE(store.events()[0].id, u"good"_s);
+        QFile kept(file);
+        QVERIFY(kept.open(QIODevice::ReadOnly) && kept.readAll() == list("good"));
+    }
+
+    /// Chosen again while it loads, a layer is not checked once more after that.
+    void theSameChoiceAgainAsksNothingMore() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        Engine engine({filled(Species::Salt, folder.path()), filled(Species::Dust, folder.path())});
+        Updater updater(engine, nasa.feed());
+        updater.keepsOtherLayers = false;
+        int naps = 0;
+        updater.rest = [&](double) { ++naps; return anHour(); };
+        nasa.catalogFault = [&]() -> QByteArray {
+            engine.setShow(Show::Salt);
+            updater.choiceChanged();
+            throw NetworkError(NetworkError::NoAnswer, u"timed out"_s);
+        };
+        updater.start();
+        QTRY_VERIFY(naps > 0);
+        QCOMPARE(nasa.pages, 1);
+        // Another one is checked at once, and so is the same one while nothing is under way.
+        nasa.catalogFault = [] { return QByteArray(); };
+        engine.setShow(Show::Dust);
+        updater.choiceChanged();
+        QTRY_COMPARE(naps, 2);
+        QCOMPARE(nasa.pages, 2);
+        updater.choiceChanged();
+        QTRY_COMPARE(naps, 3);
+    }
+
+    /// The days on screen are whole, so nothing says Loading, but newer ones wait for room.
+    void newDaysThatCannotBeSavedAreNotKeptQuiet() {
+        const QTemporaryDir folder;
+        FakeNASA nasa;
+        nasa.newest = 2;
+        Engine engine({filled(Species::Salt, folder.path())});
+        Updater updater(engine, nasa.feed());
+        updater.room = [](const QString &) { return 1'000'000; };
+        QVERIFY(!finish(updater.update()) && !engine.status());
+        const auto words = Freshness::summary({updater.freshness(Species::Salt)});
+        QVERIFY(words && words->title == u"Data: The disk is nearly full. New data waits for room" && words->times.startsWith(u"Checked at "));
+        updater.room = [](const QString &) { return 2'000'000'000; };
+        QVERIFY(finish(updater.update()) && !updater.freshness(Species::Salt).isStopped);
     }
 
     /// NASA's file times from December 21 to 31, 2026: when two fields of one set appeared.

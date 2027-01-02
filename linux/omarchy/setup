@@ -33,8 +33,10 @@ braced() {
 # Everything else in the file must read the same before and after, or the file stays as it is, and left says so.
 left=false
 leave() { echo "$menu $1. The entries are in $here/menu.jsonc" >&2; left=true; }
+# One at a time, as another copy may be adding what this one takes out. The lock goes with the function.
 write_menu() {
   local action=$1 work begins ends before after ours target new how bare=false
+  ! command -v flock >/dev/null || flock -w 10 9 || fail "$menu is being edited by another copy. Try again"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' RETURN
   if [[ -e $menu ]]; then cp "$menu" "$work/read"; else [[ $action == on ]] || return 0; : >"$work/read"; fi
@@ -80,6 +82,7 @@ write_menu() {
     jq -ne --argjson after "$after" --argjson ours "$ours" '($ours | keys) - ($after | keys) == []' >/dev/null ||
       { leave "did not take the entries, so it was left alone"; return 0; }
   elif [[ ! -s $work/new ]] && grep -qF "$first, braces, new" "$work/read"; then
+    cmp -s "$work/read" "$menu" || fail "$menu changed while it was being edited. Try again"
     rm -f "$menu"   # there was none before
     return 0
   fi
@@ -93,7 +96,7 @@ write_menu() {
   cat "$work/new" >"$new" || { rm -f "$new"; fail "$menu could not be written, and is as it was"; }
   cmp -s "$work/read" "$target" || [[ ! -e $target && ! -s $work/read ]] || { rm -f "$new"; fail "$menu changed while it was being edited. Try again"; }
   mv -f "$new" "$target"
-}
+} 9<"$here/menu.jsonc"
 
 # A link to this folder, or one that leads nowhere any more.
 is_ours() { [[ -L $plugin ]] && [[ ! -e $plugin || $(readlink -f "$plugin") == $(readlink -f "$here") ]]; }

@@ -46,6 +46,8 @@ final class FieldStore {
     private(set) var waits = 0
     /// Told of a field that was here and is gone or damaged, so that nothing worked out from it stays.
     var onLoss: (FieldID) -> Void = { _ in }
+    /// Told which files a field was just read from or saved to, so that numbers from other files are worked out again.
+    var onRead: (FieldID, [FileStamp?]) -> Void = { _, _ in }
     /// For pictures of someone's own folder: nothing in it is made, changed or deleted.
     let isReadOnly: Bool
 
@@ -80,6 +82,7 @@ final class FieldStore {
         if let known = forecasts[run] { return known }
         let store = try? FieldStore(species: species, folder: runsFolder.appending(path: run.name), isReadOnly: isReadOnly)
         store?.onLoss = { [weak self] in self?.onLoss(FieldID(step: $0.step, run: run)) }
+        store?.onRead = { [weak self] in self?.onRead(FieldID(step: $0.step, run: run), $1) }
         forecasts[run] = store
         return store
     }
@@ -118,7 +121,14 @@ final class FieldStore {
         guard let store = holder(of: id), let known = store.sound[id.step] else { return false }
         return known == KeptNumbers.stamp(store.folder.appending(path: id.step.fileName))
     }
-    private func isSound(_ id: FieldID) -> Bool { isKnown(id) || field(id) != nil }
+    private func isSound(_ id: FieldID) -> Bool {
+        if isKnown(id) { return true }
+        guard let store = holder(of: id) else { return false }
+        // What is open may be from before the file changed.
+        store.open.removeAll { $0.step == id.step }
+        if let reading = store.opening[id.step], reading.source() != KeptNumbers.stamp(store.folder.appending(path: id.step.fileName)) { store.opening[id.step] = nil }
+        return store.field(id.step) != nil
+    }
 
     /// Reads on another thread what runs(after:) needs to know, so that it does not wait for it. A damaged field is given up here as it is there.
     func readJoins(after newest: ModelStep) async {
@@ -179,17 +189,30 @@ final class FieldStore {
         precondition(field.count == Self.fileSize)
         let file = folder.appending(path: step.fileName), small = Self.packedFile(file)
         if let packed {
+            let old = FileStamp(file)
             try packed.write(to: small, options: .atomic)
-            try? FileManager.default.removeItem(at: file)
+            // Another copy of the app may have saved one meanwhile.
+            if FileStamp(file) == old { Self.remove(file) }
         } else {
-            // First, because a packed file is read before a plain one.
-            try? FileManager.default.removeItem(at: small)
-            try field.write(to: file, options: .atomic)
+            // Whole on disk under another name before the packed file goes, which goes first because it is read before a plain one.
+            let part = folder.appending(path: step.fileName + ".sb-" + UUID().uuidString)
+            do {
+                try field.write(to: part, options: .withoutOverwriting)
+                Self.remove(small)
+                guard rename(part.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            } catch {
+                Self.remove(part)
+                throw error
+            }
         }
         available.insert(step)
         open.removeAll { $0.step == step }
         opening[step] = nil
+        onRead(FieldID(step: step), KeptNumbers.stamp(file))
     }
+
+    /// A file only. A folder by that name stays, with what is in it.
+    nonisolated static func remove(_ file: URL) { unlink(file.path(percentEncoded: false)) }
 
     /// Kept open while it is one of the last few used. One that is gone or damaged is given up here, so that it is downloaded again.
     /// Read on another thread. It waits for that only if nothing asked for the field in time.
@@ -203,6 +226,7 @@ final class FieldStore {
             return nil
         }
         sound[step] = reading.source()
+        onRead(FieldID(step: step), reading.source())
         open.append((step, data))
         // Around one place in the loop, and the start of the next loop.
         if open.count > 10 { open.removeFirst() }
@@ -296,7 +320,7 @@ final class FieldStore {
         guard !isReadOnly else { return }
         for old in available where old < step && !(shown.map { ($0.oldest...$0.newest).contains(old) } ?? false) {
             let file = folder.appending(path: old.fileName)
-            for one in [file, Self.packedFile(file)] { try? FileManager.default.removeItem(at: one) }
+            for one in [file, Self.packedFile(file)] { Self.remove(one) }
             available.remove(old)
             sound[old] = nil
         }

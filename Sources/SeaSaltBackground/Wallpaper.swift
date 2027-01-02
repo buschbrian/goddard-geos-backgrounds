@@ -17,6 +17,10 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     var whenShown: (CAMetalDrawable, @escaping () -> Void) -> Void = { drawable, done in
         drawable.addPresentedHandler { if $0.presentedTime > 0 { DispatchQueue.main.async(execute: done) } }
     }
+    /// The globe as a picture, or nil without room for one.
+    lazy var makeStill: (Engine.Moment) -> IOSurface? = { [unowned self] in painter.still($0, store: engine.store, second: $0.second.map { engine[$0].store }, layout: layout, in: drawn, scale: scale, size: pixels) }
+    /// Drawn behind the picture, with no words about it yet. They come when the picture goes.
+    private var unsaid: (moment: Engine.Moment, time: CFTimeInterval?)?
     /// Whether other windows cover all of it.
     lazy var isCovered: () -> Bool = { [window] in !window.occlusionState.contains(.visible) }
     /// Whether its screen is off, for a wake that nothing told of.
@@ -215,9 +219,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     /// Nil hides them. Before the center's first answer, nothing is said about positions that are missing.
-    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool) {
+    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool, isUnanswered: Bool) {
         satellites.setTracks(tracks)
-        saysMissing = hasAnswer
+        (saysMissing, words.isUnanswered) = (hasAnswer, isUnanswered)
         matchSatelliteTimer()
         draw()
     }
@@ -299,9 +303,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private func keepStill() {
         // At the time the globe is at already, so that this does not move it.
         let time = engine.lastTime ?? CACurrentMediaTime()
-        stillTime = time
         var new: IOSurface?
-        draw(at: time) { new = painter.still($0, store: engine.store, second: $0.second.map { engine[$0].store }, layout: layout, in: drawn, scale: scale, size: pixels) }
+        draw(at: time) { new = makeStill($0); return new != nil }
+        stillTime = new == nil ? nil : time
         guard let new else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -357,6 +361,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         CATransaction.setDisableActions(true)
         still.isHidden = true
         still.contents = nil
+        if let unsaid { say(unsaid.moment, at: unsaid.time) }
         CATransaction.commit()
     }
 
@@ -384,11 +389,14 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
             whenShown(drawable) { [weak self, generation] in MainActor.assumeIsolated { self?.dropStill(for: generation) } }
         }
         fresh += 1
-        draw(at: time) { painter.present($0, store: engine.store, second: $0.second.map { engine[$0].store }, layout: layout, in: drawn, scale: scale, drawable: drawable) }
+        draw(at: time) {
+            painter.present($0, store: engine.store, second: $0.second.map { engine[$0].store }, layout: layout, in: drawn, scale: scale, drawable: drawable)
+            return picture == nil
+        }
     }
 
-    /// The globe, in the way given, and everything over it.
-    private func draw(at time: CFTimeInterval, globe: (Engine.Moment) -> Void) {
+    /// The globe, in the way given, and everything over it if that globe is the one in front.
+    private func draw(at time: CFTimeInterval, globe: (Engine.Moment) -> Bool) {
         // One for the whole frame. Each layer's own then costs next to nothing.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -397,14 +405,20 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         if engine.flight != nil { restsFrom = time + 1 }
         let moves = isStill(at: time) ? nil : time
         last = (moment, (last?.count ?? 0) + 1)
-        globe(moment)
+        let isInFront = globe(moment)
         if isFlying != (engine.flight != nil) { setFrameRate(saving: saving, isPressed: isPressed) }
+        if isInFront { say(moment, at: moves) } else { unsaid = (moment, moves) }
+    }
+
+    /// Everything over the globe.
+    private func say(_ moment: Engine.Moment, at time: CFTimeInterval?) {
+        unsaid = nil
         places.note = showsHomeValue && !places.isHidden ? home.flatMap { engine.homeNote(moment, at: $0) } : nil
         setOpacity(Float(moment.view?.opacity ?? 1))
         // An empty globe says why, whatever else is hidden.
         let hidden = !showsPanels && !moment.isWaiting
         if labels.isHidden != hidden { labels.isHidden = hidden }
-        updateNames(moment, at: moves)
+        updateNames(moment, at: time)
         forecast.update(moment, showsPanels: !hidden)
         lastMoment = moment
         credit.update(moment, showsPanels: !hidden)

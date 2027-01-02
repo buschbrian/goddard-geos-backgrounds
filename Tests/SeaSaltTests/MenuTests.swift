@@ -151,6 +151,18 @@ private func blank(at file: URL) throws {
     }
 }
 
+/// Each folder is added up once for a menu, however many lines give its size.
+@MainActor @Test func aFolderIsAddedUpOnceForAMenu() throws {
+    try withLayers([.salt: 240, .dust: 240]) { stores in
+        let engine = Engine(stores: stores), contents = MenuContents(engine: engine), dust = stores.first { $0.species == .dust }!, size = 240 * FieldStore.fileSize
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size))
+        try Data(count: 1_000).write(to: dust.folder.appending(path: "more"))
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size) && contents.removable.first?.bytes == size)
+        // The next menu looks again.
+        #expect(MenuContents(engine: engine).removable.first?.bytes == size + 1_000)
+    }
+}
+
 /// While it is open the menu keeps its items, so the highlight does not jump, and only the words change.
 @MainActor @Test func anOpenMenuFollowsTheDownload() throws {
     try withLayers([.salt: 240, .rain: 45]) { stores in
@@ -221,7 +233,7 @@ private func blank(at file: URL) throws {
         #expect(text.contains(species.collection) && text.contains(String(format: "%g", species.top)))
         for variable in species.variable.split(separator: ",") where species.isModel { #expect(text.contains(variable.uppercased())) }
     }
-    for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
+    for fact in ["It is not made, sponsored or endorsed by NASA or its Goddard Space Flight Center.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
                  "clear below 15 kg/m²", "4D-EnVar", "GOCART-2G", "radiosondes", "satellite radiances", "12.5 km", "0.3125° by 0.25°", "1152 by 721", "240 fields", "550 nm", "no unit", "Dataset Details", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon",
                  "Black Marble", "Natural Earth", "EONET", "at least 53 mm/h", "no NASA page says", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
@@ -232,7 +244,7 @@ private func blank(at file: URL) throws {
     let facts = Set(Satellite.table.flatMap { [$0.source, $0.launchSource].compactMap { $0 } })
     #expect(facts.isSubset(of: links))
     links.removeAll { facts.contains($0) }
-    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
+    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "www.wildfire.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
@@ -273,6 +285,15 @@ private func blank(at file: URL) throws {
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
         #expect(every(items).contains { $0.title == "Data: Up to date" })
         #expect(every(items).contains { $0.action == #selector(App.checkForData) })
+        // An old forecast that could not be replaced is explained there too, also while the layer has a gap. With the forecast off there is nothing to explain.
+        let failed = "The forecast did not load. Trying again soon"
+        for isOn in [true, false] {
+            let engine = Engine(stores: stores, includesForecast: isOn)
+            engine.forecastStatus = failed
+            let told = every(MenuContents(engine: engine, freshness: [current]).items()).first { $0.title == "Data: Up to date" }?.accessibilityLabel()
+            #expect(told?.hasPrefix("Data: Up to date. Checked at ") == true && told?.hasSuffix(failed) == isOn)
+            #expect(every(MenuContents(engine: engine, freshness: [loading]).items()).contains { $0.title == failed } == isOn)
+        }
     }
 }
 
@@ -348,11 +369,12 @@ private func blank(at file: URL) throws {
             for species in engine.choice.species { engine[species].problem = problem }
             if here == 60 { #expect(!engine.statuses.isEmpty) }
             engine.paused = problem == nil && here == 60
+            engine.forecastStatus = "The forecast did not load. Trying again soon"
             let menu = NSMenu()
             menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")], own: [long]).items()
             #expect(menu.size.width <= 290, "\(show), \(problem ?? "loading"): \(menu.size.width)")
             for inner in menu.items.compactMap(\.submenu) { #expect(inner.size.width <= 320, "\(inner.title): \(inner.size.width)") }
-            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
+            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast, experimental\nto 5 Jan") }
         }
     } }
 }

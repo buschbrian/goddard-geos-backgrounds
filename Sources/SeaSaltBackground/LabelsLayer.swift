@@ -330,11 +330,11 @@ final class LabelsLayer: CALayer {
         CATransaction.commit()
     }
 
-    /// Wherever a forecast is drawn, on the globe or on the timeline, this says that it is experimental. Only with no panel at all does ForecastWord say it.
+    /// Wherever a forecast is drawn, on the globe or on the timeline, this says that it is experimental. Only with no panel and no timeline does ForecastWord say it.
     private func tellForecast() {
         guard let layout else { return }
         let hasDates = !dates.isHidden, isSmall = layout.statistics == nil, l = timeline, isLeft = layout.isOnLeft(l)
-        forecastNote.isHidden = window?.run == nil || !hasDates && written?.run == nil || !layout.showsAny && !isSmall
+        forecastNote.isHidden = window?.run == nil || !hasDates && (written?.run == nil || !layout.showsAny && !isSmall)
         forecastNote.say(hasDates ? Species.forecast : Species.forecastAlone)
         // Beside the dashed part: between the chart and the line, or under the dates, or over them where that line is taken.
         if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }

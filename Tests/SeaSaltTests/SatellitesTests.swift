@@ -118,6 +118,21 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     #expect(marks.shown.isEmpty)
 }
 
+/// Wallpapers are made again after many a choice, so the marks of an old one must go with it.
+@MainActor @Test func marksGoWithTheirLayer() throws {
+    weak var mark: AnyObject?
+    try autoreleasepool {
+        let marks = layer(try SatelliteFeed.decode(reply(["noaa20", "mms1", "mms2"], from: start, minutes: 20)))
+        update(marks, view(0), now: start + 600)
+        #expect(!marks.shown.isEmpty)
+        let all = try #require(Mirror(reflecting: marks).children.first { $0.label == "present" }?.value as? [AnyObject])
+        mark = all.first
+        #expect(mark != nil)
+    }
+    CATransaction.flush()
+    #expect(mark == nil)
+}
+
 /// 7.1 to 7.5 km a second over the ground's own frame, so 2,130 to 2,260 km in five minutes.
 @MainActor @Test func satellitesMoveAsFastAsTheyDo() throws {
     let tracks = try SatelliteFeed.decode(Data(contentsOf: file)), now = start.timeIntervalSince1970 + 600
@@ -155,6 +170,11 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     #expect(said(knows: true, showsPanels: false).sorted() == ["Satellites now, 1 Jan 15:42 UTC. Colors: 16 Dec", "Satellites: NASA SSCWeb"] && !words.isCard && words.taken.count == 2)
     #expect(said(isMissing: true) == [SatelliteWords.missing] && said(isMissing: true, showsPanels: false) == [SatelliteWords.missing])
     #expect(SatelliteWords.missing.contains("positions not available") && said().isEmpty)
+    // A request that failed brought no word from NASA, so none is put in its mouth.
+    #expect(said(isMissing: true) == [SatelliteWords.missing])
+    words.isUnanswered = true
+    #expect(said(isMissing: true) == [SatelliteWords.unanswered])
+    #expect(SatelliteWords.unanswered == "Satellite positions not available" && said().isEmpty)
 }
 
 private let window = FieldWindow(newest: ModelStep(date: start - 5_400)!)
@@ -492,6 +512,109 @@ private func listing(until end: Date) -> Data {
     #expect(!again.has(at: end) && again.tracks.isEmpty)
 }
 
+/// A reply is held to the satellites that were asked for, so two batches cannot bring the same one.
+@MainActor @Test func aSatelliteOfAnotherBatchIsLeftOut() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let all = Satellite.all.map(\.id)
+    let store = SatelliteStore(file: file) { address, now in
+        address == SatelliteFeed.listAddress ? listing(until: now + 40 * 86_400) : reply(all + all, from: now - SatelliteFeed.before, minutes: 60, every: 10)
+    }
+    _ = await store.refresh(now: start)
+    #expect(store.tracks.map(\.id).sorted() == all.sorted())
+    #expect(throws: FeedError.self) { try SatelliteFeed.decode(reply(["iss"], from: start, minutes: 5), of: ["noaa20"]) }
+    // The layer takes a repeat without a fault.
+    #expect(layer(store.tracks + store.tracks).knows(start))
+}
+
+@MainActor @Test func aKeptFileThatCannotBeRightIsNotRead() async throws {
+    let good = try SatelliteFeed.decode(reply(["noaa20"], from: start, minutes: 10))[0], zero = start.timeIntervalSince1970
+    func track(_ times: [Double], _ places: [SIMD3<Double>], id: String = "iss") -> SatelliteTrack { SatelliteTrack(id: id, times: times, places: places) }
+    let two = Array(good.places[0...1])
+    for bad in [track([], []), track([zero + 1e6], [two[0]]), track([zero, zero + 60], [two[0]]), track([zero + 60, zero], two), track([zero, .infinity], two),
+                track([zero, zero + 60], [two[0], SIMD3(.nan, 0, 0)]), track([zero, zero + 60], two, id: "noaa20")] {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let coder = PropertyListEncoder()
+        coder.outputFormat = .binary
+        try coder.encode(SatelliteStore.Kept(due: start + 3_600, tracks: [good, bad])).write(to: file)
+        let store = SatelliteStore(file: file) { _, _ in throw URLError(.notConnectedToInternet) }
+        await store.load()
+        #expect(store.tracks.isEmpty, "\(bad.id) \(bad.times)")
+        #expect(await store.refresh(now: start) == SatelliteStore.retryEmpty)
+    }
+}
+
+/// What is kept from before is asked for again if it ends before the next check, and what the center then leaves out brings one earlier check.
+@MainActor @Test func satellitesThatWouldRunOutAreAskedForInTime() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let hour = 3_600.0, offline = Result<Data, Error>.failure(URLError(.notConnectedToInternet)), center = Center(), store = SatelliteStore(file: file) { try await center.next($0, $1) }
+    await center.plan([nil, nil, offline])
+    #expect(await store.refresh(now: start) == SatelliteStore.retry)
+    let first = Set(store.tracks.map(\.id))
+    #expect(!first.isEmpty && first.count < Satellite.all.count)
+    // 13 hours are left of the first, less than the wait after a success.
+    #expect(await store.refresh(now: start + 15 * hour) == 16 * hour)
+    let again = await center.asked.dropFirst(3).joined()
+    #expect(first.allSatisfy(again.contains), "\(again)")
+
+    // The center now leaves one of them out, with 12 hours of it left.
+    let later = start + 31 * hour, missing = store.tracks[0].id
+    let others = Satellite.all.map(\.id).filter { $0 != missing }
+    let short = SatelliteStore(file: file) { address, now in
+        if address == SatelliteFeed.listAddress { return listing(until: now + 40 * 86_400) }
+        let ids = address.split(separator: "/")[6].split(separator: ",").map(String.init).filter(others.contains)
+        return reply(ids, from: now - SatelliteFeed.before, minutes: 28 * 60 + 10, every: 10)
+    }
+    await short.load()
+    #expect(await short.refresh(now: later) == 11 * hour, "an hour before it ends")
+    #expect(short.tracks.contains { $0.id == missing })
+    // It is all that is asked for then, so a reply without it is a bad one, with the usual hour after it. By then its track is over.
+    #expect(await short.refresh(now: later + 11 * hour) == SatelliteStore.retry)
+    #expect(await short.refresh(now: later + 12 * hour) == 16 * hour, "and no more for its sake")
+    #expect(!short.tracks.contains { $0.id == missing } && short.tracks.count == others.count)
+}
+
+/// Switching off and on begins a new task, which asks no sooner than the one before would have.
+@MainActor @Test func aSwitchDoesNotBringARequestSooner() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let center = Center(), store = SatelliteStore(file: file) { try await center.next($0, $1) }
+    await center.plan([.failure(URLError(.timedOut))])
+    #expect(await store.refresh(now: start) == SatelliteStore.retryEmpty)
+    #expect(await store.refresh(now: start + 60) == SatelliteStore.retryEmpty - 60)
+    #expect(await center.asked.count == 1)
+    // A request that the switch cuts off counts as one.
+    let cut = SatelliteStore(file: file) { try await center.next($0, $1) }
+    let task = Task { await cut.refresh(now: start) }
+    task.cancel()
+    _ = await task.value
+    let asked = await center.asked.count
+    #expect(await cut.refresh(now: start + 60) == SatelliteStore.retryEmpty - 60)
+    #expect(await center.asked.count == asked)
+}
+
+/// NASA is said to have sent none only when something came back.
+@MainActor @Test func aRequestThatFailedIsNotTakenForAnAnswer() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let center = Center(), store = SatelliteStore(file: file) { try await center.next($0, $1) }
+    var changes = 0
+    store.onChange = { changes += 1 }
+    await center.plan([.failure(URLError(.notConnectedToInternet)), .success(Data("<html>".utf8)), .failure(SatelliteFeed.Busy(seconds: 60)), nil, .failure(URLError(.timedOut))])
+    _ = await store.refresh(now: start)
+    #expect(store.hasAnswer && store.isUnanswered)
+    let before = changes
+    _ = await store.refresh(now: start + 900)
+    #expect(!store.isUnanswered && changes > before)
+    _ = await store.refresh(now: start + 1_800)
+    #expect(!store.isUnanswered)
+    // The list came, and the positions did not.
+    _ = await store.refresh(now: start + 1_860)
+    #expect(store.isUnanswered && store.tracks.isEmpty)
+}
+
 @Test func theRequestsAreFewAndCoarse() throws {
     let ends = Dictionary(uniqueKeysWithValues: Satellite.all.map { ($0.id, $0.id == "iss" ? start + 7_200 : start + 1e6) }), batches = SatelliteFeed.batches(ends, now: start)
     #expect(batches.flatMap(\.ids).sorted() == Satellite.all.map(\.id).sorted() && batches.count == 7)
@@ -509,6 +632,13 @@ private final class StandIn: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         // The test says what to answer with in a header of the session.
         let wish = request.value(forHTTPHeaderField: "X-Answer")!.split(separator: "|").map(String.init)
+        // Or with so many bytes, in parts.
+        if wish[0] == "bytes" {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!, cacheStoragePolicy: .notAllowed)
+            for sent in stride(from: 0, to: Int(wish[1])!, by: 1_000_000) { client?.urlProtocol(self, didLoad: Data(count: min(1_000_000, Int(wish[1])! - sent))) }
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let headers = wish.count > 1 ? ["Retry-After": wish[1]] : [:]
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: Int(wish[0])!, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data("\(request.url!.absoluteString) \(request.value(forHTTPHeaderField: "Accept") ?? "")".utf8))
@@ -530,6 +660,19 @@ private final class StandIn: URLProtocol, @unchecked Sendable {
         } catch { #expect((error as? SatelliteFeed.Busy)?.seconds == seconds, "\(answer): \(error)") }
     }
     for answer in ["429", "503", "500", "404", "503|soon"] { await #expect(throws: FeedError.self) { try await ask(answer) } }
+}
+
+@Test func aReplyTooLargeIsStopped() async throws {
+    func ask(_ address: String, bytes: Int) async throws -> Int {
+        let setup = URLSessionConfiguration.ephemeral
+        (setup.protocolClasses, setup.httpAdditionalHeaders) = ([StandIn.self], ["X-Answer": "bytes|\(bytes)"])
+        return try await SatelliteFeed.fetch(address, now: start, session: URLSession(configuration: setup)).count
+    }
+    let places = SatelliteFeed.address(.init(ids: ["iss"], every: 2, end: start + 7_200), now: start)
+    for (address, most) in [(SatelliteFeed.listAddress, SatelliteFeed.largestList), (places, SatelliteFeed.largest)] {
+        #expect(try await ask(address, bytes: most) == most)
+        await #expect(throws: FeedError.self) { try await ask(address, bytes: most + 1) }
+    }
 }
 
 @MainActor @Test func theAboutWindowSaysWhatSatellitesAre() {
@@ -560,11 +703,15 @@ private final class StandIn: URLProtocol, @unchecked Sendable {
 
 /// One refresh from NASA: SATELLITES_LIVE=1
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SATELLITES_LIVE"] != nil)) func asksNASAForSatellites() async throws {
-    let store = SatelliteStore(file: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)) { address, now in
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let store = SatelliteStore(file: file) { address, now in
         let data = try await SatelliteFeed.fetch(address, now: now)
         print("LIVE \(data.count) bytes unpacked: \(address)")
         return data
     }
     let wait = await store.refresh()
-    print("LIVE \(store.tracks.filter { $0.place(at: Date.now.timeIntervalSince1970) != nil }.count) known now, again in \(wait) s")
+    let known = store.tracks.filter { $0.place(at: Date.now.timeIntervalSince1970) != nil }.count
+    print("LIVE \(known) known now, again in \(wait) s")
+    #expect(known > 0, "nothing usable came back")
 }

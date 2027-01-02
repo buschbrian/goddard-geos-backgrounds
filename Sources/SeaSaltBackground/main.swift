@@ -22,9 +22,9 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     }
     let style = Style(theme: try option("--theme", .night), palette: try option("--colors", .byLayer), globe: try option("--globe", .lights), tilt: try option("--from", .south))
     if asIcon {
-        guard arguments.count == 4, show.species.count == 1, let phase = Double(arguments[1]), let longitude = Double(arguments[2])
+        guard arguments.count == 4, show.species.count == 1, let phase = place(arguments[1]), let longitude = Double(arguments[2]), longitude.isFinite
         else { throw SetupError(description: "Usage: --icon out.png PHASE LONGITUDE FIELDS [--layer NAME] [the look options of --snapshot]") }
-        return try drawIcon(to: URL(filePath: arguments[0]), folder: URL(filePath: arguments[3]), species: show.species[0], phase: phase, longitude: longitude, style: style)
+        return try drawIcon(to: URL(filePath: arguments[0]), folder: layerFolder(URL(filePath: arguments[3])), species: show.species[0], phase: phase, longitude: longitude, style: style)
     }
     let daylight = try option("--daylight", Daylight.off)
     var clock: Date?
@@ -92,12 +92,13 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     }
     let forecast = arguments.contains("--forecast")
     arguments.removeAll { $0 == "--forecast" }
-    guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = Double(arguments[2])
+    guard (3...4).contains(arguments.count), let m = arguments[1].wholeMatch(of: /(\d+)x(\d+)@(\d)/), let phase = place(arguments[2]),
+          let width = Double(m.1), let height = Double(m.2), let pixels = Double(m.3), [width, height].allSatisfy({ $0 >= 200 && pixels > 0 && $0 * pixels <= 16_384 })   // room for a globe, and no more than Metal draws
     else { throw SetupError(description: "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] [--forecast] [--events FILE] [--satellites FILE] [--spotlight NAME] [--no-places] [--no-borders] [--no-panels] [--hide legend,chart] [--details] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0] [--daylight shown|now] [--now 2027-01-01T15:00:00Z] [--lighter]") }
-    let size = CGSize(width: Double(m.1)!, height: Double(m.2)!), scale = CGFloat(Double(m.3)!)
-    let given = arguments.count == 4 ? URL(filePath: arguments[3]) : nil
+    let size = CGSize(width: width, height: height), scale = CGFloat(pixels)
+    let given = arguments.count == 4 ? try layerFolder(URL(filePath: arguments[3])) : nil
     let stores = try show.species.map { species in
-        try FieldStore(species: species, folder: given.map { show == .together ? $0.appending(path: species.folderName) : $0 } ?? FieldStore.defaultFolder(species), isReadOnly: true)
+        try FieldStore(species: species, folder: given.map { show == .together ? try layerFolder($0.appending(path: species.folderName)) : $0 } ?? FieldStore.defaultFolder(species), isReadOnly: true)
     }
     let engine = Engine(stores: stores, show: show, includesForecast: forecast)
     if forecast, engine.window?.run == nil { throw SetupError(description: "No forecast run in that folder meets the analysis") }
@@ -117,7 +118,7 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     labels.place(layout)
     labels.update(moment, status: nil)
     let home = own.first(where: \.isHome)
-    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style, home: showsPlaces ? home : nil)
+    let panels = PanelsLayer(pixelsPerPoint: scale * layout.zoom, look: style, home: home)
     layout.cover(panels, size: size)
     panels.place(layout)
     let statistics = moment.layers.map { engine[$0].statistics }
@@ -184,6 +185,15 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     else { throw SetupError(description: "The snapshot was not drawn") }
     CGImageDestinationAddImage(out, image, nil)
     guard CGImageDestinationFinalize(out) else { throw SetupError(description: "The snapshot was not saved") }
+}
+
+/// A place in the loop, from 0 to 1.
+private func place(_ text: String) -> Double? { Double(text).flatMap { (0...1).contains($0) ? $0 : nil } }
+
+/// The fields of a forecast run look like any others, so its folder is never read as a layer's. --forecast finds the run from the layer's folder.
+private func layerFolder(_ folder: URL) throws -> URL {
+    guard ForecastRun(name: folder.resolvingSymlinksInPath().lastPathComponent) == nil else { throw SetupError(description: "\(folder.lastPathComponent) holds a forecast run. Give the layer's own folder, and for the forecast --snapshot with --forecast") }
+    return folder
 }
 
 /// SeaSaltBackground --quit APP
