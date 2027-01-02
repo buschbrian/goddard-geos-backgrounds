@@ -64,6 +64,9 @@ enum NASAGrid {
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
+    // A minute or a second from its own time. The next number after the right one is the server's rounding.
+    for seconds in [60.0, -60, 1] { #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + seconds / 86_400), of: .salt, expecting: step) } }
+    #expect(throws: Never.self) { try NASAFeed.decode(reply(days: step.serverDays.nextUp), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), of: .salt, expecting: step) }
 }

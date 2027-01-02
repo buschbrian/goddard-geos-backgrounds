@@ -40,7 +40,14 @@ struct Conversion {
             return false
         }
         try after(.placed)
-        try FileManager.default.removeItem(at: plain)
+        // Another copy of the app may have saved this field anew since. Then that one stays, and the copy of the old one goes.
+        let now = FileStamp(plain)
+        if now == stamp {
+            try FileManager.default.removeItem(at: plain)
+        } else if now != nil {
+            FieldStore.remove(place)
+            return false
+        }
         try after(.removed)
         return true
     }

@@ -155,6 +155,37 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+/// Another whole field in the place of one that was read, put there by something else or saved again.
+@MainActor @Test func aReplacedFieldIsReadAgain() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true), track = engine[.salt], window = try #require(engine.window), cell = GridCell(home)
+        @MainActor func prepare() {
+            track.statistics.prepare(window)
+            track.home.prepare(window, at: cell)
+        }
+        prepare()
+        try await read(track.home) { track.home.values.count == 240 && track.statistics.values.count == 240 && track.statistics.value(window.forecast.last!) != nil && track.home.value(window.forecast.last!) != nil }
+        for (i, id) in [FieldID(step: window.oldest.advanced(by: 50)), window.forecast[3]].enumerated() {
+            let old = try #require(track.statistics.value(id)).max
+            try field(0.5, elsewhere: 2).write(to: try #require(track.store.file(id)), options: .atomic)
+            #expect(track.store.field(id) != nil)
+            #expect(track.home.value(id) != nil && track.statistics.value(id) != nil, "the old numbers stay until the new ones are here")
+            prepare()
+            try await read(track.home) { track.home.value(id) == 0.5 && track.statistics.value(id).map { $0.max != old } == true }
+            try (i == 0 ? track.store : try #require(track.store.forecast(window.run!))).save(field(0.25), for: id.step)
+            prepare()
+            try await read(track.home) { track.home.value(id) == 0.25 && track.statistics.value(id)?.max == 0.25 }
+        }
+        // Read again from the same file, nothing changes.
+        let before = (track.home.revision, track.statistics.revision)
+        track.store.keepOpen([])
+        #expect(track.store.field(window.oldest.advanced(by: 60)) != nil)
+        prepare()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(track.home.revision == before.0 && track.statistics.revision == before.1)
+    }
+}
+
 @MainActor @Test func aFieldLostWhileItIsReadLeavesNothingBehind() async throws {
     try await inFolder { folder in
         let engine = Engine(stores: [try store(.salt, in: folder)]), track = engine[.salt], window = try #require(engine.window)
@@ -404,7 +435,7 @@ private func pieces(_ path: CGPath) -> Int {
 @MainActor @Test func aClearSkyIsNeverNoughtInTheSatelliteLayer() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
-    for (latitude, rate, expected) in [(40.69, 0, "under 0.1 mm/h"), (60, 0, "under 0.1 mm/h"), (-60, 1.5, "1.50 mm/h"), (64.15, 0, "—"), (64.15, 1.5, "—"), (-60.25, 0, "—")] as [(Double, Float16, String)] {
+    for (latitude, rate, expected) in [(40.69, 0, "under 0.1 mm/h"), (60, 0, "under 0.1 mm/h"), (-60, 1.5, "1.50 mm/h"), (64.15, 0, "—"), (64.15, 1.5, "—"), (-60.25, 0, "—"), (60.1, 1.5, "—"), (-60.1, 1.5, "—"), (59.9, 1.5, "1.50 mm/h")] as [(Double, Float16, String)] {
         let store = try FieldStore(species: .observedRain, folder: folder), newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!
         let field = [Float16](repeating: rate, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, home = Place("Home", latitude, -111.88, isHome: true)
         for i in 0..<FieldWindow.count { try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i)) }
@@ -444,7 +475,7 @@ private func pieces(_ path: CGPath) -> Int {
     // Also while the first fields are still arriving.
     for count in [30, 240] {
         for i in 0..<count { try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i)) }
-        for (name, latitude, reason) in [("Anchorage", 61.22, "No estimate past 60° N"), ("Rothera Station", -67.57, "No estimate past 60° S")] {
+        for (name, latitude, reason) in [("Anchorage", 61.22, "No estimate past 60° N"), ("Rothera Station", -67.57, "No estimate past 60° S"), ("Near the Edge", 60.1, "No estimate past 60° N")] {
             let engine = Engine(stores: [try FieldStore(species: .observedRain, folder: folder)], show: .observedRain), window = try #require(engine.window), place = Place(name, latitude, -68.1, isHome: true)
             engine.seek(0.95)
             engine[.observedRain].home.computeNow(window, at: GridCell(place))

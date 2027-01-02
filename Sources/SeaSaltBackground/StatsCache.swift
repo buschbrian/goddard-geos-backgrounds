@@ -11,6 +11,8 @@ final class StatsCache {
     /// Analysis only. Forecast fields are kept apart, so they cannot reach the 30-day numbers.
     private(set) var values: [ModelStep: SaltStats] = [:]
     private var forecasts: [FieldID: SaltStats] = [:]
+    /// The files each was read from.
+    private var sources: [FieldID: [FileStamp?]] = [:]
     private(set) var revision = 0
     /// Called when everything asked for is worked out, as a paused picture draws no more frames of its own.
     var onFinish: () -> Void = {}
@@ -25,10 +27,17 @@ final class StatsCache {
 
     /// The field is no longer here. What comes in its place is read again.
     func forget(_ id: FieldID) {
-        (last, forecasts[id]) = (nil, nil)
+        (last, forecasts[id], sources[id]) = (nil, nil, nil)
         if id.run == nil { values[id.step] = nil }
         asked.remove(id)
         revision += 1
+    }
+
+    /// The field comes from these files now. Numbers from others stay until the new ones are here.
+    func check(_ id: FieldID, against source: [FileStamp?]) {
+        guard let known = sources[id], known != source else { return }
+        (last, sources[id]) = (nil, nil)
+        asked.remove(id)
     }
 
     nonisolated static func compute(_ file: URL, of species: Species) -> SaltStats? {
@@ -52,9 +61,9 @@ final class StatsCache {
             waiting += 1
             let species = store.species
             queue.async { [kept] in
-                let stats = autoreleasepool { kept.numbers(of: file) { Self.compute(file, of: species)?.bits } }.map(SaltStats.init(bits:))
+                let source = KeptNumbers.stamp(file), stats = autoreleasepool { kept.numbers(of: file) { Self.compute(file, of: species)?.bits } }.map(SaltStats.init(bits:))
                 DispatchQueue.main.async { MainActor.assumeIsolated {
-                    self.keep(stats, for: id)
+                    self.keep(stats, for: id, from: source)
                     self.waiting -= 1
                     if self.waiting == 0 {
                         self.queue.async { self.kept.save() }
@@ -73,7 +82,7 @@ final class StatsCache {
         }
     }
 
-    private func keep(_ stats: SaltStats?, for id: FieldID) {
+    private func keep(_ stats: SaltStats?, for id: FieldID, from source: [FileStamp?]? = nil) {
         // A field lost while it was being read is no longer asked for.
         guard asked.contains(id) else { return }
         // Gone or damaged, it is given up here and worked out when it has been downloaded again.
@@ -84,6 +93,7 @@ final class StatsCache {
             return
         }
         if id.run == nil { values[id.step] = stats } else { forecasts[id] = stats }
+        sources[id] = source
         revision += 1
     }
 }
