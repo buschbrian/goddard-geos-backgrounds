@@ -221,7 +221,7 @@ private func blank(at file: URL) throws {
         #expect(text.contains(species.collection) && text.contains(String(format: "%g", species.top)))
         for variable in species.variable.split(separator: ",") where species.isModel { #expect(text.contains(variable.uppercased())) }
     }
-    for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
+    for fact in ["It is not made, sponsored or endorsed by NASA or its Goddard Space Flight Center.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
                  "clear below 15 kg/m²", "4D-EnVar", "GOCART-2G", "radiosondes", "satellite radiances", "12.5 km", "0.3125° by 0.25°", "1152 by 721", "240 fields", "550 nm", "no unit", "Dataset Details", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon",
                  "Black Marble", "Natural Earth", "EONET", "at least 53 mm/h", "no NASA page says", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
@@ -232,7 +232,7 @@ private func blank(at file: URL) throws {
     let facts = Set(Satellite.table.flatMap { [$0.source, $0.launchSource].compactMap { $0 } })
     #expect(facts.isSubset(of: links))
     links.removeAll { facts.contains($0) }
-    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
+    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "www.wildfire.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
