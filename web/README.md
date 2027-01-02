@@ -122,6 +122,16 @@ To try it on this computer first, with the data of `web/data/v1` in a local stan
 
 On the free plan, as Cloudflare's documentation had it on January 1, 2027, the page's own files are free, the script answers 100,000 requests a day, and R2 gives 10 GB and 10 million reads a month. Each field or list a browser does not already have is one of each.
 
+### On GitHub Pages as well
+
+`.github/workflows/pages.yml` puts the same page on this repository's GitHub Pages address each time a change to it, to the core or to the pictures and lines in `Resources` reaches main, after the tests pass. Only the page's own files go there. The fields are too many for GitHub Pages and change every few hours, so that copy reads them from the Cloudflare address. Three settings join the two:
+
+- The repository variable `DATA_BASE` names where the data are, such as `https://NAME.workers.dev/data/`. Without it the workflow does nothing.
+- `build-site.sh` writes that address into the built `index.html` when `DATA_BASE` is set. Without it the page looks for `data/` beside itself, as on Cloudflare.
+- `PAGE` in `wrangler.jsonc` names the GitHub Pages address, and `cloudflare/data.js` then tells a browser on that address that it may read the data. No other address is named, and nothing but reading is allowed.
+
+A browser on the GitHub Pages copy therefore asks two hosts: GitHub for the page and Cloudflare for the fields. Any page on the address that `PAGE` names may read them; they are public. In the repository's settings, Pages must have GitHub Actions as its source, and after `PAGE` is set or changed the Worker needs one `wrangler deploy` before that copy can read anything.
+
 ## The fetcher
 
 `web/fetcher` is the program that will keep the fields of a published page up to date. It has never been run against NASA's server or a real bucket: only against a stand-in on one computer, and on a folder of the app's own fields. The workflow has never run either. It asks NASA for each GEOS-FP analysis field of the last 30 days once, checks it with the app's own core, and writes the files that are new in the bucket to a folder. It uses no packages, only Node 20.19 or later and the core:
