@@ -60,6 +60,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     func feed(through pace: HostPace, status: @escaping @MainActor (String) -> ServerReply? = { _ in nil }) -> NASAFeed {
         var feed = feed
         feed.get = { address, _ in try await NASAFeed.paced(address, pace) { try await self.reply($0, status) } }
+        feed.arrived = { await pace.arrived($0) }
         return feed
     }
     private func reply(_ address: String, _ status: @MainActor (String) -> ServerReply?) async throws -> ServerReply {
@@ -643,20 +644,37 @@ private final class Clock: Sendable {
     #expect(await !ask(good))
     clock.pass(HostPace.longestRest)
     #expect(await ask(good))
-    // A busy server says how long, in seconds or as a date, within reason.
+    // Lists that answer do not make the rest short again while the fields after them fail. A field that comes whole does.
+    await pace.arrived("https://a.example/x")
+    for wait in [60.0, 120, 240] {
+        for _ in 0..<2 { #expect(await ask(good)) }
+        for _ in 0..<HostPace.patience { #expect(await ask(bad)) }
+        clock.pass(wait - 1)
+        #expect(await !ask(good), "\(wait)")
+        clock.pass(1)
+    }
+    await pace.arrived("https://a.example/x")
+    for _ in 0..<2 { #expect(await ask(good)) }
+    for _ in 0..<HostPace.patience { #expect(await ask(bad)) }
+    clock.pass(HostPace.rest)
+    #expect(await ask(good), "short again")
+    // A busy server says how long, in seconds or as a date, within reason. A time shorter than the rest does not shorten it.
     let date = ModelStep.format("EEE, d MMM yyyy HH:mm:ss 'GMT'").string(from: .now.addingTimeInterval(300))
-    for (status, words, most) in [(429, "120", 120.0), (503, "7", 7), (503, date, 300), (429, "99999999", HostPace.longestAsked)] {
+    for (status, words, most) in [(429, "120", 120.0), (503, "7", HostPace.rest), (503, date, 300), (429, "99999999", HostPace.longestAsked)] {
+        await pace.arrived("https://a.example/x")
         #expect(await ask(.success(ServerReply(status: status, retryAfter: words))))
         clock.pass(most - 5)
         #expect(await !ask(good), "\(words)")
         clock.pass(5)
         #expect(await ask(good), "\(words)")
     }
-    // A busy server that names no time is still left alone at once, for the ordinary rest.
-    for (status, words) in [(429, "soon"), (503, "0"), (503, "nan")] {
+    // A busy server that names no time is still left alone at once, for the ordinary rest, which grows as any other does.
+    await pace.arrived("https://a.example/x")
+    for (wait, status, words) in [(60.0, 429, "soon"), (120, 503, "0"), (240, 503, "nan"), (480, 429, "7")] {
         #expect(await ask(.success(ServerReply(status: status, retryAfter: words))))
+        clock.pass(wait - 1)
         #expect(await !ask(good), "\(words)")
-        clock.pass(HostPace.longestRest)
+        clock.pass(1)
         #expect(await ask(good), "\(words)")
     }
     // Another error with a time counts as any failure does.

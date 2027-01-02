@@ -64,7 +64,7 @@ private:
 
 struct NASAFeed {
     /// Requests under way at one time, whatever they are for. On December 31, 2026 NASA's server gave fields faster the more
-    /// were asked for, up to ten at once. The next day it refused a computer after a burst.
+    /// were asked for, up to ten at once. It was ten until January 1, 2027.
     static constexpr int atOnce = 4;
     /// Seconds for one whole reply. Carbon fields side by side on a slow line.
     static constexpr int longestReply = 900;
