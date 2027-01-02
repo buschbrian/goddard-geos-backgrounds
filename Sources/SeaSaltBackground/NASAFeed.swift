@@ -17,6 +17,8 @@ struct Catalog: Equatable {
     let count: Int
     /// Where NASA's combined series starts, when only that one has every part of the layer. It goes on into a forecast, so each field is checked.
     var combined: ModelStep?
+    /// Only for what comes as pictures: every half-hour NASA has.
+    var halfHours: [ClosedRange<Int>]?
     var newest: ModelStep { first.advanced(by: count - 1) }
 
     /// The run starts when its name says, and has every field from the next one on.
@@ -38,6 +40,9 @@ struct Catalog: Equatable {
 }
 
 struct NASAFeed {
+    /// Only tests ask for smaller ones.
+    var pictureSize = PictureFeed.size
+
     static func base(_ species: Species) -> String {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/assim/" + species.collection
     }
@@ -51,14 +56,15 @@ struct NASAFeed {
         "https://opendap.nccs.nasa.gov/dods/GEOS-5/fp/0.25_deg/fcast/\(species.collection)/\(species.collection).\(run.name)"
     }
 
-    /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three,
-    /// and ten took about half as many again as six, with none refused.
-    static let atOnce = 10
+    /// Requests to one server at once, whatever number of layers wait for it. It was ten until January 1, 2027.
+    static let atOnce = 4
+    /// A field made of pictures asks for six.
+    static func atOnce(_ species: Species) -> Int { species.isModel ? atOnce : 1 }
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 90
-        // Ten carbon fields at once on a slow line. A connection that sends nothing ends after 90 seconds anyway.
+        // Carbon fields side by side on a slow line. A connection that sends nothing ends after 90 seconds anyway.
         c.timeoutIntervalForResource = 900
         c.httpMaximumConnectionsPerHost = atOnce
         // The first run is 450 MB or more for each layer, so stay off phone hotspots and Low Data Mode networks.
@@ -67,17 +73,47 @@ struct NASAFeed {
         return URLSession(configuration: c)
     }()
 
+    /// One for every layer and every pass.
+    private static let pace = HostPace()
+
     /// An address and a time limit in seconds. Tests put a server of their own here.
-    var get: @Sendable (String, TimeInterval) async throws -> Data = { address, timeout in
-        let (data, response) = try await session.data(for: URLRequest(url: URL(string: address)!, timeoutInterval: timeout))
-        // NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
-        guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 404 else {
-            throw FeedError.badReply("NASA's server returned an error")
+    var get: @Sendable (String, TimeInterval) async throws -> Data = { try await paced($0, pace) { [timeout = $1] in try await fetch($0, timeout) } }
+    /// Told the address of each field that came whole, which is what makes a server's next rest short again.
+    var arrived: @Sendable (String) async -> Void = { await pace.arrived($0) }
+
+    static func paced(_ address: String, _ pace: HostPace, _ fetch: @Sendable (String) async throws -> ServerReply) async throws -> Data {
+        let reply = try await pace.send(address, fetch)
+        guard reply.isAnswer else { throw FeedError.badReply("NASA's server returned an error") }
+        return reply.data
+    }
+
+    /// The most bytes an address can rightly send.
+    static func largest(_ address: String) -> Int {
+        // A picture is smaller than its pixels.
+        guard address.contains("/dods/") else { return PictureFeed.size.columns * PictureFeed.size.rows * 4 }
+        // Each part of a field is its length twice, its values, and its time, latitudes and longitudes in the same form.
+        let page = 1_000_000, part = 8 + SALT_CELLS.rawInt * 4 + 16 + 16 + (SALT_ROWS.rawInt + SALT_COLUMNS.rawInt) * 8
+        return page + (address.firstIndex(of: "?").map { address[$0...].split(separator: ",").count } ?? 0) * part
+    }
+
+    static func fetch(_ address: String, _ timeout: TimeInterval, session: URLSession = session) async throws -> ServerReply {
+        let (bytes, response) = try await session.bytes(for: URLRequest(url: URL(string: address)!, timeoutInterval: timeout))
+        defer { bytes.task.cancel() }
+        let http = response as? HTTPURLResponse, most = largest(address)
+        var reply = ServerReply(status: http?.statusCode ?? 0, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+        guard reply.isAnswer else { return reply }
+        var data: [UInt8] = []
+        // The server gives no length, so stop as it arrives.
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > most { throw FeedError.badReply("NASA's reply is too long") }
         }
-        return data
+        reply.data = Data(data)
+        return reply
     }
 
     func catalog(of species: Species) async throws -> Catalog {
+        guard species.isModel else { return try Catalog(times: String(decoding: await get(PictureFeed.times, 25), as: UTF8.self)) }
         func has(_ page: String) -> Bool { species.variable.split(separator: ",").allSatisfy { page.contains(" \($0) {") } }
         let page = String(decoding: try await get(Self.base(species) + ".das", 25), as: UTF8.self)
         var catalog = try Catalog(das: page, offset: species.timeOffset)
@@ -102,12 +138,18 @@ struct NASAFeed {
     }
 
     func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
+        guard species.isModel else { return try await observed(step, in: catalog) }
         let query = try Self.query(step, of: species, in: catalog, at: address)
-        guard address == nil, catalog.combined != nil else { return try Self.decode(await get(query, 90), of: species, expecting: step) }
+        guard address == nil, catalog.combined != nil else {
+            let field = try Self.decode(await get(query, 90), of: species, expecting: step)
+            await arrived(query)
+            return field
+        }
         // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.
         let variable = String(species.variable.prefix { $0 != "," }), t = catalog.first.distance(to: step)
         async let strip = get(Self.base(species) + ".dods?\(variable)[\(t):\(t)][\(Self.row):\(Self.row)][0:\(SALT_COLUMNS.rawInt - 1)]", 90)
         let reply = try await get(query, 90), field = try Self.decode(reply, of: species, expecting: step)
+        await arrived(query)
         guard let mine = Self.values(of: variable, in: reply, row: Self.row), let theirs = Self.row(of: variable, at: step, in: try await strip), mine == theirs else {
             throw FeedError.badReply("\(step.label) is not the analysis yet in NASA's combined series")
         }
@@ -129,7 +171,7 @@ struct NASAFeed {
         let time = start + 8 + size, columns = SALT_COLUMNS.rawInt
         guard whole(start, 4) == columns, whole(start + 4, 4) == columns, let days = list(time, 1)?[0], list(time + 16, 1) == [0],
               let across = list(time + 32, columns), across.indices.allSatisfy({ abs(across[$0] - (-180 + 0.3125 * Double($0))) < 1e-6 }) else { return nil }
-        return abs(days - step.serverDays) < 0.001 ? reply[(start + 8)..<(start + 8 + size)] : nil
+        return isTime(days, of: step) ? reply[(start + 8)..<(start + 8 + size)] : nil
     }
     /// One row of a whole field in a reply. NASA sends the parts of a sum in an order of its own.
     private static func values(of variable: String, in reply: Data, row: Int) -> Data? {
@@ -151,6 +193,9 @@ struct NASAFeed {
         return (address ?? (combined == nil ? base(species) : self.combined(species))) + ".dods" + query
     }
 
+    /// Every time of a field is a whole number of sixteenths of a day, which the server's days hold exactly. This leaves a tenth of a second for its own arithmetic.
+    private static func isTime(_ days: Double, of step: ModelStep) -> Bool { abs(days - step.serverDays) < 1e-6 }
+
     /// Rejects a field unless its grid, values and own timestamp are all as expected.
     static func decode(_ reply: Data, of species: Species, expecting step: ModelStep) throws -> Data {
         var field = Data(count: FieldStore.fileSize)
@@ -163,8 +208,101 @@ struct NASAFeed {
         }
         guard result != SALT_DECODE_MALFORMED else { throw FeedError.badReply("\(step.label) did not come whole") }
         guard result == SALT_DECODE_OK else { throw FeedError.badField("\(step.label) failed its data check") }
-        guard abs(days - step.serverDays) < 0.001 else { throw FeedError.badField("\(step.label) came back with another date") }
+        guard isTime(days, of: step) else { throw FeedError.badField("\(step.label) came back with another date") }
         return field
+    }
+}
+
+struct ServerReply: Sendable {
+    var data = Data()
+    let status: Int
+    var retryAfter: String?
+    /// NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
+    var isAnswer: Bool { status == 200 || status == 404 }
+    /// The server's own word that it wants fewer requests.
+    var isBusy: Bool { status == 429 || status == 503 }
+}
+
+/// Shares each server out among all layers, and leaves it alone for a while when it fails or asks for that. It never asks twice by itself.
+actor HostPace {
+    /// Failures with no answer between them before the server is left alone.
+    static let patience = 3
+    /// Seconds: the first rest, which doubles each time, the longest of those, and the longest that a server may ask for.
+    static let rest = 60.0, longestRest = 900.0, longestAsked = 3600.0
+    /// What a request gets while its server is left alone. It says nothing about the field.
+    static let resting = URLError(.cannotConnectToHost)
+
+    private struct Host {
+        var busy = 0, failures = 0, rests = 0, until = -Double.infinity
+        var waiting: [(id: UUID, go: CheckedContinuation<Bool, Never>)] = []
+    }
+    private var hosts: [String: Host] = [:]
+    private let now: @Sendable () -> Double
+
+    /// Seconds on a clock that nobody sets. Tests give their own.
+    init(now: @escaping @Sendable () -> Double = { [start = ContinuousClock.now] in start.duration(to: .now) / .seconds(1) }) { self.now = now }
+
+    func send(_ address: String, _ fetch: @Sendable (String) async throws -> ServerReply) async throws -> ServerReply {
+        let host = URL(string: address)?.host() ?? ""
+        try check(host)
+        try await enter(host)
+        defer { leave(host) }
+        // It may have failed for others meanwhile.
+        try check(host)
+        do {
+            let reply = try await fetch(address)
+            // An answer ends the count of failures. It does not make the next rest short again: lists can answer while every field fails.
+            if reply.isAnswer { hosts[host]!.failures = 0 } else { failed(host, asks: Self.wait(reply), isBusy: reply.isBusy) }
+            return reply
+        } catch {
+            // Not a Mac without a network. A reset at the secure greeting counts: a server that refuses an address answers so.
+            if let code = (error as? URLError)?.code, [.timedOut, .cannotConnectToHost, .networkConnectionLost, .badServerResponse, .secureConnectionFailed].contains(code) { failed(host) }
+            throw error
+        }
+    }
+
+    /// A field came whole, so the server is well and its next rest starts short again.
+    func arrived(_ address: String) { hosts[URL(string: address)?.host() ?? ""]?.rests = 0 }
+
+    private func check(_ host: String) throws { if let until = hosts[host]?.until, until > now() { throw Self.resting } }
+
+    private func failed(_ host: String, asks: Double? = nil, isBusy: Bool = false) {
+        let now = now()
+        hosts[host]!.failures += 1
+        // Those already under way when the rest began do not make it longer. A busy server is left alone at once.
+        if isBusy || hosts[host]!.failures >= Self.patience, hosts[host]!.until <= now {
+            hosts[host]!.until = now + min(Self.rest * Double(1 << min(hosts[host]!.rests, 10)), Self.longestRest)
+            hosts[host]!.rests += 1
+        }
+        // What the server asks for counts only if it is longer.
+        if let asks { hosts[host]!.until = max(hosts[host]!.until, now + min(asks, Self.longestAsked)) }
+    }
+
+    /// A number of seconds or a date, with a reply that says the server is busy.
+    private static func wait(_ reply: ServerReply) -> Double? {
+        guard reply.isBusy, let words = reply.retryAfter,
+              let seconds = Double(words) ?? headerFormat.date(from: words)?.timeIntervalSinceNow, seconds.isFinite, seconds > 0 else { return nil }
+        return seconds
+    }
+    private static let headerFormat = ModelStep.format("EEE, d MMM yyyy HH:mm:ss 'GMT'")
+
+    private func enter(_ host: String) async throws {
+        if hosts[host, default: Host()].busy < NASAFeed.atOnce { return hosts[host, default: Host()].busy += 1 }
+        let id = UUID()
+        let isIn = await withTaskCancellationHandler {
+            await withCheckedContinuation { go in
+                if Task.isCancelled { go.resume(returning: false) } else { hosts[host]!.waiting.append((id, go)) }
+            }
+        } onCancel: { Task { await self.giveUp(id, at: host) } }
+        guard isIn else { throw CancellationError() }
+    }
+    /// The next in line takes the place.
+    private func leave(_ host: String) {
+        if hosts[host]!.waiting.isEmpty { hosts[host]!.busy -= 1 } else { hosts[host]!.waiting.removeFirst().go.resume(returning: true) }
+    }
+    private func giveUp(_ id: UUID, at host: String) {
+        guard let i = hosts[host]!.waiting.firstIndex(where: { $0.id == id }) else { return }
+        hosts[host]!.waiting.remove(at: i).go.resume(returning: false)
     }
 }
 

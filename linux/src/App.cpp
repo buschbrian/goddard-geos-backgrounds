@@ -19,6 +19,7 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   colors NAME       byLayer, neon, aurora, ember, soft
   globe NAME        lights, dark, outlines
   from NAME         arctic, north, equator, south, antarctic
+  daylight NAME     day and night: off, shown (at the time shown) or now
   places, borders, panels, events, forecast    on, off or toggle
   home-value        on, off or toggle the model's value under the name of your home city
   chart NAME        what the 30-day chart draws once a home city is set: global, home
@@ -72,6 +73,14 @@ App::~App() = default;
 void App::start() {
     if (!control.listen()) throw AlreadyRunning();
     engine.secondsPerDay = settings.secondsPerDay;
+    engine.daylight = settings.daylight;
+    // The present goes on while the loop is paused.
+    auto *minutes = new QTimer(this);
+    connect(minutes, &QTimer::timeout, this, [this] {
+        if (engine.daylight != Daylight::Now || !engine.paused) return;
+        for (auto &wallpaper : wallpapers) if (!wallpaper->facts().isCovered) wallpaper->wake();
+    });
+    minutes->start(10'000);
     connect(&power, &Power::changed, this, &App::matchPower);
     connect(&desktop, &Desktop::changed, this, &App::matchScreens);
     connect(&events, &EventStore::changed, this, &App::showEvents);
@@ -128,8 +137,11 @@ void App::apply() {
 }
 
 void App::matchPower() {
+    const bool isNewMotion = engine.cutsFlights() != power.reducedMotion;
     engine.turnsGlobe = settings.turnsGlobe.value_or(!power.reducedMotion);
     engine.setCutsFlights(power.reducedMotion);
+    // A paused picture draws no more frames of its own, and reduced motion takes the sun of the time shown away.
+    if (isNewMotion) wake();
     for (auto &wallpaper : wallpapers) wallpaper->setFrameRate(power.onBattery && !settings.fullRateOnBattery, power.savesPower);
 }
 
@@ -201,11 +213,11 @@ Reply App::run(const QStringList &words) {
         return {};
     };
     const auto choose = [&](Show show) {
-        return done([&] { settings.show = show; engine.setShow(show); updater.checkNow(); });
+        return done([&] { settings.show = show; engine.setShow(show); updater.choiceChanged(); });
     };
 
     // A word too many may be a mistake in what matters, so nothing is done.
-    static const QHash<QString, int> most{{"layer", 2}, {"next", 1}, {"layers", 1}, {"theme", 2}, {"colors", 2}, {"globe", 2}, {"from", 2}, {"places", 2}, {"home-value", 2}, {"chart", 2}, {"fly", 2}, {"borders", 2}, {"panels", 2},
+    static const QHash<QString, int> most{{"layer", 2}, {"next", 1}, {"layers", 1}, {"theme", 2}, {"colors", 2}, {"globe", 2}, {"from", 2}, {"daylight", 2}, {"places", 2}, {"home-value", 2}, {"chart", 2}, {"fly", 2}, {"borders", 2}, {"panels", 2},
         {"events", 2}, {"forecast", 2}, {"panel", 3}, {"swap", 3}, {"text", 2}, {"globe-size", 2}, {"cities", 2}, {"pause", 2}, {"resume", 1}, {"speed", 2}, {"turn", 2},
         {"full-rate", 2}, {"first-day", 1}, {"newest-day", 1}, {"check", 1}, {"remove", 2}, {"status", 2}, {"quit", 1}};
     const bool isLong = command == "home" ? value != "set" && words.size() > 2 : command == "city" ? (value == "list" && words.size() > 2) || (value == "remove" && words.size() > 3)
@@ -242,6 +254,18 @@ Reply App::run(const QStringList &words) {
         const auto raw = [](Tilt t) { return look::raw(t); };
         const auto from = chosen(Settings::tilts(), raw, value);
         return from ? done([&] { settings.from = *from; apply(); }) : refused(list(Settings::tilts(), raw));
+    }
+    if (command == "daylight") {
+        const auto one = chosen(daylightChoice::all(), daylightChoice::raw, value);
+        if (!one) return refused(list(daylightChoice::all(), daylightChoice::raw));
+        Reply reply = done([&] { settings.daylight = engine.daylight = *one; });
+        // Saved, and why it may not be seen.
+        if (reply.ok && *one != Daylight::Off) {
+            if (settings.look(qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Light).theme == Theme::Day) reply.text = "The Day theme is sunlit all round, so nothing changes there";
+            else if (*one == Daylight::Shown && !daylightChoice::time(*one, QDateTime::currentDateTimeUtc(), {}, engine.secondsPerDay, engine.cutsFlights()))
+                reply.text = engine.cutsFlights() ? "Not drawn with reduced motion" : "Not drawn at the Fast speed";
+        }
+        return reply;
     }
     const auto place = [&](auto &set, const auto &one, bool on) { return done([&] { if (on) set.insert(one); else set.erase(one); apply(); }); };
     if (command == "panel") {
@@ -449,7 +473,7 @@ QString App::words() {
     if (const auto summary = Freshness::summary(fresh)) lines << summary->title + ". " + summary->times;
     if (engine.includesForecast() && window) {
         const auto layers = engine.layers();
-        lines << "Forecast: " + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()
+        lines << (window->run ? "Forecast, experimental: " : "Forecast: ") + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()
             : window->run ? plain("to " + window->last().label() + ", run started " + window->run->label())
             : engine.nextRun() ? QString("starts when the loop restarts") : engine.forecastStatus.value_or("No forecast to show yet"));
     }
@@ -477,7 +501,7 @@ QJsonObject App::json() {
     return {{"version", QCoreApplication::applicationVersion()}, {"status", words()}, {"layer", show::raw(engine.show())}, {"paused", engine.paused}, {"phase", engine.phase()},
             {"first", window ? QJsonValue(window->oldest().date().toString(Qt::ISODate)) : QJsonValue()}, {"last", window ? QJsonValue(window->last().date().toString(Qt::ISODate)) : QJsonValue()},
             {"forecast", settings.includeForecast}, {"forecastRun", window && window->run ? QJsonValue(window->run->name()) : QJsonValue()},
-            {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)},
+            {"theme", themeChoice::raw(settings.theme)}, {"colors", look::raw(settings.colors)}, {"globe", look::raw(settings.globe)}, {"from", look::raw(settings.from)}, {"daylight", daylightChoice::raw(settings.daylight)},
             {"secondsPerDay", engine.secondsPerDay}, {"turnsGlobe", engine.turnsGlobe}, {"places", settings.showPlaces}, {"borders", settings.showBorders}, {"panels", settings.showPanels},
             {"hiddenPanels", hidden}, {"swappedPanels", swapped}, {"textSize", textSize::raw(settings.arrangement.text)},
             {"globeSize", globeSize::raw(settings.arrangement.globe)}, {"cities", cityDensity::raw(settings.cities)},

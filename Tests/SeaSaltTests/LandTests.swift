@@ -134,3 +134,80 @@ private func land(_ map: [UInt8], _ latitude: Double, _ longitude: Double) -> In
     for (latitude, longitude) in [(43.5, -122.5), (53.0, -125.0), (50.0, -72.0)] { #expect(abs(red(latitude, longitude) - ground) < 8, "forest \(latitude)") }
     for (latitude, longitude) in [(47.5, -87.0), (60.0, -85.0), (25.0, -90.0)] { #expect(abs(red(latitude, longitude) - sea) < 8, "water \(latitude)") }
 }
+
+/// On the dark themes every layer leaves the coast in sight: darker as far as the color covers it, and nothing else changes.
+@MainActor @Test func everyLayerLeavesTheCoastInSight() throws {
+    let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // City lights need no land map, so without one the picture is the same but for the lines.
+    let painter = try Painter(earth: earth, widestGlobe: 1200, format: .bgra8Unorm), bare = try Painter(earth: earth, land: folder, widestGlobe: 1200, format: .bgra8Unorm)
+    let sight = Sight(center: layout.center, radius: layout.radius, longitude: 0, latitude: Double(Style().tilt.latitude), zoom: 1)
+    /// The green of the pixels within that many of a place.
+    func greens(_ pixels: [UInt8], _ latitude: Double, _ longitude: Double, reach: Int) -> [Int] {
+        let at = sight.see(NaturalEvent.point(latitude: latitude, longitude: longitude))!.point, x = Int(at.x), y = Int(size.height - at.y)
+        return (y - reach...y + reach).flatMap { row in (x - reach...x + reach).map { Int(pixels[(row * 1200 + $0) * 4 + 1]) } }
+    }
+    for species in Species.allCases {
+        let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName))
+        let full = ModelStep(index: 10_000, offset: species.timeOffset), clear = full.advanced(by: 1), faint = full.advanced(by: 2)
+        for (time, value) in [(full, species.top), (clear, species.bottom), (faint, salt_scale_value(species.core, 0.25))] {
+            try store.save([Float16](repeating: Float16(value), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        }
+        func picture(_ painter: Painter, _ time: ModelStep) throws -> [UInt8] {
+            let moment = Engine.Moment(species: species, phase: 0, longitude: 0, saltOpacity: 1, pair: (time, time, 0))
+            return [UInt8](try #require(painter.snapshot(moment, store: store, layout: layout, size: size, scale: 1, labels: nil)).dataProvider!.data! as Data)
+        }
+        for theme in [Theme.night, .dusk] {
+            painter.style = Style(theme: theme)
+            bare.style = painter.style
+            let with = try picture(painter, full), without = try picture(bare, full)
+            // Senegal, the Ivory Coast, Angola and the Cape.
+            for (latitude, longitude) in [(14.7, -17.5), (5.1, -4.0), (-12.5, 13.5), (-34.0, 18.4)] {
+                let line = greens(with, latitude, longitude, reach: 6).min()!, color = greens(without, latitude, longitude, reach: 6).min()!
+                #expect(Double(line) < 0.65 * Double(color), "\(theme) \(species) \(latitude): \(line) in \(color)")
+            }
+            for (latitude, longitude) in [(23.0, 10.0), (-20.0, -10.0)] { #expect(greens(with, latitude, longitude, reach: 12) == greens(without, latitude, longitude, reach: 12)) }
+            #expect(zip(with, without).allSatisfy { $0 <= $1 })
+            #expect(try picture(painter, clear) == picture(bare, clear), "\(theme) \(species): a line where no color hides the land")
+            // A quarter of the way up the scale too the line stands 10 steps of lightness below the color, where there are 10 to take.
+            let thin = try picture(painter, faint), thinBare = try picture(bare, faint)
+            for (latitude, longitude) in [(14.7, -17.5), (5.1, -4.0), (-12.5, 13.5), (-34.0, 18.4)] {
+                let at = sight.see(NaturalEvent.point(latitude: latitude, longitude: longitude))!.point
+                let lines = (-6...6).flatMap { y in (-6...6).map { x in ((Int(size.height - at.y) + y) * 1200 + Int(at.x) + x) * 4 } }.map { i in
+                    (color: lab((0..<3).map { Double(thinBare[i + $0]) })[0], line: lab((0..<3).map { Double(thin[i + $0]) })[0])
+                }
+                let gap = lines.map { $0.color - $0.line }.max()!, color = lines.map(\.color).max()!
+                #expect(gap > min(10, 0.5 * color), "\(theme) \(species) \(latitude): \(gap) below \(color)")
+            }
+        }
+    }
+}
+
+/// The meridians meet at the poles and a pixel there spans many. There is only sea at one and land at the other, so no shore is drawn.
+@MainActor @Test func noShoreIsDrawnAtThePoles() throws {
+    let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size, free: CGRect(origin: .zero, size: size))
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let painter = try Painter(earth: earth, widestGlobe: 2400, format: .bgra8Unorm), bare = try Painter(earth: earth, land: folder, widestGlobe: 2400, format: .bgra8Unorm)
+    for species in [Species.allAerosols, .salt] {
+        let store = try FieldStore(species: species, folder: folder.appending(path: species.folderName)), time = ModelStep(index: 10_000, offset: species.timeOffset)
+        try store.save([Float16](repeating: Float16(species.top), count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, for: time)
+        for (tilt, pole) in [(Tilt.arctic, 90.0), (.antarctic, -90)] {
+            painter.style = Style(tilt: tilt)
+            bare.style = painter.style
+            for (scale, longitude) in [(1, 0.0), (1, 77), (2, 0), (2, 45), (2, 163.3)] {
+                func picture(_ painter: Painter) throws -> [UInt8] {
+                    let moment = Engine.Moment(species: species, phase: 0, longitude: longitude, saltOpacity: 1, pair: (time, time, 0))
+                    return [UInt8](try #require(painter.snapshot(moment, store: store, layout: layout, size: size, scale: CGFloat(scale), labels: nil)).dataProvider!.data! as Data)
+                }
+                let with = try picture(painter), without = try picture(bare), wide = 1200 * scale
+                let at = Sight(center: layout.center, radius: layout.radius, longitude: longitude, latitude: Double(tilt.latitude), zoom: 1).see(NaturalEvent.point(latitude: pole, longitude: 0))!.point
+                let x = Int(at.x) * scale, y = Int(size.height - at.y) * scale, reach = 20 * scale
+                let most = (y - reach...y + reach).flatMap { row in (x - reach...x + reach).flatMap { column in (0..<3).map { (row * wide + column) * 4 + $0 } } }
+                    .map { abs(Int(with[$0]) - Int(without[$0])) }.max()!
+                #expect(most <= 2, "\(species) \(tilt) at \(longitude), scale \(scale): \(most)")
+            }
+        }
+    }
+}

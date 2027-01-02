@@ -20,7 +20,7 @@ jobs:
       - name: Tools
         run: |
           pacman -Syu --noconfirm --needed cmake foot git grim inter-font jq layer-shell-qt mesa ninja perl procps-ng \
-            qt6-base qt6-declarative qt6-shadertools quickshell sway vulkan-headers vulkan-swrast
+            qt6-base qt6-declarative qt6-shadertools quickshell sway vulkan-headers vulkan-swrast zlib
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

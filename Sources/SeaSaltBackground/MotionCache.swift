@@ -19,12 +19,13 @@ final class MotionCache {
 
     func prepare(_ pairs: [FieldPair]) {
         for pair in pairs where self[pair] == nil && working[pair] == nil {
-            guard let a = store.field(pair.a), let b = store.field(pair.b) else { continue }
-            let layer = store.species.core, from = Frozen(data: a), to = Frozen(data: b)
+            guard let a = store.prepare(pair.a), let b = store.prepare(pair.b) else { continue }
+            let layer = store.species.core
             working[pair] = Task {
-                let motion = await Task.detached(priority: .utility) { Frozen(data: Self.compute(layer, from.data, to.data)) }.value
+                let motion = await Task.detached(priority: .utility) { Self.compute(layer, a, b) }.value
+                [pair.a, pair.b].forEach(store.settle)
                 // Nil if the layer left the screen meanwhile.
-                if working.removeValue(forKey: pair) != nil { keep(pair, motion.data) }
+                if working.removeValue(forKey: pair) != nil, let motion { keep(pair, motion.data) }
             }
         }
     }
@@ -74,6 +75,11 @@ final class MotionCache {
             done.withLock { $0[i] = motion }
         }
         return done.withLock { done in work.indices.map { done[$0]! } }
+    }
+
+    nonisolated private static func compute(_ layer: SaltLayer, _ a: Opening, _ b: Opening) -> Frozen? {
+        guard let a = a.wait(), let b = b.wait() else { return nil }
+        return Frozen(data: compute(layer, a, b))
     }
 
     nonisolated static func compute(_ layer: SaltLayer, _ a: NSData, _ b: NSData) -> NSData {

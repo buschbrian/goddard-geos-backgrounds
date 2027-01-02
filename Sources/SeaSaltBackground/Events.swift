@@ -48,8 +48,8 @@ struct NaturalEvent: Equatable, Sendable {
     static let fireSizes = [10_000.0, 50_000]
     /// How much of a storm's track stays behind it.
     static let tail = 5 * day
-    /// Reports further apart than this are not joined. The centers report a storm every 6 hours, as all 103 steps in EONET's reply of
-    /// December 31, 2026 were, so one missing report leaves a gap.
+    /// Reports further apart than this have a gap between them. The centers report a storm every 6 hours, as all 103 steps in EONET's reply of
+    /// December 31, 2026 were, so one missing report leaves a gap, and the line is thin there.
     static let cadence = 9 * 3_600.0
 
     private func span(at time: Double) -> Span? { spans.first { $0.start <= time && time <= $0.end } }
@@ -78,12 +78,13 @@ struct NaturalEvent: Equatable, Sendable {
     }
 
     /// The track as a line: from each reported place to the next, along the great circle, and from the last to where the storm is shown.
-    /// Never past that time, nor across a gap. The path between two reports is not known.
-    func line(at time: Double) -> [(from: SIMD3<Double>, to: SIMD3<Double>)] {
+    /// Never past that time. The path between two reports is not known. Across a gap, which is at most a day long, the storm is shown on the
+    /// same straight path, and that part of the line is apart from the rest.
+    func line(at time: Double, acrossGaps: Bool = false) -> [(from: SIMD3<Double>, to: SIMD3<Double>)] {
         guard kind == .storm, let i = spans.firstIndex(where: { $0.start <= time && time <= $0.end }), let now = place(at: time)?.point else { return [] }
         let fixes = spans[i].fixes, oldest = time - Self.tail
         return zip(fixes, fixes.dropFirst()).flatMap { a, b -> [(from: SIMD3<Double>, to: SIMD3<Double>)] in
-            guard a.time < time, b.time > oldest, b.time - a.time <= Self.cadence else { return [] }
+            guard a.time < time, b.time > oldest, (b.time - a.time > Self.cadence) == acrossGaps else { return [] }
             // The end of the tail moves along the line, so that it never jumps.
             let from = a.time < oldest ? Self.between(a, b, oldest) : a.place, to = b.time > time ? now : b.place
             let n = max(Int(ceil(simd_distance(from, to) / 0.05)), 1), all = (0...n).map { i in simd_normalize(simd_mix(from, to, SIMD3(repeating: Double(i) / Double(n)))) }
@@ -168,7 +169,7 @@ extension Species {
     /// What can explain something seen in this layer.
     var events: Set<NaturalEvent.Kind> {
         switch self {
-        case .salt, .vapor, .rain: [.storm]
+        case .salt, .vapor, .rain, .observedRain: [.storm]
         case .carbon: [.fire]
         case .allAerosols: [.storm, .fire]
         // Its volcanic part is an average of past years, so an eruption does not explain it.

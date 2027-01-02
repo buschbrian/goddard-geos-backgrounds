@@ -20,10 +20,32 @@ parts below, which keep their own terms.
   Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight
   Center through the online data portal in the NASA Center for Climate
   Simulation. GMAO asks users to name the source in any publication.
+- IMERG satellite rain and snow, switched off for now (see the README) and
+  downloaded only when switched on and chosen. One picture and NASA's
+  color table are in Tests/Fixtures/. NASA's words: "The IMERG data were
+  provided by the NASA/Goddard Space Flight Center's Mesoscale Atmospheric
+  Processes Laboratory and PPS, which develop and compute IMERG as a
+  contribution to GPM, and archived at the NASA GES DISC."
+  Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan, 2024: GPM IMERG
+  Early Precipitation L3 Half Hourly 0.1 degree x 0.1 degree V07. Greenbelt, MD,
+  Goddard Earth Sciences Data and Information Services Center (GES DISC).
+  https://doi.org/10.5067/GPM/IMERG/3B-HH-E/07
+  https://gpm.nasa.gov/data/imerg
+- The pictures of IMERG: "We acknowledge the use of imagery provided by services
+  from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science
+  Data and Information System (ESDIS)."
+  https://nasa-gibs.github.io/gibs-api-docs/
 - Storm and wildfire reports, downloaded when chosen: NASA Earth Observatory
   Natural Event Tracker (EONET), which lists reports from the Global Disaster
-  Alert and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
+  Awareness and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
   Integrated Reporting of Wildfire Information (IRWIN) and others.
+- Positions of satellites, switched off for now (see the README) and
+  downloaded only when switched on and chosen: provided by NASA's
+  Satellite Situation Center, a service of the Space Physics Data Facility,
+  which dedicates its data to the public domain (CC0) unless otherwise noted.
+- Resources/satellites.json: facts about satellites, from the pages of agencies
+  and laboratories that each entry names, gathered on January 1, 2027.
 - Places typed by name, looked up when asked for: Apple's map service.
 
-This project is not made or endorsed by NASA.
+This is an independent project. It is not made, sponsored or endorsed by NASA
+or its Goddard Space Flight Center.

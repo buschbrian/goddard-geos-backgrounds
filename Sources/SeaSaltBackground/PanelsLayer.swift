@@ -1,35 +1,37 @@
 import AppKit
 import SaltCore
 
-/// Left of the globe, what is shown: the data, the legend and how it is made. Right, when and how much: the time, the numbers computed from the fields on screen, and their chart.
+/// Left of the globe, from the top: what is shown, how to read it and how it is made. Right: when, how much, and the 30 days.
 final class PanelsLayer: CALayer {
     private let data = CALayer(), statistics = CALayer(), how = CALayer(), left = CALayer(), right = CALayer(), trend = CALayer()
     private let pixelsPerPoint: CGFloat
-    private var subject, range, collection, measure, measured, cadence, day, time, average, computed: TextLine!
-    /// The system and who runs it, under the name of the data.
-    private var makers: [TextLine] = []
-    /// The names and values under the rule on the left. A long variable takes a second line.
+    private var subject, plain, model, day, time, average, run, spans, range: TextLine!
+    private var hasForecast = false
+    /// Dataset Details, under a rule on the left. A long value takes a second line.
     private var facts: [(name: TextLine, value: TextLine)] = []
-    private var more: TextLine!
     private var method: [TextLine] = []
     /// One layer's numbers and its line. The second is for a layer shown at the same time.
-    private struct Column { let name, mean, peak, place, share: TextLine; let line = CAShapeLayer(), marker = CALayer() }
+    private struct Column { let name, mean, peak, share: TextLine; let line = CAShapeLayer(), marker = CALayer() }
     private var columns: [Column] = []
-    /// The rows of numbers from the top down. The mean and share are left out where they are shown large.
+    /// Without room beside the globe the numbers are rows under the date, in the same order.
     private var rows: [(label: TextLine, values: [TextLine])] = []
-    private var spans: TextLine!
     private let leftRule = CALayer(), headRule = CALayer(), rightRule = CALayer()
-    private var large: [(name: TextLine, number: TextLine)] = []
+    /// Beside the globe, each label over its number. Two layers have their mean large, and two lines under it.
+    private var large: [(name: TextLine, number: TextLine)] = [], under: [(share: TextLine, peak: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
     private let colors = CALayer()
-    private var measureName, upName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
+    private var measureName, upName, acrossName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
+    /// The card of a satellite stands in the place of Dataset Details.
+    var makesRoom = false {
+        didSet { if makesRoom != oldValue { CATransaction.begin(); CATransaction.setDisableActions(true); arrange(max(arranged.count, 1)); CATransaction.commit() } }
+    }
     private var look = Style()
     private var theme: Theme { look.theme }
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
+    private var meanWords = "", shareWords = ""
     /// The layers the words are about, kept even while there are no numbers.
     private var arranged: [Species] = []
-    private static let computedWords = "Numbers computed by this app, area-weighted"
     private(set) var sparkline = CGRect.zero
     /// The home city, whose own line the chart shows unless the menu chose the global mean.
     private let home: Place?
@@ -56,23 +58,20 @@ final class PanelsLayer: CALayer {
         }
 
         subject = text(in: data, size: 28, alpha: 1)
-        makers = [text("GEOS Forward Processing (GEOS-FP)", in: data, size: 15, weight: .medium, alpha: 1), text("NASA Goddard Space Flight Center", in: data)]
-        facts = [("Collection", ""), ("Variable", ""), ("Units", ""), ("Grid", "0.3125° × 0.25°  (1152 × 721)"), ("Cadence", ""), ("Window", "")]
-            .map { (text($0.0, in: data), text($0.1, in: data)) }
-        more = text(in: data)
-        (collection, measure, measured, cadence) = (facts[0].value, facts[2].name, facts[2].value, facts[4].value)
-        method = [heading("HOW IT IS MADE", in: how)] + (0..<4).map { _ in text(in: how) }
+        plain = text(in: data, alpha: 1)
+        model = text(Species.honesty, in: data, alpha: 1)
+        facts = (0..<7).map { _ in (text(in: data), text(in: data)) }
+        method = [heading("HOW IT IS MADE", in: how)] + (0..<3).map { _ in text(in: how) }
 
         day = text(in: statistics, size: 28, alpha: 1)
         time = text(in: statistics, size: 15, weight: .medium, alpha: 1)
-        average = text(in: statistics)
-        rows = ["Global mean", "Maximum", "Where", "Area above"].map { name in
-            (text(name, in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
+        (average, run) = (text(in: statistics), text(in: statistics))
+        rows = (0..<4).map { _ in
+            (text(in: statistics), (0..<2).map { _ in text(in: statistics, weight: .medium, alpha: 1) })
         }
         columns = (0..<2).map { i in
-            Column(name: text(in: statistics, weight: .medium, alpha: 1), mean: rows[0].values[i], peak: rows[1].values[i], place: rows[2].values[i], share: rows[3].values[i])
+            Column(name: text(in: statistics, weight: .medium, alpha: 1), mean: rows[0].values[i], peak: rows[2].values[i], share: rows[1].values[i])
         }
-        computed = text(Self.computedWords, in: statistics, alpha: TextLine.quiet)
         spans = heading("", in: trend)
         range = text(in: trend)
 
@@ -88,9 +87,10 @@ final class PanelsLayer: CALayer {
             trend.addSublayer(column.marker)
         }
 
-        large = (0..<2).map { _ in (text(in: right, size: 14, weight: .medium), text(in: right, size: 62, weight: .light, alpha: 1)) }
-        (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left))
-        legendNote = text(in: left)
+        large = (0..<3).map { (text(in: right, size: 14, weight: .medium), $0 < 2 ? text(in: right, size: Layout.number, weight: .light, alpha: 1) : text(in: right, size: 24, alpha: 1)) }
+        under = (0..<2).map { _ in (text(in: right, size: 12), text(in: right, size: 12)) }
+        (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left, size: 12))
+        (acrossName, legendNote) = (text(in: left, size: 12), text(in: left, size: 12))
         colors.cornerRadius = 2
         colors.masksToBounds = true
         colors.borderWidth = 1
@@ -133,66 +133,78 @@ final class PanelsLayer: CALayer {
         }
     }
 
-    /// Closes up the rows that are shown large beside the globe and gives their room to the line.
+    /// Gives each line its place for one layer or two.
     private func arrange(_ species: Int) {
         guard let layout else { return }
-        let isLarge = layout.flanks != nil, width = Layout.labelWidth
+        let isLarge = layout.flanks != nil, isPair = species > 1, width = Layout.labelWidth
         func isOnLeft(_ r: CGRect?) -> Bool { r.map(layout.isOnLeft) ?? false }
-        func upper(_ i: Int, _ rule: Int = 2) -> CGFloat { Layout.upperLine(i, ruleAfter: rule) }
+        func upper(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 2) }
         func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
 
-        let isLong = !(more.string as? String ?? "").isEmpty
+        let showsName = layout.shows(.dataset), showsDetails = layout.shows(.details) && !makesRoom
         // At the right edge of the screen the values end there, like the numbers.
-        let isLeft = isOnLeft(layout.data), edge = isLeft ? CATextLayerAlignmentMode.left : .right, column = isLeft ? Self.factColumn : width
-        for (i, line) in ([subject!] + makers).enumerated() { line.put(at: isLeft, of: width, baseline: upper(i)) }
-        for (i, fact) in facts.enumerated() {
-            let y = upper(3 + i + (isLong && i > 1 ? 1 : 0))
-            fact.name.put(x: 0, baseline: y)
-            fact.value.put(x: column, baseline: y, edge: edge)
+        let isLeft = isOnLeft(layout.data)
+        for (i, line) in [subject!, plain!, model!].enumerated() {
+            // The last of them stays for as long as there is any panel.
+            line.isHidden = !showsName && i < 2
+            line.put(at: isLeft, of: width, baseline: upper(i))
         }
-        more.put(x: column, baseline: upper(5), edge: edge)
+        for (i, fact) in facts.enumerated() {
+            for t in [fact.name, fact.value] { t.isHidden = !showsDetails }
+            fact.name.put(x: 0, baseline: upper(3 + i))
+            fact.value.put(x: isLeft ? Self.factColumn : width, baseline: upper(3 + i), edge: isLeft ? .left : .right)
+        }
+        leftRule.isHidden = !showsDetails
         place(leftRule, after: 2)
         place(headRule, after: 2)
 
-        let middle = width - 128
-        // The names of two layers head their columns. Without room for a row of their own they replace the words about the average, which the cadence also says.
-        let names = isLarge ? 3 : 2
-        for (i, column) in columns.enumerated() { column.name.put(x: species > 1 && i == 0 ? middle : width, baseline: upper(names), edge: .right) }
-        for (i, line) in [day!, time!, average!].enumerated() { line.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(i)) }
-        let showsDate = layout.shows(.date), showsNumbers = layout.shows(.numbers)
-        for t in [day!, time!] { t.isHidden = !showsDate }
-        average.isHidden = species > 1 && !isLarge || !showsDate
-        headRule.isHidden = !showsDate
-        var line = species > 1 ? names : 2
-        // The lines this panel has with nothing turned off, so that the chart stays where it is.
-        let end = line + (isLarge ? species > 1 ? 3 : 2 : rows.count)
-        for (i, row) in rows.enumerated() {
-            let isMean = i == 0 || i == 3
-            // Without room beside the globe the mean and the share are here, and still belong to the numbers.
-            let hidden = isLarge ? i == 0 || i == 3 && species == 1 : !(isMean ? showsNumbers : showsDate)
-            row.label.isHidden = hidden
-            for (k, value) in row.values.enumerated() { value.isHidden = hidden || k >= species }
-            guard !hidden else { continue }
-            line += 1
-            row.label.put(x: 0, baseline: upper(line))
-            for (k, value) in row.values.enumerated() { value.put(x: species > 1 && k == 0 ? middle : width, baseline: upper(line), edge: .right) }
+        let onLeft = isOnLeft(layout.statistics), showsDate = layout.shows(.date), showsRows = !isLarge && layout.shows(.numbers)
+        for (i, line) in [day!, time!, average!, run!].enumerated() {
+            line.isHidden = !showsDate
+            // What the values are is across from the hours. Only one layer on an upright screen has a line for it.
+            if i == 2, isLarge || isPair { line.put(at: !onLeft, of: width, baseline: upper(1)) } else { line.put(at: onLeft, of: width, baseline: upper(min(i, 2))) }
         }
-        rightRule.isHidden = isLarge || !showsDate && !showsNumbers
-        rightRule.frame = CGRect(x: 0, y: upper(end) - 10, width: width, height: 1 / pixelsPerPoint)
-        computed.isHidden = !isLarge
-        computed.put(at: isOnLeft(layout.statistics), of: width, baseline: upper(end + 1) - 8)
+        // The labels of one layer stand close beside the numbers. Two layers are a table under their names, small enough for each maximum's place to stand in its own column.
+        let edge = onLeft ? CATextLayerAlignmentMode.left : .right
+        func reach(_ i: Int) -> CGFloat { width - CGFloat(1 - i) * Self.placeColumn }
+        for (i, column) in columns.enumerated() {
+            column.name.isHidden = !showsRows || !isPair
+            column.name.put(x: reach(i), baseline: upper(2), edge: .right)
+        }
+        for (i, line) in rows.enumerated() {
+            let hidden = !showsRows || i == 3 && !isPair, y = upper(3 + i)
+            line.label.isHidden = hidden
+            line.label.put(x: isPair ? 0 : onLeft ? Self.numberColumn : width - Self.numberColumn, baseline: y, edge: isPair ? .left : edge)
+            for (k, value) in line.values.enumerated() {
+                value.isHidden = hidden || k >= species
+                if isPair { value.put(x: reach(k), baseline: y, edge: .right) } else { value.put(at: onLeft, of: width, baseline: y) }
+            }
+            for t in [line.label] + line.values { t.resize(isPair ? 12 : Layout.text) }
+        }
+        let end = isPair ? 6 : 5
+        headRule.isHidden = !showsRows || !showsDate
+        rightRule.isHidden = isLarge || !showsDate && !showsRows
+        place(rightRule, after: end)
         for (i, t) in method.enumerated() { t.put(at: isOnLeft(layout.method), of: width, baseline: Layout.lowerLine(i)) }
 
         // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
-        let top = isLarge ? Layout.lowerLine(0) : upper(end + 1) - 8, bottom = isLarge ? -48 : -Layout.chartRoom
+        let top = isLarge ? Layout.lowerLine(0) : upper(end + 1) - 8, bottom = isLarge ? hasForecast ? -50 : -66 : -Layout.chartRoom
         spans.put(x: 0, baseline: top)
         range.put(x: width, baseline: top, edge: .right)
         sparkline = CGRect(x: 0, y: bottom, width: width, height: top - bottom - (isLarge ? 18 : 11))
         for column in columns { column.line.frame = sparkline }
 
-        for (line, part) in zip(Layout.sideLines, large) {
-            part.name.put(at: isOnLeft(layout.flanks?.right), of: Layout.side.width, baseline: line.label)
-            part.number.put(at: isOnLeft(layout.flanks?.right), of: Layout.side.width, baseline: line.number)
+        let numbersOnLeft = isOnLeft(layout.flanks?.right), side = Layout.side.width
+        for (i, part) in large.enumerated() {
+            let isShown = i < 2 || !isPair, line = isPair && i < 2 ? (label: Layout.pairLines[i][0], number: Layout.pairLines[i][1]) : Layout.sideLines[i]
+            (part.name.isHidden, part.number.isHidden) = (!isShown, !isShown)
+            part.name.put(at: numbersOnLeft, of: side, baseline: line.label)
+            part.number.put(at: numbersOnLeft, of: side, baseline: line.number)
+        }
+        for (line, part) in zip(Layout.pairLines, under) {
+            (part.share.isHidden, part.peak.isHidden) = (!isPair, !isPair)
+            part.share.put(at: numbersOnLeft, of: side, baseline: line[2])
+            part.peak.put(at: numbersOnLeft, of: side, baseline: line[3])
         }
         placeLegend(species, isLeft: layout.flanks.map { layout.isOnLeft($0.left) } ?? true)
     }
@@ -204,7 +216,8 @@ final class PanelsLayer: CALayer {
         colors.frame = CGRect(x: start, y: foot, width: width, height: height)
         measureName.put(at: isLeft, of: Layout.side.width, baseline: Layout.sideLines[0].label)
         upName.put(x: beside, baseline: Layout.sideLines[0].number, edge: edge)
-        // Two layers have their ticks across under the square too.
+        // Two layers have their ticks across under the square too, with the name beside them.
+        acrossName.put(x: beside, baseline: foot - 17, edge: edge)
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
@@ -219,7 +232,8 @@ final class PanelsLayer: CALayer {
         colors.contents = Self.legendPicture(look, species)
         measureName.say(first.legend.measure)
         upName.say(isShared ? "\(species[1].name) ↑" : "")
-        legendNote.say(isShared ? "\(first.name) →" : first.legend.note)
+        acrossName.say(isShared ? "\(first.name) →" : "")
+        legendNote.say(Species.words(species, theme).note)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
@@ -229,13 +243,23 @@ final class PanelsLayer: CALayer {
         }
         marks = (isShared ? [0, 0.1, top] : first.ticks).map { ($0, isShared ? text($0) : nil, text($0)) }
     }
-    private static let factColumn: CGFloat = 82
+    private static let factColumn: CGFloat = 82, numberColumn: CGFloat = 58, placeColumn: CGFloat = 114
+
+    private func sayDetails(_ species: [Species], hasForecast: Bool) {
+        let lines = Species.details(species, hasForecast: hasForecast).flatMap { fact in
+            fact.value.split(separator: "\n").flatMap { facts[0].value.broken(String($0), to: Layout.labelWidth - Self.factColumn) }.enumerated().map { ($0 == 0 ? fact.name : "", $1) }
+        }
+        for (i, fact) in facts.enumerated() {
+            fact.name.say(i < lines.count ? lines[i].0 : "")
+            fact.value.say(i < lines.count ? lines[i].1 : "")
+        }
+    }
 
     func place(_ layout: Layout) {
         self.layout = layout
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        data.isHidden = layout.data == nil || !layout.shows(.dataset)
+        data.isHidden = layout.data == nil || !layout.showsAny
         statistics.isHidden = layout.statistics == nil || !layout.shows(.date) && (layout.flanks != nil || !layout.shows(.numbers))
         if let r = layout.data { data.frame = r.snapped(to: pixelsPerPoint) }
         if let r = layout.statistics { statistics.frame = r.snapped(to: pixelsPerPoint) }
@@ -258,19 +282,15 @@ final class PanelsLayer: CALayer {
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         subject.say(isShared ? Show.together.name : first.name)
         subject.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
-        collection.say(first.collection)
-        let parts = isShared ? species.map { "\($0.variable.uppercased()), \($0.name.lowercased())" } : more.broken(first.variableNote, to: Layout.labelWidth - Self.factColumn)
-        facts[1].value.say(parts[0])
-        more.say(parts.dropFirst().joined(separator: " "))
-        measure.say(first.measure.label)
-        measured.say(first.measure.value)
-        cadence.say(first.cadence)
-        let words = first.method + (layout?.flanks == nil ? [Self.computedWords] : [])
-        for (i, line) in method.dropFirst().enumerated() { line.say(i < words.count ? words[i] : "") }
-        let above = "above " + String(format: "%g", first.shareLevel) + first.shareUnit
-        rows[3].label.say("Area " + above)
+        plain.say(Species.words(species, theme).plain)
+        model.say(first.honesty)
+        sayDetails(species, hasForecast: false)
+        for (line, words) in zip(method.dropFirst(), first.method) { line.say(words) }
+        let level = String(format: "%g", first.shareLevel) + first.shareUnit
+        meanWords = first.counted.mean + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit)
+        shareWords = "\(first.counted.share) above " + level
+        for (row, words) in zip(rows, [meanWords, shareWords, "Maximum", ""]) { row.label.say(words) }
         for (i, column) in columns.enumerated() {
-            column.name.isHidden = i >= species.count || !isShared
             column.line.isHidden = i >= species.count
             guard i < species.count else { column.marker.isHidden = true; continue }
             let ink = species[i].textColor(in: colors, on: theme)
@@ -281,10 +301,9 @@ final class PanelsLayer: CALayer {
             column.line.strokeColor = ofHome ? theme.home : species[i].color(at: species[i].accent, alpha: 0.9, in: colors)
             column.marker.backgroundColor = ofHome ? theme.home : species[i].color(at: 1, alpha: 1, in: colors)
         }
-        // The mean of each layer, or the mean of one and the area it covers.
         for (i, part) in large.enumerated() {
-            part.name.say(isShared ? "\(species[i].name), global mean" : i == 0 ? "Global mean" + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit) : "Global area " + above)
-            part.number.foregroundColor = species[isShared ? i : 0].textColor(in: colors, on: theme)
+            part.name.say(isShared && i < 2 ? "\(species[i].name), global mean" : [meanWords, shareWords, "Maximum"][i])
+            part.number.foregroundColor = species[isShared && i < 2 ? i : 0].textColor(in: colors, on: theme)
         }
         showLegend(species)
         arrange(species.count)
@@ -327,21 +346,30 @@ final class PanelsLayer: CALayer {
         let label = step.labelParts
         day.say((isForecast ? "Forecast, " : "") + label.day)
         time.say(label.time)
-        average.say(shown.run != nil && layout?.flanks != nil ? "Run started \(shown.run!.label)" : step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
-        facts[5].value.say(window.run == nil ? "\(FieldWindow.count) fields, \(FieldWindow.days) days" : "\(FieldWindow.days) days, then 5 of forecast")
+        average.say(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
+        // Without room beside the globe the timeline names it.
+        run.say(layout?.flanks != nil ? shown.run?.words ?? "" : "")
+        if hasForecast != (window.run != nil) {
+            hasForecast.toggle()
+            arrange(species.count)
+        }
+        sayDetails(species, hasForecast: window.run != nil)
         for (i, (column, stats)) in zip(columns, stats).enumerated() {
             let now = stats.value(shown)
             let mean = now.map { species[i].mean($0.mean) } ?? "—", share = now.map { String(format: "%.1f%%", $0.shareAbove * 100) } ?? "—"
-            column.mean.say(mean)
-            large[i].number.say(mean)
-            column.peak.say(now.map { species[i].peak($0.max) } ?? "—")
-            // Two places side by side leave room for one decimal.
-            column.place.say(now.map {
-                String(format: isShared ? "%.1f° %@, %.1f° %@" : "%.2f° %@, %.2f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N",
-                       abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
-            } ?? "—")
-            column.share.say(share)
-            if !isShared { large[1].number.say(share) }
+            let peak = now.map { species[i].peak($0.max) } ?? "—"
+            let place = now.map {
+                String(format: "%.1f° %@, %.1f° %@", abs($0.maxLatitude), $0.maxLatitude < 0 ? "S" : "N", abs($0.maxLongitude), $0.maxLongitude < 0 ? "W" : "E")
+            }
+            for (line, words) in [(column.mean, mean), (column.share, share), (column.peak, peak), (rows[3].values[i], isShared ? place ?? "—" : ""), (large[i].number, mean)] { line.say(words) }
+            if isShared {
+                under[i].share.say("\(shareWords): \(share)")
+                under[i].peak.say("Maximum: \(peak)" + (place.map { " at \($0)" } ?? ""))
+            } else {
+                large[1].number.say(share)
+                large[2].number.say(peak)
+                for label in [large[2].name, rows[2].label] { label.say("Maximum" + (place.map { " at \($0)" } ?? "")) }
+            }
         }
 
         // Two lines share one axis, so their heights compare.
@@ -349,10 +377,11 @@ final class PanelsLayer: CALayer {
             : homes.map { cache in window.steps.map { cache.values[$0] } }
         func number(_ value: Float) -> String { home == nil ? species[0].mean(value) : species[0].here(value) }
         // The heading says whose line it is, and a long name is cut short before it reaches the range.
+        let isCounted = home.map { species[0].counts(GridCell($0)) } ?? true
         func head(_ words: String) {
             range.say(words)
-            let ending = moment.loaded != nil ? ", \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) FIELDS" : ", \(FieldWindow.days) DAYS"
-            var name = home?.name.uppercased() ?? "GLOBAL MEAN"
+            let ending = !isCounted ? "" : moment.loaded != nil ? ", \(all.map { $0.compactMap { $0 }.count }.min() ?? 0) FIELDS" : ", \(FieldWindow.days) DAYS"
+            var name = home?.name.uppercased() ?? species[0].counted.chart
             let room = Layout.labelWidth - (words.isEmpty ? 0 : range.frame.width + 12)
             if home != nil, spans.width(of: name + ending) > room {
                 while !name.isEmpty, spans.width(of: name + "…" + ending) > room { name.removeLast() }
@@ -363,10 +392,13 @@ final class PanelsLayer: CALayer {
         let known = all.joined().compactMap { $0 }
         guard let low = known.min(), let high = known.max() else {
             for column in columns { column.line.path = nil; column.marker.isHidden = true }
-            head("")
+            head(isCounted ? "" : "No estimate past 60° \(home!.latitude < 0 ? "S" : "N")")
             return
         }
-        head((isShared ? "Both " : "") + "\(number(low)) to \(number(high))" + (home == nil ? "" : species[0].shareUnit))
+        // A dry field at home reads "under 0.1" in the satellite layer, which leaves little room for the name. Above that and under 0.1 even the strongest is a minimum.
+        let isSeen = home != nil && !species[0].isModel, isMinimum = isSeen && number(high) != number(0) && high < 0.1
+        let least = isMinimum ? "peak " : isSeen && number(low) == number(0) ? "up to " : "\(number(low)) to "
+        head((isShared ? "Both " : "") + (number(low) == number(high) && !isMinimum ? "" : least) + number(high) + (isMinimum ? "+" : "") + (home == nil ? "" : species[0].shareUnit))
         // On the timeline each day of the chart is over its own date, so a forecast shortens it.
         let width = sparkline.width * (layout?.chart == nil ? 1 : window.boundary)
         func point(_ i: Int, _ v: Float) -> CGPoint {

@@ -155,6 +155,37 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
     }
 }
 
+/// Another whole field in the place of one that was read, put there by something else or saved again.
+@MainActor @Test func aReplacedFieldIsReadAgain() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true), track = engine[.salt], window = try #require(engine.window), cell = GridCell(home)
+        @MainActor func prepare() {
+            track.statistics.prepare(window)
+            track.home.prepare(window, at: cell)
+        }
+        prepare()
+        try await read(track.home) { track.home.values.count == 240 && track.statistics.values.count == 240 && track.statistics.value(window.forecast.last!) != nil && track.home.value(window.forecast.last!) != nil }
+        for (i, id) in [FieldID(step: window.oldest.advanced(by: 50)), window.forecast[3]].enumerated() {
+            let old = try #require(track.statistics.value(id)).max
+            try field(0.5, elsewhere: 2).write(to: try #require(track.store.file(id)), options: .atomic)
+            #expect(track.store.field(id) != nil)
+            #expect(track.home.value(id) != nil && track.statistics.value(id) != nil, "the old numbers stay until the new ones are here")
+            prepare()
+            try await read(track.home) { track.home.value(id) == 0.5 && track.statistics.value(id).map { $0.max != old } == true }
+            try (i == 0 ? track.store : try #require(track.store.forecast(window.run!))).save(field(0.25), for: id.step)
+            prepare()
+            try await read(track.home) { track.home.value(id) == 0.25 && track.statistics.value(id)?.max == 0.25 }
+        }
+        // Read again from the same file, nothing changes.
+        let before = (track.home.revision, track.statistics.revision)
+        track.store.keepOpen([])
+        #expect(track.store.field(window.oldest.advanced(by: 60)) != nil)
+        prepare()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(track.home.revision == before.0 && track.statistics.revision == before.1)
+    }
+}
+
 @MainActor @Test func aFieldLostWhileItIsReadLeavesNothingBehind() async throws {
     try await inFolder { folder in
         let engine = Engine(stores: [try store(.salt, in: folder)]), track = engine[.salt], window = try #require(engine.window)
@@ -179,6 +210,27 @@ private func field(_ value: Float16, at cell: GridCell = GridCell(home), elsewhe
         engine.show = .dust
         #expect(engine.layers == [.salt])
         try await read(engine[.dust].home) { engine[.dust].home.values.count == 240 }
+    }
+}
+
+@MainActor @Test func theWordsAtHomeAreMadeOnceForEachField() async throws {
+    try await inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder)]), window = try #require(engine.window)
+        engine[.salt].home.computeNow(window, at: GridCell(home))
+        // Three fields at 60 frames a second, on two screens. Each has another value.
+        engine.seek(100.6 / Double(window.intervals))
+        var seen: [String] = []
+        for i in 0...180 {
+            for _ in 0..<2 {
+                let note = try #require(engine.homeNote(engine.advance(to: Double(i) / 60), at: home))
+                if seen.last != note.text { seen.append(note.text) }
+            }
+        }
+        #expect(seen.count >= 3 && engine.homeWords.made == seen.count, "\(seen), \(engine.homeWords.made)")
+        // A field that is lost is a dash at once.
+        let id = window.shown(at: engine.phase)
+        engine[.salt].home.forget(id)
+        #expect(engine.homeNote(engine.advance(to: 3), at: home)?.text == "—" && engine.homeWords.made == seen.count + 1)
     }
 }
 
@@ -334,7 +386,7 @@ private func pieces(_ path: CGPath) -> Int {
                     panels.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104), arrangement: arrangement))
                     panels.update(engine.advance(to: 0), stats: show.species.map { engine[$0].statistics }, homes: show.species.map { engine[$0].home })
                     let all = words(panels), heading = try #require(all.first { ($0.string as? String)?.hasPrefix("WOLVER") == true })
-                    let range = try #require(all.first { ($0.string as? String)?.contains(" to ") == true })
+                    let range = try #require(all.first { ($0.string as? String)?.wholeMatch(of: #/(Both )?<?[\d.]+ to .*/#) != nil })
                     #expect((heading.string as! String).contains("…, 30 DAYS"), "\(heading.string!)")
                     #expect(heading.frame.minX >= -1 && heading.frame.maxX + 8 <= range.frame.minX && range.frame.maxX <= Layout.labelWidth + 2, "\(show) \(size): \(heading.frame) \(range.frame)")
                     #expect(lines(panels).count == show.species.count)
@@ -360,7 +412,7 @@ private func pieces(_ path: CGPath) -> Int {
         contents.showsHomeValue = false
         contents.arrangement = Arrangement(chart: .global)
         #expect(every(contents.items()).first { $0.action == #selector(App.toggleHomeValue) }?.state == .off && charts(contents).map(\.state) == [.on, .off])
-        let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+        let name = settingsName(), settings = UserDefaults(suiteName: name)!
         defer { settings.removePersistentDomain(forName: name) }
         #expect(Arrangement(in: settings).chart == .home)
         Arrangement(chart: .global).save(in: settings)
@@ -375,6 +427,68 @@ private func pieces(_ path: CGPath) -> Int {
 @Test func aSmallValueNeverReadsAsNothing() {
     #expect(Species.rain.here(0.04) == "0.04" && Species.rain.here(0.004) == "<0.01" && Species.rain.here(0) == "0.00" && Species.rain.here(12.34) == "12.3")
     #expect(Species.salt.here(0.0004) == "<0.001" && Species.salt.here(0.0123) == "0.012" && Species.vapor.here(8.25) == "8.2")
+    let seen = Species.observedRain
+    #expect(seen.here(0) == "under 0.1" && seen.here(0.004) == "under 0.1" && seen.here(0.04) == "0.04" && seen.here(2) == "2.00")
+}
+
+/// NASA's pictures of IMERG are clear below 0.1 mm/h, and beyond 60° also where there is no estimate.
+@MainActor @Test func aClearSkyIsNeverNoughtInTheSatelliteLayer() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for (latitude, rate, expected) in [(40.69, 0, "under 0.1 mm/h"), (60, 0, "under 0.1 mm/h"), (-60, 1.5, "1.50 mm/h"), (64.15, 0, "—"), (64.15, 1.5, "—"), (-60.25, 0, "—"), (60.1, 1.5, "—"), (-60.1, 1.5, "—"), (59.9, 1.5, "1.50 mm/h")] as [(Double, Float16, String)] {
+        let store = try FieldStore(species: .observedRain, folder: folder), newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!
+        let field = [Float16](repeating: rate, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }, home = Place("Home", latitude, -111.88, isHome: true)
+        for i in 0..<FieldWindow.count { try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i)) }
+        let engine = Engine(stores: [store], show: .observedRain), window = try #require(engine.window), moment = engine.advance(to: 0), cache = engine[.observedRain].home
+        cache.computeNow(window, at: GridCell(home))
+        #expect(engine.homeNote(moment, at: home)?.text == expected, "\(latitude) \(rate)")
+        #expect(cache.values.count == (expected == "—" ? 0 : 240), "the line in the chart")
+    }
+}
+
+/// A city with dry hours keeps its name beside the range.
+@MainActor @Test func aDryFieldLeavesRoomForTheName() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!, city = Place("Salt Lake City", 40.76, -111.89, isHome: true)
+    for (wettest, expected) in [(0, "under 0.1 mm/h"), (0.004, "under 0.1 mm/h"), (0.04, "peak 0.04+ mm/h"), (2.5, "up to 2.50 mm/h")] as [(Float16, String)] {
+        let store = try FieldStore(species: .observedRain, folder: folder.appending(path: "\(wettest)"))
+        for i in 0..<FieldWindow.count {
+            let field = [Float16](repeating: i == 7 ? wettest : 0, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+            try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i))
+        }
+        let engine = Engine(stores: [store], show: .observedRain), window = try #require(engine.window), panels = PanelsLayer(pixelsPerPoint: 2, home: city)
+        engine[.observedRain].home.computeNow(window, at: GridCell(city))
+        panels.place(Layout(size: CGSize(width: 1800, height: 1169), free: CGRect(x: 0, y: 70, width: 1800, height: 1065)))
+        panels.update(engine.advance(to: 0), stats: [engine.statistics], homes: [engine[.observedRain].home])
+        let all = words(panels).compactMap { $0.string as? String }
+        #expect(all.contains(expected) && all.contains("SALT LAKE CITY, 30 DAYS"), "\(all)")
+    }
+}
+
+/// Too far north or south for the satellite layer's numbers, the chart says why it is empty.
+@MainActor @Test func aHomeBeyondTheEstimateSaysWhy() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let newest = ModelStep(date: ISO8601DateFormatter().date(from: "2026-12-30T13:30:00Z")!)!, store = try FieldStore(species: .observedRain, folder: folder)
+    let field = [Float16](repeating: 1, count: Int(SALT_CELLS)).withUnsafeBytes { Data($0) }
+    // Also while the first fields are still arriving.
+    for count in [30, 240] {
+        for i in 0..<count { try store.save(field, for: FieldWindow(newest: newest).oldest.advanced(by: i)) }
+        for (name, latitude, reason) in [("Anchorage", 61.22, "No estimate past 60° N"), ("Rothera Station", -67.57, "No estimate past 60° S"), ("Near the Edge", 60.1, "No estimate past 60° N")] {
+            let engine = Engine(stores: [try FieldStore(species: .observedRain, folder: folder)], show: .observedRain), window = try #require(engine.window), place = Place(name, latitude, -68.1, isHome: true)
+            engine.seek(0.95)
+            engine[.observedRain].home.computeNow(window, at: GridCell(place))
+            for size in [CGSize(width: 1512, height: 982), CGSize(width: 900, height: 1440)] {
+                let panels = PanelsLayer(pixelsPerPoint: 2, home: place)
+                panels.place(Layout(size: size, free: CGRect(x: 0, y: 70, width: size.width, height: size.height - 104)))
+                panels.update(engine.advance(to: 0), stats: [engine.statistics], homes: [engine[.observedRain].home])
+                let all = words(panels).compactMap { $0.string as? String }
+                #expect(all.contains(name.uppercased()) && all.contains(reason) && !all.contains { $0.contains("FIELDS") }, "\(all)")
+                #expect(lines(panels).isEmpty)
+            }
+        }
+    }
 }
 
 /// Near the edge of the globe a name is faint, also in the second after a visit.
@@ -398,4 +512,17 @@ private func pieces(_ path: CGPath) -> Int {
         #expect(strength(visited) <= most + 0.001, "\(longitude): \(strength(visited)) of \(most)")
     }
     #expect(faint > 0)
+}
+
+/// The chart shows the home's line whether or not the names of cities are on the globe, in a saved picture as on the desktop.
+@MainActor @Test func aPictureKeepsTheHomesChartWithoutCityNames() async throws {
+    try await inFolder { folder in
+        let stored = try store(.salt, in: folder), out = folder.appending(path: "out.png"), at = ["--home", "40.69,-111.88=Millcreek"]
+        @MainActor func picture(_ more: [String]) throws -> Data {
+            try snapshot([out.path, "1512x982@1", "0.5", stored.folder.path, "--no-places"] + more)
+            return try Data(contentsOf: out)
+        }
+        let world = try picture([])
+        #expect(try picture(at) != world && picture(at + ["--chart", "global"]) == world)
+    }
 }

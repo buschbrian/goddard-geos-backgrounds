@@ -84,6 +84,11 @@ final class PlacesLayer: CALayer {
     /// For a crowded list: how far each name has faded in, and whether it has its place.
     private let isCrowded: Bool
     private var fades: [(value: Double, isOn: Bool, box: CGRect)], last: Double?
+    private var clearances: [Clearance]
+    /// Where a name stands at its dot: 0 is the usual side, over or under it, 1 the other of the two, 2 the right and 3 the left.
+    private struct Stand: Equatable { var side = 0, off: CGFloat = 0 }
+    /// Only for the home and the city visited, whose names go to another side where the symbol of an event needs the place. A name fades before it moves.
+    private var turns: [(at: Stand, next: Stand?, value: Double)]
     private static let fadeTime = 0.35
     private static let apart: CGFloat = 8
     /// Seconds after a visit in which names still take their time.
@@ -98,7 +103,8 @@ final class PlacesLayer: CALayer {
         noteArt = NameArt(theme: look.theme, pixelsPerPoint: pixelsPerPoint, font: .monospacedDigitSystemFont(ofSize: MapClass.place.font.pointSize, weight: .medium), ink: look.theme.home)
         let own = own.filter(\.isHome) + own.filter { !$0.isHome }
         marks = (own + cities.places.filter { place in !own.contains { $0.name == place.name } }).map { ($0, CALayer(), CALayer()) }
-        (isCrowded, fades) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count))
+        (isCrowded, fades, clearances) = (cities.isCrowded, Array(repeating: (0, false, .null), count: marks.count), Array(repeating: Clearance(), count: marks.count))
+        turns = Array(repeating: (Stand(), nil, 1), count: marks.count)
         super.init()
         let spots = [art, homeArt].map { ($0.dot(), 2 * ($0.dotRadius + NameArt.halo)) }
         for (place, dot, text) in marks {
@@ -117,7 +123,7 @@ final class PlacesLayer: CALayer {
     }
     override init(layer: Any) {
         let other = layer as! PlacesLayer
-        (art, homeArt, noteArt, look, marks, pixelsPerPoint, isCrowded, fades) = (other.art, other.homeArt, other.noteArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [])
+        (art, homeArt, noteArt, look, marks, pixelsPerPoint, isCrowded, fades, clearances, turns) = (other.art, other.homeArt, other.noteArt, other.look, [], other.pixelsPerPoint, other.isCrowded, [], [], [])
         super.init(layer: layer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -146,9 +152,11 @@ final class PlacesLayer: CALayer {
     }
 
     /// The name, which slides from the right of its dot to the left as the globe turns, so it needs no jump to stay inside. And both together.
-    private func room(of place: Place, at anchor: CGPoint, _ view: Flight.View?) -> (box: CGRect, whole: CGRect, hasNote: Bool) {
-        let reach = (place.isHome ? homeArt : art).dotRadius + 3, (width, height, hasNote) = box(of: place, view), along = (anchor.x - center.x) / radius
-        let box = CGRect(x: anchor.x - width * (along + 1) / 2, y: place.isSouth ? anchor.y - reach - height : anchor.y + reach, width: width, height: height)
+    private func room(of place: Place, at anchor: CGPoint, _ view: Flight.View?, _ stand: Stand) -> (box: CGRect, whole: CGRect, hasNote: Bool) {
+        let reach = (place.isHome ? homeArt : art).dotRadius + 3 + stand.off, (width, height, hasNote) = box(of: place, view), along = (anchor.x - center.x) / radius
+        let x = stand.side < 2 ? anchor.x - width * (along + 1) / 2 : stand.side == 2 ? anchor.x + reach : anchor.x - reach - width
+        let y = stand.side > 1 ? anchor.y - height / 2 : place.isSouth == (stand.side == 0) ? anchor.y - reach - height : anchor.y + reach
+        let box = CGRect(x: x, y: y, width: width, height: height)
         return (box, box.union(CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8)), hasNote)
     }
     /// Names fade near the edge of the globe.
@@ -164,18 +172,47 @@ final class PlacesLayer: CALayer {
     func kept(for view: Flight.View?, longitude: Double? = nil) -> CGRect? {
         if view == nil, !isHidden, let longitude, let home = marks.first?.place, home.isHome,
            let (anchor, facing) = Sight(center: center, radius: radius, longitude: longitude, latitude: Double(look.tilt.latitude)).see(home.point) {
-            let room = room(of: home, at: anchor, nil)
-            return strength(of: room.box, facing) > 0 ? room.whole : nil
+            let room = room(of: home, at: anchor, nil, turns[0].at)
+            guard strength(of: room.box, facing) > 0 else { return nil }
+            return turns[0].next.map { room.whole.union(self.room(of: home, at: anchor, nil, $0).whole) } ?? room.whole
         }
         guard !isHidden, let view, view.showsPlace, let i = visited(view) else { return nil }
+        if turns[i].at != Stand() || turns[i].next != nil {
+            return [turns[i].at, turns[i].next].compactMap { $0 }.map { room(of: marks[i].place, at: center, view, $0).whole }.reduce(.null) { $0.union($1) }
+        }
         let place = marks[i].place, art = place.isHome ? homeArt : art, reach = art.dotRadius + 3, (width, height, _) = box(of: place, view)
         return CGRect(x: center.x - width / 2, y: place.isSouth ? center.y - reach - height : center.y - 8, width: width, height: reach + height + 8)
     }
 
-    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Home comes first, then events, then cities.
+    /// The symbol of an event is never hidden, so the name of the home, or of the city visited, goes to a side without one, and without a track
+    /// where there is such a side. It goes back when its usual side is free. True when names of events have to make room for it anew.
+    func giveWay(to events: [EventsLayer.Shown], view: Flight.View?, longitude: Double, at time: Double? = nil) -> Bool {
+        guard !isHidden, view?.isMoving != true else { return false }
+        let first = view == nil ? marks.first?.place.isHome == true ? 0 : nil : visited(view), held = events.filter { $0.markOpacity > 0 }
+        let sight = Sight(center: center, radius: radius, longitude: longitude, latitude: view?.latitude(from: look.tilt) ?? Double(look.tilt.latitude), zoom: view?.zoom ?? 1)
+        var isNew = false
+        for i in marks.indices where i == first || turns[i].at != Stand() || turns[i].next != nil {
+            let place = marks[i].place, now = turns[i].next ?? turns[i].at
+            guard let (anchor, facing) = sight.see(place.point) else { turns[i] = (Stand(), nil, 1); continue }
+            let symbols = i == first ? held.compactMap(\.marks.first) : [], tracks = i == first ? held.flatMap { $0.marks.dropFirst() } : []
+            func box(_ stand: Stand) -> CGRect { room(of: place, at: anchor, view, stand).box }
+            func gap(_ stand: Stand, _ all: [CGRect]) -> CGFloat { all.map(box(stand).gap).min() ?? .infinity }
+            /// As near the middle of the globe as its usual place, and with that much room.
+            func has(_ stand: Stand, _ room: CGFloat, _ all: [CGRect]) -> Bool { gap(stand, all) >= room && strength(of: box(stand), facing) >= min(strength(of: box(Stand()), facing), 1) }
+            let every = symbols + tracks, all = [0, 8, 16].flatMap { off in (0...3).map { Stand(side: $0, off: off) } }
+            let to = has(Stand(), now == Stand() ? 1 : 8, every) ? Stand() : has(now, 1, every) ? now
+                : all.first { has($0, 5, every) } ?? (has(now, 1, symbols) ? now : all.first { has($0, 3, symbols) } ?? now)
+            guard to != now else { continue }
+            isNew = true
+            turns[i] = time == nil || last == nil || fades[i].value == 0 ? (to, nil, 1) : to == turns[i].at ? (to, nil, turns[i].value) : (turns[i].at, to, turns[i].value)
+        }
+        return isNew
+    }
+
+    /// Every strength follows from where the globe is, so names fade as they meet and never blink. Home comes first, then events, then cities, and what is clear is for satellites.
     /// Only a crowded list needs the time. Without one, as in a still, its names are there at once.
     /// During a visit names take turns as in a crowded list, and the city visited comes first.
-    func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], at time: Double? = nil) {
+    func update(longitude: Double, view: Flight.View? = nil, events: [EventsLayer.Shown] = [], clear: [CGRect] = [], at time: Double? = nil) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -189,6 +226,7 @@ final class PlacesLayer: CALayer {
         last = time
         settling = view != nil ? 1 : max(settling - passed, 0)
         let takesTurns = isCrowded || view != nil, first = visited(view)
+        if takesTurns { held += clear.map { ($0, 1) } }
         for n in marks.indices {
             let i = first.map { n == 0 ? $0 : n <= $0 ? n - 1 : n } ?? n, (place, dot, text) = marks[i]
             guard let (anchor, facing) = sight.see(place.point) else {
@@ -197,7 +235,13 @@ final class PlacesLayer: CALayer {
                 continue
             }
             let art = place.isHome ? homeArt : art, named = art.width(place.name)
-            let (box, whole, hasNote) = room(of: place, at: anchor, view), note = hasNote ? note : nil
+            if let to = turns[i].next {
+                turns[i].value -= step
+                if turns[i].value <= 0 { turns[i] = (to, nil, step < 1 ? 0 : 1) }
+            }
+            let stand = turns[i].at, (box, whole, hasNote) = room(of: place, at: anchor, view, stand), note = hasNote ? note : nil
+            // Names of events make room for it first.
+            if turns[i].next == nil, turns[i].value < 1, !events.contains(where: { $0.opacity > 0 && $0.box.intersects(whole) }) { turns[i].value = min(turns[i].value + step, 1) }
             if place.isHome, note == nil { noteLayer.isHidden = true }
             let along = (anchor.x - center.x) / radius
             var strength = strength(of: box, facing)
@@ -215,13 +259,15 @@ final class PlacesLayer: CALayer {
                 if fades[i].isOn { held.append((whole, 1)) }
                 strength = min(strength, fades[i].value)
             } else { for other in before where strength > 0 {
-                let gap = max(whole.minX - other.box.maxX, other.box.minX - whole.maxX, whole.minY - other.box.maxY, other.box.minY - whole.maxY)
+                let gap = whole.gap(to: other.box)
                 strength = min(strength, max((gap - 4) / 5, 1 - other.strength * 10))
             } }
             if !takesTurns {
                 // Never more than it has near the edge of the globe.
                 if settling > 0 { strength = min(max(strength, fades[i].value - step), fades[i].value + step, most) }
                 fades[i] = (max(strength, 0), strength > 0, whole)
+                clearances[i].step(whole, from: clear, by: step)
+                strength = min(strength, clearances[i].value)
             }
             let hidden = strength <= 0
             if dot.isHidden != hidden { (dot.isHidden, text.isHidden) = (hidden, hidden) }
@@ -233,19 +279,20 @@ final class PlacesLayer: CALayer {
                 text.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
             }
             if !takesTurns { held.append((whole, strength)) }
-            shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: strength))
-            (dot.opacity, text.opacity) = (Float(strength), Float(strength))
+            let said = strength * turns[i].value
+            shown.append(.init(name: place.name, anchor: anchor, box: box, opacity: said))
+            (dot.opacity, text.opacity) = (Float(strength), Float(said))
             dot.position = anchor
             guard let note else { text.position = CGPoint(x: box.midX, y: box.midY); continue }
-            // Each line slides across its dot as one alone would.
-            func middle(_ line: CGFloat) -> CGFloat { anchor.x - line * (along + 1) / 2 + line / 2 }
+            // Each line slides across its dot as one alone would, or begins or ends beside it.
+            func middle(_ line: CGFloat) -> CGFloat { stand.side == 2 ? box.minX + line / 2 : stand.side == 3 ? box.maxX - line / 2 : anchor.x - line * (along + 1) / 2 + line / 2 }
             text.position = CGPoint(x: middle(named), y: box.maxY - art.height / 2)
             if noteText != note.text || noteLayer.contents == nil, let picture = noteArt.name(note.text) {
                 noteText = note.text
                 noteLayer.contents = picture
                 noteLayer.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
             }
-            noteLayer.opacity = Float(strength * note.strength)
+            noteLayer.opacity = Float(said * note.strength)
             noteLayer.position = CGPoint(x: middle(noteArt.width(note.text)), y: box.minY + noteArt.height / 2)
         }
     }

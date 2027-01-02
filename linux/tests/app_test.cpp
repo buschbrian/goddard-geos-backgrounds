@@ -1,6 +1,7 @@
 // The program's own parts: settings, commands, the socket, what the desktop tells, and the words about downloads.
 #include "App.h"
 #include "FieldStore.h"
+#include <QCryptographicHash>
 #include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,6 +68,37 @@ private slots:
         QVERIFY(s.arrangement == Arrangement({Panel::Chart, Panel::Legend}, {Row::Middle}, TextSize::Large, GlobeSize::Medium, ChartSubject::Global) && s.ownCities == own && !s.showHomeValue);
         QVERIFY(s.cities == CityDensity::Most);
         QVERIFY(s.look(true).theme == Theme::Day && s.look(false).theme == Theme::Night);
+    }
+
+    void dayAndNightIsKept() {
+        const QString file = home.filePath("daylight.conf");
+        const auto stored = [&] { return QSettings(file, QSettings::IniFormat).value("daylight").toString(); };
+        { QVERIFY(Settings(file).daylight == Daylight::Off); }
+        QCOMPARE(stored(), "off");
+        for (const auto &[one, word] : {std::pair{Daylight::Shown, "shown"}, {Daylight::Now, "now"}, {Daylight::Off, "off"}}) {
+            Settings s(file);
+            s.daylight = one;
+            QVERIFY(s.save());
+            QCOMPARE(stored(), word);
+            QVERIFY(Settings(file).daylight == one);
+        }
+        QSettings(file, QSettings::IniFormat).setValue("daylight", "noon");
+        QVERIFY(Settings(file).daylight == Daylight::Off);
+
+        App app;
+        const auto run = [&](const QString &line) { return app.run(line.split(' ', Qt::SkipEmptyParts)); };
+        const auto now = [&] { return QJsonDocument::fromJson(run("status --json").text.toUtf8())["daylight"].toString(); };
+        QVERIFY(run("theme night").ok && run("daylight shown").ok && now() == "shown" && Settings().daylight == Daylight::Shown);
+        QCOMPARE(run("speed fast").text, "");
+        QCOMPARE(run("daylight shown").text, "Not drawn at the Fast speed");
+        // A pause at the Fast speed does not turn the day on.
+        QVERIFY(run("pause").ok);
+        QCOMPARE(run("daylight shown").text, "Not drawn at the Fast speed");
+        QVERIFY(run("resume").ok);
+        QVERIFY(run("daylight now").text.isEmpty() && now() == "now");
+        QVERIFY(run("theme day").ok && run("daylight now").text.contains("Day theme"));
+        QVERIFY(!run("daylight noon").ok && !run("daylight").ok && !run("daylight now please").ok && now() == "now");
+        QVERIFY(run("daylight off").ok && run("theme night").ok && run("speed normal").ok && now() == "off");
     }
 
     void aBrokenSettingFallsBack() {
@@ -473,6 +505,10 @@ private slots:
             const auto [code, said] = started(still + more, environment);
             QVERIFY2(code == 1 && said.contains("WIDTHxHEIGHT"), qPrintable(more.join(' ') + ": " + said));
         }
+        for (const auto &[more, word] : {std::pair{QStringList{"0.5", "--daylight", "noon"}, "--daylight"}, {QStringList{"0.5", "--now", "noon"}, "--now"}}) {
+            const auto [code, said] = started(still + more, environment);
+            QVERIFY2(code == 1 && said.contains(word), qPrintable(said));
+        }
     }
 
     void aStillFliesOnlyToACity() {
@@ -489,17 +525,63 @@ private slots:
         const ModelStep step = *ModelStep::at(QDateTime::fromString("2026-12-30T13:30:00Z", Qt::ISODate));
         // One older than any kept, and what a save left behind.
         for (const int i : {-400, -1, 0}) store.save(QByteArray(FieldStore::fileSize, 0), step.advanced(i));
-        QFile old(folder + "/20261215_1330.f16.V2XuRo");
+        QFile old(folder + "/20261215_1330.f16.sb-V2XuRo");
         QVERIFY(old.open(QFile::WriteOnly) && old.write("old") == 3 && old.flush() && old.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFile::FileModificationTime));
         old.close();
-        const auto list = [&] { return QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot); };
+        const auto list = [&] {
+            QStringList all;
+            for (const QFileInfo &one : QDir(folder).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+                QFile file(one.filePath());
+                QCryptographicHash sum(QCryptographicHash::Sha256);
+                all << one.fileName() + (file.open(QFile::ReadOnly) && sum.addData(&file) ? " " + sum.result().toHex() : QString());
+            }
+            return all;
+        };
         const QStringList before = list();
-        started({"--snapshot", home.filePath("still.png"), "64x64@1", "0.5", folder}, QProcessEnvironment::systemEnvironment());
+        const QString picture = home.filePath("changes-nothing.png");
+        QVERIFY(!QFile::exists(picture));
+        // The last moment, which is the field that is here.
+        const auto [code, said] = started({"--snapshot", picture, "64x64@1", "1", folder}, QProcessEnvironment::systemEnvironment());
+        QVERIFY2(code == 0, qPrintable(said));
+        QCOMPARE(QImage(picture, "PNG").size(), QSize(64, 64));
         QCOMPARE(list(), before);
         QCOMPARE(before.size(), 4);
         // The app clears its own folder.
         FieldStore(Species::Salt, folder);
         QVERIFY(!QFile::exists(old.fileName()));
+    }
+
+    /// Its fields would be shown as analyses, without a word that they are a forecast.
+    void aStillRefusesAForecastRunAsTheAnalysis() {
+        const QString folder = home.filePath("runs"), run = folder + "/forecast/20261231_00", picture = home.filePath("run.png");
+        QVERIFY(QDir().mkpath(run) && QFile::link(run, home.filePath("linked")));
+        for (const QString &one : {run, run + "/", run + "/.", home.filePath("linked")}) {
+            const auto [code, said] = started({"--snapshot", picture, "64x64@1", "0.95", one}, QProcessEnvironment::systemEnvironment());
+            QVERIFY2(code == 1 && said.contains("is a forecast run") && !QFile::exists(picture), qPrintable(one + ": " + said));
+        }
+    }
+
+    void theStatusCallsAForecastExperimental() {
+        fill(Species::Salt, FieldWindow::count);
+        const QString runs = FieldStore::defaultFolder(Species::Salt) + "/forecast/" + ForecastRun::dayOf(newest.advanced(1)).name();
+        QVERIFY(QDir().mkpath(runs));
+        for (int i = 1; i <= FieldWindow::forecastCount; ++i) {
+            QFile file(runs + "/" + newest.advanced(i).fileName());
+            QVERIFY(file.open(QFile::WriteOnly) && file.resize(FieldStore::fileSize));
+        }
+        {
+            Settings s;
+            s.show = Show::Salt;
+            s.includeForecast = true;
+            QVERIFY(s.save());
+        }
+        {
+            App app;
+            const QString words = app.run({"status"}).text;
+            QVERIFY2(words.contains("\nForecast, experimental: to 5 Jan 2027"), qPrintable(words));
+            QVERIFY(app.run({"forecast", "off"}).ok);
+        }
+        QVERIFY(QDir(FieldStore::defaultFolder(Species::Salt)).removeRecursively());
     }
 
     void thePackageCanRunItsChecks() {

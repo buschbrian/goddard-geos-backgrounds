@@ -15,9 +15,10 @@ using namespace Qt::StringLiterals;
 static bool contains(const std::vector<Species> &all, Species s) { return std::ranges::find(all, s) != all.end(); }
 
 std::optional<Freshness::Words> Freshness::summary(const std::vector<Freshness> &all, const QTimeZone &zone) {
-    if (all.empty() || !std::ranges::all_of(all, [](const Freshness &f) { return f.here == FieldWindow::count; })) return {};
+    const auto stopped = std::ranges::find_if(all, &Freshness::isStopped);
+    if (all.empty() || (stopped == all.end() && !std::ranges::all_of(all, [](const Freshness &f) { return f.here == FieldWindow::count; }))) return {};
     const auto date = [](const Freshness &f) { return f.newest ? f.newest->date() : QDateTime::fromSecsSinceEpoch(0); };
-    const Freshness &oldest = *std::ranges::min_element(all, {}, date);
+    const Freshness &oldest = stopped != all.end() ? *stopped : *std::ranges::min_element(all, {}, date);
     const auto clock = [&](const QDateTime &t) { return QLocale().toString(t.toTimeZone(zone).time(), QLocale::ShortFormat); };
     std::optional<QDateTime> checked;
     for (const Freshness &f : all) if (f.checked && (!checked || *f.checked < *checked)) checked = f.checked;
@@ -156,6 +157,10 @@ void Updater::checkSoon() {
     if (d->nap) Errand::stop(d->nap); else d->isAskedAgain = true;
 }
 
+void Updater::choiceChanged() {
+    if (d->nap || d->passShow != d->engine.show()) checkNow();
+}
+
 void Updater::checkNow() {
     ++d->choices;
     Errand::stop(d->nap);
@@ -193,8 +198,9 @@ Freshness Updater::freshness(Species species) const {
     const Track &track = d->engine[species];
     const auto newest = Private::newest(track);
     const bool inUse = d->isChosen(species) || d->isKept(track);
+    const bool isLoading = d->loading == species || contains(d->beside, species);
     const auto state = [&]() -> QString {
-        if ((d->loading == species || contains(d->beside, species)) && track.here() < FieldWindow::count) {
+        if (isLoading && track.here() < FieldWindow::count) {
             return u"Loading, %1 of %2 fields"_s.arg(track.here()).arg(FieldWindow::count);
         }
         if (!newest) return inUse ? track.problem.value_or(u"Waiting to load"_s) : u"Not downloaded"_s;
@@ -204,7 +210,8 @@ Freshness Updater::freshness(Species species) const {
         if (!track.checked) return u"Not checked yet"_s;
         return dueAfter(*newest).secsTo(now()) > 10'800 ? u"NASA's next fields are late"_s : u"Up to date"_s;
     };
-    return {newest, track.here(), track.checked, inUse ? d->next : std::nullopt, state()};
+    return {newest, track.here(), track.checked, inUse ? d->next : std::nullopt, state(),
+            inUse && !isLoading && track.problem && !track.isFilling() && track.here() < FieldWindow::count};
 }
 
 // Downloads

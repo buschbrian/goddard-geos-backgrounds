@@ -312,7 +312,7 @@ private let size = CGSize(width: 1200, height: 1200), layout = Layout(size: size
     let texture = try #require(device.makeTexture(descriptor: d))
     for (layers, theme) in [([.salt], .night), ([.salt], .day), ([.rain], .night), ([.salt, .dust], .night)] as [([Species], Theme)] {
         let style = Style(theme: theme)
-        salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core)
+        salt_renderer_prepare(renderer, style.core(layers: 1).look, style.globe.core, false)
         var kept: [[Data]] = []
         for species in layers {
             let place = folder.appending(path: species.folderName), names = try FileManager.default.contentsOfDirectory(atPath: place.path).filter { $0.hasSuffix(".f16") }.sorted()[120...121]

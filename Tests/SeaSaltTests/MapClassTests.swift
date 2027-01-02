@@ -98,19 +98,21 @@ private func read(_ title: String, _ category: String, _ reports: [(date: String
         #expect(track.map(\.place) == known.reversed().map(\.place) && track.allSatisfy { places.contains($0.place) && (0..<1).contains($0.age) }, "hour \(hour)")
         #expect(track.map(\.age) == track.map(\.age).sorted())
     }
-    #expect(days.allSatisfy { storm.line(at: seconds($0)).isEmpty }, "reports a day apart are not joined")
+    #expect(days.allSatisfy { storm.line(at: seconds($0)).isEmpty }, "reports a day apart are not joined as others are")
+    let far = try read("Tropical Cyclone A", "severeStorms", [(days[0], 0, "40"), ("2026-12-01T06:00:00Z", 1, "40"), (days[2], 2, "40"), ("2026-12-03T06:00:00Z", 3, "40")], unit: #""kts""#)
+    #expect(far.spans.count == 2 && far.line(at: seconds(days[2]) + 3_600, acrossGaps: true).isEmpty, "nothing is across more than a day")
     #expect(storm.track(at: seconds(days[0]) - 1).isEmpty && storm.track(at: seconds(days[19]) + 1).isEmpty)
     #expect(try read("Wildfire in A", "wildfires", [(days[0], 0, "9000")], unit: #""hectare""#).track(at: seconds(days[0]) + 3_600).isEmpty)
 }
 
-/// The line joins the reports in order, along the great circle, up to the time shown. It is open across a gap.
+/// The line joins the reports in order, along the great circle, up to the time shown. A gap is a part of its own.
 @Test func aLineJoinsReportsAndStaysOpenAcrossAGap() throws {
     // Every 6 hours, but for one of 12 after the fifth report.
     let hours = [0, 6, 12, 18, 24, 36, 42, 48, 54, 60], start = seconds("2026-12-10T00:00:00Z")
     let storm = try read("Tropical Cyclone A", "severeStorms", hours.enumerated().map { (ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: start + Double($1) * 3_600)), 3 * Double($0), "40") }, unit: #""kts""#)
     let fixes = storm.spans[0].fixes
-    #expect(storm.spans.count == 1 && zip(fixes, fixes.dropFirst()).map { ($1.time - $0.time) / 3_600 }.max() == 12)
     func latitude(_ p: SIMD3<Double>) -> Double { asin(p.y) * 180 / .pi }
+    #expect(storm.spans.count == 1 && zip(fixes, fixes.dropFirst()).map { ($1.time - $0.time) / 3_600 }.max() == 12)
     for minute in stride(from: 1, through: 60 * 60, by: 7) {
         let now = start + Double(minute) * 60, line = storm.line(at: now), shown = try #require(storm.place(at: now)?.point)
         #expect(line.allSatisfy { latitude($0.to) <= latitude(shown) + 1e-6 && latitude($0.from) < latitude($0.to) }, "no part is after the time shown")
@@ -118,6 +120,10 @@ private func read(_ title: String, _ category: String, _ reports: [(date: String
         #expect(line.allSatisfy { abs(simd_length($0.from) - 1) < 1e-9 && simd_distance($0.from, $0.to) <= 0.051 })
         // It reaches the storm, but not in the gap.
         #expect((line.last.map { simd_distance($0.to, shown) < 1e-9 } ?? false) == !(24 * 60 + 1...36 * 60).contains(minute), "\(minute)")
+        // The gap has its own part, on the path the storm is shown on, and never past the time shown.
+        let gap = storm.line(at: now, acrossGaps: true)
+        #expect(gap.allSatisfy { latitude($0.from) >= 12 - 1e-6 && latitude($0.to) <= min(15, latitude(shown)) + 1e-6 })
+        #expect(abs(gap.map { latitude($0.to) - latitude($0.from) }.reduce(0, +) - min(max(latitude(shown) - 12, 0), 3)) < 1e-6, "\(minute)")
         // Nothing else is left out.
         let whole = line.map { latitude($0.to) - latitude($0.from) }.reduce(0, +)
         #expect(abs(whole - (min(latitude(shown), 12) + max(latitude(shown) - 15, 0))) < 1e-6, "\(minute)")
@@ -150,8 +156,13 @@ private func read(_ title: String, _ category: String, _ reports: [(date: String
         let top = try #require((0..<n).first { y in (0..<n).contains { north.ink[y * n + $0] } }), tip = (0..<n).filter { north.ink[top * n + $0] }
         #expect(tip.reduce(0, +) > tip.count * n / 2)
     }
-    let centers = try [Mark.Strength.unknown, .below, .hurricane].map { strength in let p = try pixels(.storm(strength, isSouth: false)); return p.ink[p.width / 2 * p.width + p.width / 2] }
-    #expect(centers == [false, false, true])
+    // In the middle and 2 points over it: a dash in an open ring, an open ring, a full one. And no arm is cut off from its body.
+    func inks(_ strength: Mark.Strength, up: Int) throws -> Bool { let p = try pixels(.storm(strength, isSouth: false)); return p.ink[(p.width / 2 - 4 * up) * p.width + p.width / 2] }
+    #expect(try [Mark.Strength.unknown, .below, .hurricane].map { try [inks($0, up: 0), inks($0, up: 2)] } == [[true, false], [false, false], [true, true]])
+    for strength in [Mark.Strength.unknown, .below] {
+        let p = try pixels(.storm(strength, isSouth: false)), middle = Double(p.width) / 2, radius = 4 * 0.515 * 10.5 - 2.4
+        #expect((0..<72).allSatisfy { let a = Double($0) * .pi / 36; return p.ink[Int(middle + radius * sin(a)) * p.width + Int(middle + radius * cos(a))] }, "the ring is whole")
+    }
     let forms = try [Mark.Strength.unknown, .below, .hurricane].map { strength in try pixels(.storm(strength, isSouth: false)).ink.count { $0 } }
     #expect(forms == forms.sorted() && Set(forms).count == 3)
     // At the size on screen, by how much of each pixel is ink: the filled symbol has at least 1.4 times the ink of the open one.
@@ -200,6 +211,86 @@ private func storm(_ id: String, _ place: (Int) -> (latitude: Double, longitude:
 }
 private func middle(_ longitude: Double) -> Engine.Moment { Engine.Moment(species: .rain, phase: 12 / (Double(window.intervals) / 8), window: window, longitude: longitude, saltOpacity: 1) }
 
+/// As SatellitesLayer does it on the desktop and in a still.
+@MainActor private func arrange(_ places: PlacesLayer, _ events: EventsLayer, _ moment: Engine.Moment, at time: Double? = nil) {
+    func report() { events.update(moment, at: time, kept: places.kept(for: moment.view, longitude: moment.longitude)) }
+    report()
+    if places.giveWay(to: events.shown, view: moment.view, longitude: moment.longitude, at: time) { report() }
+    places.update(longitude: moment.longitude, view: moment.view, events: events.shown, at: time)
+}
+
+/// A fire anywhere near the home, or near the city visited, keeps its flame, and no word is on it or on its leader. Live, a name fades before it moves.
+@MainActor @Test func noNameIsOnASymbol() throws {
+    let look = Style(tilt: .equator), layout = layout(1512, 982), home = Place("Juba", 4.85, 31.58, isHome: true), start = window.oldest.date.timeIntervalSince1970
+    func fire(_ latitude: Double, _ longitude: Double) -> NaturalEvent {
+        NaturalEvent(id: "\(latitude) \(longitude)", name: "Wildfire in South Sudan", kind: .fire, hectares: 60_000, spans: [.init(start: start, end: start + 30 * 86_400, fixes: [.init(time: start, place: NaturalEvent.point(latitude: latitude, longitude: longitude), size: 60_000)])], sources: [])
+    }
+    func make() -> (PlacesLayer, EventsLayer) {
+        let places = PlacesLayer(pixelsPerPoint: 1, look: look, own: [home], cities: .own), events = EventsLayer(pixelsPerPoint: 1, look: look)
+        places.place(layout)
+        events.place(layout)
+        places.note = .init(text: "0.452", widest: "0.000", strength: 1)
+        return (places, events)
+    }
+    var turned = 0
+    for view in [nil, Flight.View(place: home)] as [Flight.View?] {
+        // In points on the screen, from the home.
+        let step = 1 / (layout.radius / layout.zoom * (view?.zoom ?? 1)) * 180 / .pi
+        for x in stride(from: -60.0, through: 60, by: 6) { for y in stride(from: -60.0, through: 60, by: 6) {
+            let (places, events) = make()
+            events.events = [fire(4.85 + y * step, 31.58 + x * step)]
+            var moment = middle(31.58)
+            moment.species = .carbon
+            moment.view = view
+            arrange(places, events, moment)
+            let own = try #require(places.shown.first), fire = try #require(events.shown.first), flame = fire.marks[0]
+            #expect(own.opacity == 1 && fire.markOpacity == 1, "\(x) \(y)")
+            #expect(!own.box.intersects(flame) && (fire.opacity == 0 || !own.box.intersects(fire.box)), "\(x) \(y)")
+            if fire.opacity > 0 {
+                // From the flame to the nearest point of its name.
+                let to = CGPoint(x: min(max(fire.anchor.x, fire.box.minX), fire.box.maxX), y: min(max(fire.anchor.y, fire.box.minY), fire.box.maxY))
+                for i in 0...20 { #expect(!own.box.contains(CGPoint(x: fire.anchor.x + (to.x - fire.anchor.x) * Double(i) / 20, y: fire.anchor.y + (to.y - fire.anchor.y) * Double(i) / 20)), "\(x) \(y): a leader in the word") }
+            }
+            if own.box.midY < own.anchor.y { turned += 1 }
+        } }
+    }
+    #expect(turned > 20, "\(turned)")
+    // A fire that comes up over the name.
+    let (places, events) = make()
+    var moment = middle(31.58), last: EventsLayer.Shown?, moved = 0
+    moment.species = .carbon
+    for frame in 0..<360 {
+        if frame == 120 { events.events = [fire(4.85 + 22 * 180 / .pi / (layout.radius / layout.zoom), 31.58)] }
+        arrange(places, events, moment, at: Double(frame) / 60)
+        let own = try #require(places.shown.first)
+        if let last, abs(last.box.midY - own.box.midY) > 1 || abs(last.box.midX - own.box.midX) > 1 { moved += 1; #expect(last.opacity < 0.1 && own.opacity < 0.1, "\(last.opacity) \(own.opacity)") }
+        if let last { #expect(abs(last.opacity - own.opacity) < 0.1) }
+        if let fire = events.shown.first, fire.opacity > 0, own.opacity > 0 { #expect(!fire.box.intersects(own.box)) }
+        last = own
+    }
+    #expect(moved == 1 && last?.opacity == 1 && events.shown.first?.markOpacity == 1 && events.shown.first?.opacity == 1)
+}
+
+/// The key is there wherever the panels are, or the symbols mean nothing.
+@MainActor @Test func theKeyIsOnEveryScreen() {
+    let start = window.oldest.date.timeIntervalSince1970
+    let fire = NaturalEvent(id: "f", name: "Wildfire in A", kind: .fire, hectares: 60_000, spans: [.init(start: start, end: start + 86_400, fixes: [.init(time: start, place: NaturalEvent.point(latitude: 0, longitude: 0))])], sources: ["GDACS"])
+    let storm = storm("A") { _ in (0, 0) }
+    for (width, height) in [(1024, 640), (1024, 768), (1152, 720), (1280, 720), (1280, 800), (1366, 768), (1440, 900), (1470, 956), (1512, 982), (1600, 900), (1680, 1050), (1710, 1107), (1728, 1117), (1800, 1169), (1920, 1080), (2560, 1440), (3440, 1440), (900, 1440), (1080, 1920)] as [(CGFloat, CGFloat)] {
+        for text in TextSize.allCases { for swapped in [[], Set(Row.allCases)] { for show in [Show.salt, .rain, .carbon, .together, .allAerosols] {
+            let size = CGSize(width: width, height: height), layout = Layout(size: size, free: CGRect(x: 0, y: 70, width: width, height: height - 104), arrangement: Arrangement(swapped: swapped, text: text)), events = EventsLayer(pixelsPerPoint: 1)
+            events.place(layout)
+            events.events = [storm, fire]
+            var moment = middle(0)
+            moment.species = show.species[0]
+            moment.second = show.species.dropFirst().first
+            events.update(moment, at: nil)
+            let key = events.sublayers!.compactMap { $0 as? EventKey }[0], what = "\(Int(width))x\(Int(height)) \(text) \(swapped.isEmpty) \(show) zoom \(layout.zoom) beside \(layout.flanks != nil) full \(layout.hasFullCredit)"
+            #expect(!key.isHidden, "\(what)")
+        } } }
+    }
+}
+
 /// The home keeps its name whatever is reported beside it, and the event finds another place for its own. A mark is never hidden for the home.
 /// Cities give way to all of an event.
 @MainActor @Test func homeComesBeforeEventsAndEventsBeforeCities() throws {
@@ -210,8 +301,7 @@ private func middle(_ longitude: Double) -> Engine.Moment { Engine.Moment(specie
         events.place(layout)
         events.events = [storm("A") { (latitude, 60 - 4 + Double($0) / 2) }]
         let moment = middle(60)
-        events.update(moment, at: nil, kept: places.kept(for: nil, longitude: 60))
-        places.update(longitude: 60, events: events.shown)
+        arrange(places, events, moment)
         let own = try #require(places.shown.first { $0.name == "Home" }), event = try #require(events.shown.first)
         // At 5 it passes over the home itself.
         #expect(own.opacity == 1 && event.markOpacity == 1 && event.opacity == 1, "\(latitude)")

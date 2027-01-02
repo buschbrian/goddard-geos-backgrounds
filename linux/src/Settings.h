@@ -1,6 +1,7 @@
 #pragma once
 // What a person has chosen, kept in $XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf. Same names and standards as the Mac app's.
 #include "Arrangement.h"
+#include "Daylight.h"
 #include "Look.h"
 #include "Place.h"
 #include "Species.h"
@@ -38,6 +39,7 @@ struct Settings {
     Palette colors = Palette::ByLayer;
     Globe globe = Globe::Lights;
     Tilt from = Tilt::South;
+    Daylight daylight = Daylight::Off;
     double secondsPerDay = 8;
     bool showPlaces = true, showHomeValue = true, showBorders = true, showPanels = true, showEvents = false, includeForecast = false, fullRateOnBattery = false;
     /// Empty follows the desktop's reduced motion.

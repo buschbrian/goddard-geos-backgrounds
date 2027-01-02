@@ -72,6 +72,7 @@ struct FieldWindow {
     double boundary() const { return 1 / span(); }
     FieldID id(const ModelStep &s) const { return {s, s > newest ? run : std::nullopt}; }
     FieldPair pair(const ModelStep &s) const { return {id(s), id(s.advanced(1))}; }
+    QDateTime date(double phase) const;   // of what is on screen, between the two fields too
     FieldID shown(double phase) const;
     Bracket bracket(double phase) const;
     bool operator==(const FieldWindow &) const = default;

@@ -13,7 +13,7 @@ enum Mark: Hashable {
         switch self {
         case .dot(let radius): radius
         case .storm: 10.5
-        case .fire(let size): [7, 9, 11.5][size]
+        case .fire(let size): [6, 9, 13][size]
         case .satellite: 4.5
         }
     }
@@ -152,19 +152,13 @@ extension NameArt {
                 arms.addCurve(to: p(-0.25, 0.40), control1: p(-0.01, 0.89), control2: p(-0.16, 0.67))
                 arms.closeSubpath()
             }
-            // The body says the strength: full, a ring, or without a report of it only what the arms need to hold together.
-            let middle = (body + hole) / 2, ring = CGMutablePath()
+            // The body says the strength: full, a ring, or where no wind is reported a thin ring with a dash in it, as a table has for no value.
+            func ring(_ width: CGFloat) -> CGPath { circle(body - width / 2).copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 10) }
             switch strength {
             case .hurricane: return [arms, circle(body)]
-            case .below: ring.addPath(circle(middle))
-            case .unknown:
-                let turns = isSouth ? CGAffineTransform(scaleX: -1, y: 1) : .identity
-                for from in [0, CGFloat.pi] {
-                    ring.move(to: CGPoint(x: middle * cos(from), y: 0), transform: turns)
-                    ring.addArc(center: .zero, radius: middle, startAngle: from, endAngle: from + 1, clockwise: false, transform: turns)
-                }
+            case .below: return [arms, ring(body - hole)]
+            case .unknown: return [arms, ring(1.2), CGPath(roundedRect: CGRect(x: -2.2, y: -0.65, width: 4.4, height: 1.3), cornerWidth: 0.65, cornerHeight: 0.65, transform: nil)]
             }
-            return [arms, ring.copy(strokingWithWidth: body - hole, lineCap: .butt, lineJoin: .round, miterLimit: 10)]
         case .fire:
             // A flame that leans, drawn in a box from -1 to 1.
             let k = mark.reach, flame = CGMutablePath()

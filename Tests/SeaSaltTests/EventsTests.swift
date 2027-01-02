@@ -249,7 +249,7 @@ private actor Server {
         }
         if counts.last != shown.count { counts.append(shown.count) }
     }
-    #expect(counts.prefix(3) == [0, 2, 1] && counts.count <= 5 && counts.last! <= 1, "\(counts): one moves its name once at most, then goes on without it")
+    #expect(counts.prefix(3) == [0, 2, 1] && counts.count <= 6 && counts.last! <= 1, "\(counts): one moves its name once at most, then goes on without it, and the other goes at the edge")
 }
 
 /// Text and rim must be far apart in lightness in every theme, since either may match the field behind them.

@@ -16,15 +16,42 @@ struct Sight {
         self.latitude = (cos(a), sin(a))
     }
 
-    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
-    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+    func project(_ p: SIMD3<Double>) -> (point: CGPoint, z: Double) {
         let x = p.x * longitude.cos - p.z * longitude.sin, east = p.z * longitude.cos + p.x * longitude.sin
         let y = p.y * latitude.cos - east * latitude.sin, z = east * latitude.cos + p.y * latitude.sin
-        let edge = 1 / Self.distance
-        guard z > edge else { return nil }
         let k = radius * (Self.distance * Self.distance - 1).squareRoot() / (Self.distance - z)
-        return (CGPoint(x: center.x + x * k, y: center.y + y * k), (z - edge) / (1 - edge))
+        return (CGPoint(x: center.x + x * k, y: center.y + y * k), z)
     }
+
+    /// Facing is 1 at the middle of the globe and 0 at its edge. Nil on the far side.
+    func see(_ p: SIMD3<Double>) -> (point: CGPoint, facing: Double)? {
+        let edge = 1 / Self.distance, (point, z) = project(p)
+        return z > edge ? (point, (z - edge) / (1 - edge)) : nil
+    }
+
+    /// For a point above the ground. Beyond the globe's edge it shows only outside the globe's outline, by clear points. Nil behind the Earth.
+    func seeAbove(_ p: SIMD3<Double>) -> (point: CGPoint, clear: Double)? {
+        let (point, z) = project(p), clear = z > 1 / Self.distance ? .infinity : hypot(point.x - center.x, point.y - center.y) - radius
+        return clear > 0 ? (point, clear) : nil
+    }
+}
+
+/// Whether a name is there, near the marks of satellites: whole or not at all, never faded under one. It needs more room to come back than to stay.
+struct Clearance {
+    private(set) var value = 1.0
+    private var isClear = true
+
+    /// The step is how much of the way it may come or go now.
+    mutating func step(_ box: CGRect, from marks: [CGRect], by step: Double) {
+        let room = marks.map(box.gap).min() ?? .infinity
+        isClear = room >= (isClear ? 3 : 8)
+        value = min(max(value + (isClear ? step : -step), 0), 1)
+    }
+}
+
+extension CGRect {
+    /// Across or up and down, whichever is more. Below 0 they overlap.
+    func gap(to other: CGRect) -> CGFloat { max(minX - other.maxX, other.minX - maxX, minY - other.maxY, other.minY - maxY) }
 }
 
 /// Names of reported events, at their places on the globe. Covers the screen in text points, like the other text.
@@ -41,25 +68,25 @@ final class EventsLayer: CALayer {
     private static let (comes, stays): (CGFloat, CGFloat) = (16, 10)
     /// From the edge of the globe to a name, and how much of its strength a mark has where it can have one.
     private static let rim: CGFloat = 12, full = 0.95
-    private static let inkWidth: CGFloat = 1.6, beadWidth: CGFloat = 4.2, casing: CGFloat = 1.2
+    private static let inkWidth: CGFloat = 1.6, gapWidth: CGFloat = 0.7, beadWidth: CGFloat = 4.2, casing: CGFloat = 1.2
 
     private enum Side { case above, below, left, right }
     private struct Choice: Equatable { let side: Side, off: CGFloat }
 
     /// One event. Its pictures are drawn once, and then only moved.
     private final class Label {
-        let mark = CALayer(), leader = CALayer(), words = CALayer(), lines = (0..<3).map { _ in CALayer() }
+        let mark = CALayer(), leader = CALayer(), leaderCasing = CALayer(), words = CALayer(), lines = (0..<3).map { _ in CALayer() }
         /// The track: its casing, and its ink on top.
         let casings = CALayer(), inks = CALayer()
         var event: NaturalEvent?, block = Block(kind: "", lines: [], widths: [], size: .zero)
         var form: Mark?
-        var alpha = 0.0, leaving = false, comesBack = false
+        var alpha = 0.0, leaving = false, comesBack = false, clearance = Clearance()
         /// Where the name stands. It fades before it moves, so it is never seen to jump.
         var choice: Choice?, moves = false, said = 0.0
         /// The room it needs to come. More each time it had to move, so that it does not hop from place to place where events are close.
         var room = EventsLayer.comes
         var spot = Spot(anchor: .zero, mark: .zero, line: [], beads: [], pieces: [], strength: 0), box = CGRect.null
-        var parts: [CALayer] { [casings, inks, leader, mark, words] }
+        var parts: [CALayer] { [casings, inks, leaderCasing, leader, mark, words] }
     }
     /// The words of an event as they are set.
     private struct Block { let kind: String, lines: [String], widths: [CGFloat], size: CGSize }
@@ -100,6 +127,8 @@ final class EventsLayer: CALayer {
     private var stage = 0
     private let globe = CALayer(), tracks = CALayer(), heading: TextLine, credit: TextLine, key: EventKey
     private var layout: Layout?, hasHeading = false, keyPlace: (x: CGFloat, baseline: CGFloat, isLeft: Bool) = (0, 0, true)
+    /// On a small screen with a forecast, the line about the present is where the credit would be.
+    private var isRaised = false
     /// The words beside the globe stay without the panels, and move to the short credit.
     var showsPanels = true {
         didSet { if showsPanels != oldValue, let layout { place(layout) } }
@@ -142,10 +171,12 @@ final class EventsLayer: CALayer {
         let isFull = showsPanels && layout.hasFullCredit, block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX
         let isUnderMethod = isFull && layout.flanks != nil, method = layout.method?.snapped(to: pixelsPerPoint)
         let y = isUnderMethod ? method!.minY + Layout.lowerLine(4)
-            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + 22 : layout.creditLine + 16
+            : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 58 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line
         credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
-        (hasHeading, keyPlace) = (isFull && layout.flanks != nil ? false : isFull, (x, isUnderMethod ? method!.minY + Layout.lowerLine(0) + 27 : y + (isFull ? 21 : Layout.line), isLeft))
+        // On a small screen the key stays where it is when the credit makes room, and without panels it is level with the line about now across the globe.
+        let small = showsPanels ? block.maxY + 40 : block.minY + Layout.dateLine
+        (hasHeading, keyPlace) = (isFull && layout.flanks != nil ? false : isFull, (x, isUnderMethod ? method!.minY + Layout.lowerLine(0) + 27 : isFull ? y + 21 : layout.sources == nil ? small : y + Layout.line, isLeft))
         sayCredit()
     }
 
@@ -154,12 +185,21 @@ final class EventsLayer: CALayer {
         credit.say(EventFeed.credit(wanted) { credit.width(of: $0) <= Layout.labelWidth + 4 })
         let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
         guard let layout else { return }
-        // Over the block that ends with the credit, as far under the legend as it can be, or else in the place of the heading.
-        var baseline = keyPlace.baseline
-        if let side = layout.flanks?.left, showsPanels, layout.hasFullCredit { baseline = min(baseline, side.minY + (layers.count > 1 ? 0 : 12) - 24) }
-        let hasRoom = baseline > keyPlace.baseline - 3
-        key.show(wanted.isEmpty || !hasRoom ? [] : kinds, arts, x: keyPlace.x, baseline: baseline, isLeft: keyPlace.isLeft, in: layout)
-        heading.isHidden = !hasHeading || !key.isHidden
+        // Over the block that ends with the credit, or else in the place of the heading. Where the legend is close, halfway to its last line,
+        // and with smaller marks where that is no more than two lines of text away, or where it is over the short credit.
+        var baseline = keyPlace.baseline, isClose = !showsPanels || !layout.hasFullCredit
+        if let side = layout.flanks?.left, showsPanels, layout.hasFullCredit {
+            let foot = baseline - 27, top = side.minY + (layers.count > 1 ? 0 : 12)
+            (baseline, isClose) = (min(baseline, (foot + top) / 2), top - foot < 43)
+        }
+        key.show(wanted.isEmpty ? [] : kinds, arts, x: keyPlace.x, baseline: baseline, isLeft: keyPlace.isLeft, isClose: isClose, in: layout)
+        let isAbove = !key.isHidden
+        // On an upright screen the globe may be in the way there, and the line over the legend is free.
+        if !isAbove, !wanted.isEmpty, showsPanels, layout.hasFullCredit, layout.flanks == nil, let sources = layout.sources {
+            let isLeft = layout.isOnLeft(layout.scale)
+            key.show(kinds, arts, x: isLeft ? layout.scale.minX : layout.scale.maxX, baseline: sources.minY - 12, isLeft: isLeft, isClose: true, in: layout)
+        }
+        heading.isHidden = !hasHeading || isAbove
     }
 
     private var strength = 1.0
@@ -173,12 +213,17 @@ final class EventsLayer: CALayer {
     var tracksShown: [(line: [Stroke], beads: [Stroke])] { held.map { ($0.spot.line, $0.spot.beads) } }
 
     /// Call with the moment the globe is drawn for. Without a time there is no later frame, so labels do not fade in.
-    /// What is kept is for the home or the city visited, which events make room for.
-    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil) {
+    /// What is kept is for the home or the city visited, which the names of events make room for. What is clear is for satellites, which pass, so a name comes back.
+    func update(_ moment: Engine.Moment, at time: CFTimeInterval?, secondsPerDay: Double = 8, kept: CGRect? = nil, clear: [CGRect] = []) {
         guard !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        let raised = moment.window?.run != nil && !NowLine.things(moment, look.theme).isEmpty
+        if raised != isRaised, let layout {
+            isRaised = raised
+            place(layout)
+        }
         let elapsed = time.map { min(max($0 - (last ?? $0), 0), 0.25) }
         last = time
         if moment.layers != layers || isStale {
@@ -256,7 +301,11 @@ final class EventsLayer: CALayer {
             if choice == nil, choose(label, ([], []), kept) != nil { label.event = nil; continue }
             hold(label, choice, alpha: elapsed == nil ? 1 : 0)
         }
-        for label in held { draw(label, now) }
+        for label in held {
+            label.clearance.step(label.box.union(label.spot.mark), from: clear, by: elapsed.map { $0 / 0.3 } ?? 1)
+            label.words.opacity *= Float(label.clearance.value)
+            draw(label, now)
+        }
     }
 
     /// Nil when the event is not reported at that time or is on the far side.
@@ -265,7 +314,7 @@ final class EventsLayer: CALayer {
         let reach = event.mark(at: now).reach, strength = min(reported.strength, (facing - 0.1) / 0.1, (radius - reach - hypot(anchor.x - center.x, anchor.y - center.y)) / 8)
         guard strength > 0 else { return nil }
         /// Inside the globe, and for the line not under the mark either.
-        func clip(_ a: CGPoint, _ b: CGPoint) -> [Stroke] {
+        func clip(_ a: CGPoint, _ b: CGPoint, _ width: CGFloat) -> [Stroke] {
             let d = CGPoint(x: b.x - a.x, y: b.y - a.y), long = d.x * d.x + d.y * d.y
             guard long > 0 else { return [] }
             func at(_ t: CGFloat) -> CGPoint { CGPoint(x: a.x + d.x * t, y: a.y + d.y * t) }
@@ -277,12 +326,14 @@ final class EventsLayer: CALayer {
                 return from < to ? (from, to) : nil
             }
             guard let all = part(center, radius - 4) else { return [] }
-            guard let hidden = part(anchor, reach - 3.5) else { return [Stroke(from: at(all.0), to: at(all.1), width: Self.inkWidth)] }
-            return [(all.0, min(all.1, hidden.0)), (max(all.0, hidden.1), all.1)].filter { $0.0 < $0.1 }.map { Stroke(from: at($0.0), to: at($0.1), width: Self.inkWidth) }
+            guard let hidden = part(anchor, reach - 3.5) else { return [Stroke(from: at(all.0), to: at(all.1), width: width)] }
+            return [(all.0, min(all.1, hidden.0)), (max(all.0, hidden.1), all.1)].filter { $0.0 < $0.1 }.map { Stroke(from: at($0.0), to: at($0.1), width: width) }
         }
-        let line = event.line(at: now).flatMap { part in
-            sight.see(part.from).flatMap { a in sight.see(part.to).map { b in clip(a.point, b.point) } } ?? []
+        func seen(_ parts: [(from: SIMD3<Double>, to: SIMD3<Double>)], _ width: CGFloat) -> [Stroke] {
+            parts.flatMap { part in sight.see(part.from).flatMap { a in sight.see(part.to).map { b in clip(a.point, b.point, width) } } ?? [] }
         }
+        // Thin where reports are missing.
+        let line = seen(event.line(at: now, acrossGaps: true), Self.gapWidth) + seen(event.line(at: now), Self.inkWidth)
         // First those that are apart on the globe itself, counted from the first report, so that the same ones show as it turns. Then on the screen.
         let apart: CGFloat = 10, track = event.track(at: now)
         var beads: [Stroke] = []
@@ -320,7 +371,7 @@ final class EventsLayer: CALayer {
     /// From the mark to the nearest point of its name. Nil where they are next to each other.
     private static func leader(_ box: CGRect, _ spot: Spot) -> Stroke? {
         let to = CGPoint(x: min(max(spot.anchor.x, box.minX), box.maxX), y: min(max(spot.anchor.y, box.minY), box.maxY))
-        let x = to.x - spot.anchor.x, y = to.y - spot.anchor.y, long = hypot(x, y), from = spot.mark.width / 2 + 2
+        let x = to.x - spot.anchor.x, y = to.y - spot.anchor.y, long = hypot(x, y), from = spot.mark.width / 2 + 3
         guard long - 2 > from + 2 else { return nil }
         func at(_ r: CGFloat) -> CGPoint { CGPoint(x: spot.anchor.x + x / long * r, y: spot.anchor.y + y / long * r) }
         return Stroke(from: at(from), to: at(long - 2), width: 1.2)
@@ -371,14 +422,14 @@ final class EventsLayer: CALayer {
     private func hold(_ label: Label, _ choice: Choice?, alpha: Double) {
         let event = label.event!, art = arts[event.kind]!, block = label.block
         (label.choice, label.moves, label.said, label.box) = (choice, false, choice == nil ? 0 : 1, choice.map { box(block, label.spot, $0).box } ?? .null)
-        (label.alpha, label.leaving, label.comesBack, label.form) = (alpha, false, false, nil)
+        (label.alpha, label.leaving, label.comesBack, label.form, label.clearance) = (alpha, false, false, nil, Clearance())
         for (i, line) in label.lines.enumerated() {
             line.isHidden = i > block.lines.count
             guard !line.isHidden, let picture = i == 0 ? kindArts[event.kind]?.name(block.kind) : art.name(block.lines[i - 1]) else { continue }
             line.contents = picture
             line.bounds = CGRect(x: 0, y: 0, width: CGFloat(picture.width) / pixelsPerPoint, height: CGFloat(picture.height) / pixelsPerPoint)
         }
-        label.leader.backgroundColor = art.ink
+        (label.leader.backgroundColor, label.leaderCasing.backgroundColor) = (art.ink, look.theme.pageColor)
         label.mark.opacity = Float(label.spot.strength * alpha)
         label.words.opacity = choice == nil ? 0 : Float(alpha)
         for part in label.parts { part.isHidden = false }
@@ -401,7 +452,7 @@ final class EventsLayer: CALayer {
             label.mark.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         }
         label.mark.position = anchor
-        label.leader.isHidden = true
+        (label.leader.isHidden, label.leaderCasing.isHidden) = (true, true)
         if let choice = label.choice {
             label.words.position = CGPoint(x: label.box.midX, y: label.box.midY)
             // Against the mark where the name is beside it.
@@ -413,9 +464,11 @@ final class EventsLayer: CALayer {
                 top -= height
             }
             if let line = Self.leader(label.box, label.spot) {
-                label.leader.isHidden = false
-                Self.set(label.leader, line, width: line.width)
-                label.leader.opacity = label.words.opacity
+                for (layer, width) in [(label.leaderCasing, line.width + 2 * Self.casing), (label.leader, line.width)] {
+                    layer.isHidden = false
+                    Self.set(layer, line, width: width)
+                    layer.opacity = label.words.opacity
+                }
             }
         }
         // All of the track's casing is under all of its ink.
@@ -477,19 +530,19 @@ final class EventKey: CALayer {
     override init(layer: Any) { (marks, words, pixelsPerPoint) = ([], [], 1); super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Hidden where it would meet the globe, even in fewer words. About the Data says the same at length.
-    func show(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], x: CGFloat, baseline: CGFloat, isLeft: Bool, in layout: Layout) {
-        isHidden = !["hurricane force", "64+ kt"].contains { show(kinds, arts, strong: $0, x: x, baseline: baseline, isLeft: isLeft, in: layout) }
+    /// With smaller marks where there is little room, and hidden where even that would meet the globe. About the Data says the same at length.
+    func show(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], x: CGFloat, baseline: CGFloat, isLeft: Bool, isClose: Bool, in layout: Layout) {
+        isHidden = !(isClose ? [0.75] : [1, 0.75]).contains { fits(kinds, arts, size: $0, x: x, baseline: baseline, isLeft: isLeft, in: layout) }
     }
 
-    private func show(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], strong: String, x: CGFloat, baseline: CGFloat, isLeft: Bool, in layout: Layout) -> Bool {
-        let storms: [(Mark, String, NaturalEvent.Kind)] = [(.storm(.below, isSouth: false), "storm", .storm), (.storm(.hurricane, isSouth: false), strong, .storm)]
+    private func fits(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], size: CGFloat, x: CGFloat, baseline: CGFloat, isLeft: Bool, in layout: Layout) -> Bool {
+        let storms: [(Mark, String, NaturalEvent.Kind)] = [(.storm(.below, isSouth: false), "storm", .storm), (.storm(.hurricane, isSouth: false), "\(Int(NaturalEvent.hurricane))+ kt", .storm)]
         let all = (storms + [(.fire(0), "wildfire", .fire)]).filter { kinds.contains($0.2) }, after: CGFloat = 4
         var before: CGFloat = 8
         for part in marks + words { part.isHidden = true }
         guard !all.isEmpty else { return false }
         let texts = ["Reported:"] + all.map(\.1), widths = zip(words, texts).map { line, text in line.say(text); return line.width(of: text) - 1 }
-        var whole = widths.reduce(0, +) + all.reduce(0) { $0 + 2 * $1.0.reach + before + after }
+        var whole = widths.reduce(0, +) + all.reduce(0) { $0 + 2 * size * $1.0.reach + before + after }
         // At the right, a line almost as long as its column is as long.
         if !isLeft, abs(Layout.labelWidth - whole) < 8 { (before, whole) = (before + (Layout.labelWidth - whole) / CGFloat(all.count), Layout.labelWidth) }
         let start = isLeft ? x : x - whole, box = CGRect(x: start, y: baseline - 4, width: whole, height: 16).applying(CGAffineTransform(scaleX: layout.zoom, y: layout.zoom))
@@ -499,11 +552,11 @@ final class EventKey: CALayer {
         words[0].put(x: start, baseline: baseline)
         words[0].isHidden = false
         for (i, one) in all.enumerated() {
-            at += before + one.0.reach
+            at += before + size * one.0.reach
             if let picture = arts[one.2]?.picture(of: one.0) { marks[i].contents = picture }
-            marks[i].bounds = CGRect(x: 0, y: 0, width: 2 * (one.0.reach + NameArt.halo), height: 2 * (one.0.reach + NameArt.halo))
+            marks[i].bounds = CGRect(x: 0, y: 0, width: 2 * size * (one.0.reach + NameArt.halo), height: 2 * size * (one.0.reach + NameArt.halo))
             marks[i].position = CGPoint(x: at, y: baseline + 4)
-            at += one.0.reach + after
+            at += size * one.0.reach + after
             if i == all.count - 1, !isLeft { words[i + 1].put(x: x, baseline: baseline, edge: .right) } else { words[i + 1].put(x: at, baseline: baseline) }
             at += widths[i + 1]
             (marks[i].isHidden, words[i + 1].isHidden) = (false, false)

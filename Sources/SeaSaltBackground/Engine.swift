@@ -12,6 +12,10 @@ final class Engine {
         /// During a visit to a city. The longitude is then that of the visit.
         var view: Flight.View?
         var saltOpacity: Double
+        /// Nil shows every place at night.
+        var sun: Sun?
+        /// Set while the sun is that of this moment and not of the data.
+        var now: Date?
         var pair: (a: ModelStep, b: ModelStep, mix: Double)?
         var path: Path?
         /// Another layer at the same time, and its own movement.
@@ -42,7 +46,9 @@ final class Engine {
     private(set) var phase = 0.0
     /// Turns of the globe before this loop. A loop with a forecast is more than one turn.
     private var turned = 0.0
-    private var lastTime: CFTimeInterval?
+    private(set) var lastTime: CFTimeInterval?
+    /// The value under the home's name in words, made once for each field.
+    var homeWords = HomeWords()
     private var opacity = 0.0, captions = 1.0
     private var paths: [Path] = []
     /// Seconds the fade has waited for movement.
@@ -54,7 +60,7 @@ final class Engine {
     var secondsPerTurn: Double { secondsPerDay * Double((FieldWindow.count - 1) * ModelStep.seconds) / 86_400 }
     var paused = false
     var flight: Flight?
-    /// For Reduce Motion: a fade in place of a flight.
+    /// For Reduce Motion: a fade in place of a flight, and no day that sweeps round.
     var cutsFlights = false {
         didSet {
             // Turned on during a flight, what is left of it is a cut too.
@@ -64,6 +70,12 @@ final class Engine {
             flight!.seek(1)
         }
     }
+    var daylight = Daylight.off
+    /// The present time. A still may give another.
+    var now: () -> Date = { .now }
+    private var sunPath = SunPath()
+    /// The last time shown. The sun stays there while the loop waits for a field.
+    private var lit: Date?
     /// Nothing changes until something is chosen.
     var isStill: Bool { paused && flight == nil }
     /// Off keeps the globe still while the data goes on.
@@ -78,7 +90,7 @@ final class Engine {
     /// What is chosen in the subject. One that the subject does not have brings its own subject.
     var show: Show {
         get { choice.show }
-        set { choice = Choice(newValue, in: choice.subject, last: choice.last) }
+        set { choice = Choice(newValue, in: choice.subject, last: choice.last, unconfirmed: choice.unconfirmed) }
     }
     var choice: Choice {
         didSet {
@@ -94,8 +106,8 @@ final class Engine {
     }
     /// The choice with another subject, as it was left. The first time, that is its first layer already here, so that it starts no download if it can.
     func choice(in subject: Subject) -> Choice {
-        let here = subject.shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
-        return Choice(choice.last[subject] ?? here ?? subject.shows[0], in: subject, last: choice.last)
+        let shows = subject.shows.filter(choice.unconfirmed.offers), here = shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
+        return Choice(choice.last[subject] ?? here ?? shows[0], in: subject, last: choice.last, unconfirmed: choice.unconfirmed)
     }
     /// Chosen from the menu. What is on screen fades out first.
     private var wanted: [Species]?
@@ -137,8 +149,9 @@ final class Engine {
     var statistics: StatsCache { track.statistics }
     var window: FieldWindow? { track.window }
 
+    /// For a still and for tests, which may ask for any layer.
     convenience init(stores: [FieldStore], show: Show = .salt, includesForecast: Bool = false) {
-        self.init(stores: stores, choice: Choice(show), includesForecast: includesForecast)
+        self.init(stores: stores, choice: Choice(show, unconfirmed: .on), includesForecast: includesForecast)
     }
 
     init(stores: [FieldStore], choice: Choice, includesForecast: Bool = false) {
@@ -222,22 +235,35 @@ final class Engine {
     /// Two layers show only days that both have: the newest both offer, else the one with the fewest fields to wait for.
     /// They show a forecast only from a run that both have and that meets those days.
     private func common(_ layers: [Species]) -> FieldWindow? {
-        let offers = layers.map { tracks[$0]!.offered }
+        guard let window = days(layers, of: layers.map { tracks[$0]!.offered }) else { return nil }
+        guard includesForecast else { return window }
+        let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
+        return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
+    }
+
+    /// The days of common, before any forecast.
+    private func days(_ layers: [Species], of offers: [[FieldWindow]]) -> FieldWindow? {
         let all = offers.joined().sorted { $0.newest > $1.newest }
-        func forecast(_ window: FieldWindow) -> FieldWindow {
-            guard includesForecast else { return window }
-            let runs = layers.map { tracks[$0]!.store.runs(after: window.newest) }
-            return FieldWindow(newest: window.newest, run: runs[0].first { run in runs.allSatisfy { $0.contains(run) } })
-        }
         // One may be a few fields ahead of the other, so this is not always a day that either offers.
         if let last = all.first?.newest {
             let here = layers.map { tracks[$0]!.store.available }, both = here.dropFirst().reduce(here[0]) { $0.intersection($1) }
             for window in both.filter({ $0 <= last }).sorted(by: >).prefix(FieldWindow.count).map({ FieldWindow(newest: $0) })
-            where layers.allSatisfy({ tracks[$0]!.isNearlyWhole(window) }) { return forecast(window) }
+            where layers.allSatisfy({ tracks[$0]!.isNearlyWhole(window) }) { return window }
         }
-        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return forecast(shared) }
+        if let shared = all.first(where: { window in offers.allSatisfy { $0.contains(window) } }) { return shared }
         func holes(_ window: FieldWindow) -> Int { layers.map { max(tracks[$0]!.holes(in: window) - Track.holesAllowed, 0) }.reduce(0, +) }
-        return all.min { holes($0) < holes($1) }.map(forecast)
+        return all.min { holes($0) < holes($1) }
+    }
+
+    /// Reads on another thread what offering these days asks of the forecasts on disk, so that the offer waits for no field.
+    func readJoins(offering next: [Species: FieldWindow]) async {
+        guard includesForecast else { return }
+        var asked = next.map { ($0.key, $0.value.newest) }
+        for both in [layers, choice.show == .together ? choice.species : []] where both.count > 1 {
+            let now = both.map { tracks[$0]!.offered }, then = both.map { [next[$0]].compactMap { $0 } + tracks[$0]!.offered }
+            for window in [days(both, of: now), days(both, of: then)] { if let window { asked += both.map { ($0, window.newest) } } }
+        }
+        for (species, newest) in asked { await tracks[species]?.store.readJoins(after: newest) }
     }
 
     /// Only while the layers on screen are invisible.
@@ -256,7 +282,7 @@ final class Engine {
 
     subscript(species: Species) -> Track { tracks[species]! }
     /// Layers not chosen now, in the order of the menu.
-    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil } }
+    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil && choice.unconfirmed.offers($0) } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling
@@ -329,7 +355,10 @@ final class Engine {
         if next != layers {
             for layer in layers where !next.contains(layer) { tracks[layer]!.leaveOther() }
             // One chosen and given up before it was shown has some too.
-            for track in tracks.values where !next.contains(track.species) { track.motions.clear() }
+            for track in tracks.values where !next.contains(track.species) {
+                track.motions.clear()
+                track.store.keepOpen([])
+            }
             layers = next
             shown = nil
             paths = []
@@ -370,9 +399,13 @@ final class Engine {
         // Ready well before they are needed, including across the restart of the loop.
         let ahead = (2...4).map(a.advanced(by:))
         for track in shownTracks { track.motions.prepare(ahead.filter { $0 < window.last }.map(window.pair)) }
-        if ahead.contains(where: { $0 >= window.last }) { prepareMotion(of: next, at: 0) }
+        let isEnding = ahead.contains { $0 >= window.last }
+        if isEnding { prepareMotion(of: next, at: 0) }
         // The date moves on while the old layer fades out.
-        if let wanted { prepareMotion(of: wanted, at: phase) }
+        if let wanted { prepareMotion(of: wanted, at: phase) } else if !isEnding {
+            let near = Set((-1...5).map { window.id(a.advanced(by: $0)) })
+            for track in shownTracks { track.store.keepOpen(near) }
+        }
         return true
     }
 
@@ -445,9 +478,11 @@ final class Engine {
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
         if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
+        if !isWaiting { lit = window?.date(at: phase) }
+        let time = daylight.time(shown: lit, now: self.now(), secondsPerDay: secondsPerDay, reducesMotion: cutsFlights)
         return Moment(species: species, phase: phase, window: window, label: dated?.label,
                       longitude: longitude, view: flight?.view,
-                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade),
+                      saltOpacity: opacity * gapFade * loopFade * loopFade * (3 - 2 * loopFade), sun: sunPath.follow(time.map(Sun.init), elapsed: paused ? nil : elapsed), now: daylight == .now ? time : nil,
                       pair: shown, path: paths.first, second: layers.count > 1 ? layers[1] : nil,
                       secondPath: paths.count > 1 ? paths[1] : nil, top: layers.count > 1 ? Species.sharedTop : nil,
                       run: field?.run, captions: captions, isWaiting: isWaiting, loaded: loadedRanges())

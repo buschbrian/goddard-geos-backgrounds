@@ -38,6 +38,7 @@ public:
     /// Leaves out fields far newer than any NASA has, which only a wrong file name can give. They stay on disk.
     void ignoreAfter(const ModelStep &newest);
     QString file(const FieldID &) const;
+    /// Null if its folder cannot be made or is a link.
     FieldStore *forecast(const ForecastRun &) const;
     FieldWindow withForecast(const FieldWindow &) const;
     std::vector<ForecastRun> runs(const ModelStep &after) const;
@@ -54,7 +55,7 @@ public:
     qint64 bytesOnDisk() const;                  // forecasts included
 
     static std::optional<ModelStep> step(const QString &fileName, int offset = ModelStep::seconds / 2);
-    /// Memory-mapped. Null unless it is a whole field with values the layer can have. Any thread may call it.
+    /// From the packed file beside this one, or this one, memory-mapped. Null unless it is a whole field with values the layer can have. Any thread may call it.
     static Halves read(const QString &path, Species);
 
 private:

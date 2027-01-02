@@ -69,10 +69,18 @@ int main(int count, char **paths) {
     std::vector<long> steps;
     for (int i = 2; i < count; ++i) {
         Field f(SALT_CELLS);
+        const size_t size = SALT_CELLS * 2, length = std::strlen(paths[i]);
+        std::vector<uint8_t> bytes(size + 1);
         FILE *file = fopen(paths[i], "rb");
-        if (!file || fread(f.data(), 2, SALT_CELLS, file) != SALT_CELLS) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
+        if (!file) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
+        bytes.resize(fread(bytes.data(), 1, bytes.size(), file));
         fclose(file);
+        const bool isPacked = length > 0 && paths[i][length - 1] == 'z';
+        if (!isPacked && bytes.size() == size) std::memcpy(f.data(), bytes.data(), size);
+        else if (!isPacked || !salt_unpack(bytes.data(), bytes.size(), f.data())) { fprintf(stderr, "Cannot read %s\n", paths[i]); return 1; }
         if (!salt_field_is_valid(layer, f.data())) { fprintf(stderr, "%s is damaged\n", paths[i]); return 1; }
+        // Both files of one field are there if the app was stopped while it packed the plain one.
+        if (!steps.empty() && steps.back() >= 0 && stepOf(paths[i]) == steps.back()) continue;
         steps.push_back(stepOf(paths[i]));
         if (steps.back() < 0 || (steps.size() > 1 && steps.back() <= steps[steps.size() - 2])) { fprintf(stderr, "%s is out of order\n", paths[i]); return 1; }
         fields.push_back(std::move(f));

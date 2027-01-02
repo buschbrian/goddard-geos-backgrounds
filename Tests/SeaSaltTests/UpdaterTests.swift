@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SaltCore
 import Testing
 @testable import SeaSaltBackground
@@ -21,6 +22,8 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     /// Variables the analysis series lacks. The combined series has them, from `combinedFirst` on.
     var lacks: Set<String> = []
     let combinedFirst = -500
+
+    private static let picture = FakeGIBS.flat(FakeGIBS.light)
 
     static func page(first: ModelStep, count: Int, lacks: Set<String> = []) -> Data {
         let names = Set(Species.allCases.flatMap { $0.variable.split(separator: ",").map(String.init) }).subtracting(lacks)
@@ -45,12 +48,38 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 
     var feed: NASAFeed {
         var feed = NASAFeed()
+        feed.pictureSize = FakeGIBS.size
         feed.get = { address, _ in try await self.answer(address) }
         return feed
     }
 
+    /// Every request that got past the pace, and how many were under way at once.
+    private(set) var sent: [String] = [], most = 0
+    private var busy = 0
+    /// The app's own way to a server, with this in place of the network.
+    func feed(through pace: HostPace, status: @escaping @MainActor (String) -> ServerReply? = { _ in nil }) -> NASAFeed {
+        var feed = feed
+        feed.get = { address, _ in try await NASAFeed.paced(address, pace) { try await self.reply($0, status) } }
+        feed.arrived = { await pace.arrived($0) }
+        return feed
+    }
+    private func reply(_ address: String, _ status: @MainActor (String) -> ServerReply?) async throws -> ServerReply {
+        sent.append(address)
+        busy += 1
+        most = max(most, busy)
+        defer { busy -= 1 }
+        try await Task.sleep(for: .milliseconds(2))
+        if let other = status(address) { return other }
+        return ServerReply(data: try await answer(address), status: 200)
+    }
+
     private func answer(_ encoded: String) async throws -> Data {
         let address = encoded.removingPercentEncoding!
+        if address == PictureFeed.times {
+            let last = PictureFeed.halfHours(of: base.advanced(by: newest)).upperBound - 1
+            return FakeGIBS.times([last - count * 6...last])
+        }
+        if address.contains("gibs.") { return Self.picture }
         let offset = address.contains("inst3") ? 0 : ModelStep.seconds / 2
         let t = address.firstMatch(of: #/\[(\d+):\d+\]/#).flatMap { Int($0.1) }
         if t == nil {
@@ -74,12 +103,12 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
     }
 
     /// One row, as the server sends it.
-    static func strip(_ name: String, at step: ModelStep, value: Float = 0.1, latitude: Double = 0) -> Data {
+    static func strip(_ name: String, at step: ModelStep, value: Float = 0.1, latitude: Double = 0, late: Double = 0) -> Data {
         var d = Data("Dataset {\n Float32 \(name)[time = 1][lat = 1][lon = 1152];\n} x;\nData:\n".utf8)
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
         put(UInt32(1152)); put(UInt32(1152))
         for _ in 0..<1152 { put(value.bitPattern) }
-        put(UInt32(1)); put(UInt32(1)); put(step.serverDays.bitPattern)
+        put(UInt32(1)); put(UInt32(1)); put((step.serverDays + late).bitPattern)
         put(UInt32(1)); put(UInt32(1)); put(latitude.bitPattern)
         put(UInt32(1152)); put(UInt32(1152)); NASAGrid.axes[1].forEach { put($0.bitPattern) }
         return d
@@ -381,7 +410,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
         #expect(await updater.update() == false)
         #expect(order == ["ssexttau", "duexttau", "tqv", "ocexttau", "suexttau", "totexttau", "prectot"])
-        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 6)
+        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 7)
         #expect(engine[.carbon].problem != nil && engine[.dust].problem == nil)
     }
 }
@@ -458,6 +487,274 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
     }
 }
 
+/// A series that begins anew far from the days here makes them all count as not coming. They stay until half of the new ones are here.
+@MainActor @Test func aNewSeriesDoesNotTakeTheMonthThatPlays() async throws {
+    let whole = Array(-239...0), month = FieldWindow(newest: base)
+    for arrives in [false, true] {
+        try await inFolder { folder in
+            let nasa = FakeNASA(), store = try stored(.salt, in: folder, whole), engine = Engine(stores: [store]), updater = Updater(engine: engine, feed: nasa.feed)
+            (nasa.newest, nasa.count) = (300, 1)
+            nasa.fault = { _, _ in if !arrives { throw URLError(.timedOut) }; return nil }
+            #expect(await updater.update() == arrives)
+            #expect(engine.track.pending == nil)
+            // The loop restarts.
+            engine.track.takePending()
+            #expect(store.missing(in: month).isEmpty && engine.window == month)
+            #expect(try FieldStore(folder: store.folder).bestWindow == month)
+            nasa.fault = { _, _ in nil }
+            (nasa.newest, nasa.count) = (430, 131)
+            #expect(await updater.update())
+            engine.track.takePending()
+            #expect(engine.window?.newest == base.advanced(by: 430) && store.available.count == 131)
+        }
+    }
+    // Nor the part of a month.
+    try await inFolder { folder in
+        let nasa = FakeNASA(), store = try stored(.salt, in: folder, Array(-199...0)), engine = Engine(stores: [store])
+        (nasa.newest, nasa.count) = (300, 1)
+        nasa.fault = { _, _ in throw URLError(.timedOut) }
+        #expect(await Updater(engine: engine, feed: nasa.feed).update() == false)
+        #expect(store.available.count == 200 && engine.window == month)
+    }
+    // Beside another layer: one that has only the new series, and one that has the one new field too.
+    for dustHas in [[], whole] {
+        try await inFolder { folder in
+            let nasa = FakeNASA(), salt = try stored(.salt, in: folder, whole), dust = try stored(.dust, in: folder, dustHas)
+            let engine = Engine(stores: [salt, dust], show: .together), updater = Updater(engine: engine, feed: nasa.feed)
+            (nasa.newest, nasa.count) = (300, 1)
+            nasa.fault = { _, address in if dustHas.isEmpty, address.contains("ssexttau") { throw URLError(.timedOut) }; return nil }
+            for _ in 0..<2 { _ = await updater.update() }
+            if !dustHas.isEmpty {
+                engine.jumpToStart()
+                engine.show = .salt
+                engine.show = .together
+            }
+            for i in 0..<900 { _ = engine.advance(to: Double(i) / 5) }
+            #expect(salt.missing(in: month).isEmpty && dust.available.count == dustHas.count + 1)
+            if !dustHas.isEmpty { #expect(engine.window == month && dust.missing(in: month).isEmpty) }
+        }
+    }
+}
+
+/// A forecast on screen that could not be replaced says so, and another layer's good one does not hide that.
+@MainActor @Test func aFailedForecastIsToldOfWhileAnOldOneShows() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), whole = Array(-239...0), stores = [try stored(.salt, in: folder, whole), try stored(.dust, in: folder, whole)]
+        nasa.runs = [ForecastRun(dayOf: base)]
+        let engine = Engine(stores: stores, show: .together, includesForecast: true), updater = Updater(engine: engine, feed: nasa.feed)
+        #expect(await updater.update() && engine.forecastStatus == nil)
+        nasa.newest = 2
+        nasa.fault = { k, address in
+            if k > 2, address.contains("ssexttau") { throw URLError(.timedOut) }
+            return nil
+        }
+        #expect(await updater.update() == false)
+        #expect(engine.forecastStatus == "The forecast did not load. Trying again soon")
+        nasa.fault = { _, _ in nil }
+        #expect(await updater.update() && engine.forecastStatus == nil)
+        // NASA has none for the days that are here, while the old one plays.
+        let shown = Engine(stores: [try FieldStore(folder: stores[0].folder)], includesForecast: true)
+        #expect(shown.window?.run != nil)
+        nasa.runs = []
+        #expect(await Updater(engine: shown, feed: nasa.feed).update() && shown.forecastStatus == "No newer forecast yet")
+    }
+}
+
+/// Seconds that only a test moves.
+private final class Clock: Sendable {
+    private let seconds = OSAllocatedUnfairLock(initialState: 0.0)
+    var now: Double { seconds.withLock { $0 } }
+    func pass(_ more: Double) { seconds.withLock { $0 += more } }
+}
+
+/// Two layers that load at the same time, one of them with two requests for each field.
+@MainActor @Test func oneServerNeverGetsMoreThanItsShare() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), feed = nasa.feed(through: HostPace())
+        nasa.lacks = ["brexttau"]
+        let updaters = try [(Species.carbon, Show.carbon), (.dust, .dust)].map { species, show in
+            Updater(engine: Engine(stores: [try stored(species, in: folder, Array(-239 ... -20))], show: show), feed: feed)
+        }
+        async let carbon = updaters[0].update(), dust = updaters[1].update()
+        let isWhole = await [carbon, dust]
+        #expect(isWhole == [true, true] && nasa.sent.count == 20 * 3 + 3)
+        #expect(nasa.most == NASAFeed.atOnce && NASAFeed.atOnce == 4, "\(nasa.most) at once")
+    }
+}
+
+/// A server that fails is left alone by every layer for a while, and longer each time.
+@MainActor @Test func aServerThatFailsIsLeftAlone() async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), clock = Clock(), stores = try Species.allCases.map { try stored($0, in: folder, Array(-239 ... ($0.isModel ? -20 : 0))) }
+        var isWell = false
+        let feed = nasa.feed(through: HostPace { clock.now }) { address in isWell || !address.contains(".dods") ? nil : ServerReply(status: 500) }
+        let engine = Engine(stores: stores, show: .turns, includesForecast: true), updater = Updater(engine: engine, feed: feed)
+        // The pictures are on a server of their own, which is well.
+        @MainActor func sent() -> [String] { nasa.sent.filter { $0.contains("opendap") } }
+        #expect(await updater.update() == false)
+        #expect(nasa.sent.contains(PictureFeed.times))
+        // The first layer's list, and its fields until the third failure. The other layers ask for nothing.
+        let first = sent().count
+        #expect(first <= 1 + NASAFeed.atOnce + HostPace.patience - 1 && sent().allSatisfy { $0.contains("aer_Nx") }, "\(sent())")
+        #expect(engine[.salt].problem != nil && engine[.rain].problem == "NASA's server is not answering. Trying again soon")
+        #expect(await updater.update() == false && sent().count == first)
+        clock.pass(HostPace.rest - 1)
+        #expect(await updater.update() == false && sent().count == first)
+        // One answer is not enough when the fields still fail.
+        clock.pass(1)
+        #expect(await updater.update() == false)
+        let second = sent().count
+        #expect(second > first && second <= 2 * first + 2)
+        clock.pass(2 * HostPace.rest - 1)
+        #expect(await updater.update() == false && sent().count == second)
+        isWell = true
+        clock.pass(HostPace.longestRest)
+        #expect(await updater.update(), "what was not asked for is not held against a field")
+        #expect(stores.allSatisfy { $0.available.count >= 240 })
+    }
+}
+
+@Test func eachRestIsLongerUntilTheServerAnswers() async throws {
+    let clock = Clock(), pace = HostPace { clock.now }, sent = OSAllocatedUnfairLock(initialState: 0)
+    func ask(_ answer: Result<ServerReply, Error>, _ host: String = "a") async -> Bool {
+        let before = sent.withLock { $0 }
+        _ = try? await pace.send("https://\(host).example/x") { _ in sent.withLock { $0 += 1 }; return try answer.get() }
+        return sent.withLock { $0 } > before
+    }
+    let bad = Result<ServerReply, Error>.failure(URLError(.timedOut)), good = Result<ServerReply, Error>.success(ServerReply(status: 200))
+    for _ in 0..<HostPace.patience { #expect(await ask(bad)) }
+    for wait in [60.0, 120, 240, 480, 900, 900] {
+        #expect(await !ask(good))
+        #expect(await ask(good, "b"), "only the server that failed")
+        clock.pass(wait - 1)
+        #expect(await !ask(good))
+        clock.pass(1)
+        #expect(await ask(bad), "\(wait)")
+    }
+    clock.pass(900)
+    #expect(await ask(good))
+    for _ in 0..<2 { #expect(await ask(bad)) }
+    #expect(await ask(.success(ServerReply(status: 404))), "a page that is not there is an answer")
+    for _ in 0..<2 { #expect(await ask(bad)) }
+    // No network here says nothing about the server.
+    for code in [URLError.Code.notConnectedToInternet, .cancelled] { #expect(await ask(.failure(URLError(code)))) }
+    #expect(await ask(good))
+    // A server that resets the secure greeting is failing, as one that gives no answer is.
+    for _ in 0..<HostPace.patience { #expect(await ask(.failure(URLError(.secureConnectionFailed)))) }
+    #expect(await !ask(good))
+    clock.pass(HostPace.longestRest)
+    #expect(await ask(good))
+    // Lists that answer do not make the rest short again while the fields after them fail. A field that comes whole does.
+    await pace.arrived("https://a.example/x")
+    for wait in [60.0, 120, 240] {
+        for _ in 0..<2 { #expect(await ask(good)) }
+        for _ in 0..<HostPace.patience { #expect(await ask(bad)) }
+        clock.pass(wait - 1)
+        #expect(await !ask(good), "\(wait)")
+        clock.pass(1)
+    }
+    await pace.arrived("https://a.example/x")
+    for _ in 0..<2 { #expect(await ask(good)) }
+    for _ in 0..<HostPace.patience { #expect(await ask(bad)) }
+    clock.pass(HostPace.rest)
+    #expect(await ask(good), "short again")
+    // A busy server says how long, in seconds or as a date, within reason. A time shorter than the rest does not shorten it.
+    let date = ModelStep.format("EEE, d MMM yyyy HH:mm:ss 'GMT'").string(from: .now.addingTimeInterval(300))
+    for (status, words, most) in [(429, "120", 120.0), (503, "7", HostPace.rest), (503, date, 300), (429, "99999999", HostPace.longestAsked)] {
+        await pace.arrived("https://a.example/x")
+        #expect(await ask(.success(ServerReply(status: status, retryAfter: words))))
+        clock.pass(most - 5)
+        #expect(await !ask(good), "\(words)")
+        clock.pass(5)
+        #expect(await ask(good), "\(words)")
+    }
+    // A busy server that names no time is still left alone at once, for the ordinary rest, which grows as any other does.
+    await pace.arrived("https://a.example/x")
+    for (wait, status, words) in [(60.0, 429, "soon"), (120, 503, "0"), (240, 503, "nan"), (480, 429, "7")] {
+        #expect(await ask(.success(ServerReply(status: status, retryAfter: words))))
+        clock.pass(wait - 1)
+        #expect(await !ask(good), "\(words)")
+        clock.pass(1)
+        #expect(await ask(good), "\(words)")
+    }
+    // Another error with a time counts as any failure does.
+    #expect(await ask(.success(ServerReply(status: 500, retryAfter: "120"))))
+    #expect(await ask(good))
+}
+
+/// A layer left while its requests wait for a place sends none of them, and the places are free again.
+@MainActor @Test func aRequestGivenUpInLineIsNotSent() async throws {
+    let pace = HostPace(), gate = OSAllocatedUnfairLock(initialState: false), sent = OSAllocatedUnfairLock(initialState: 0)
+    @MainActor func ask() -> Task<Bool, Never> {
+        Task {
+            await (try? pace.send("https://a.example/x") { _ in
+                sent.withLock { $0 += 1 }
+                while !gate.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(2)) }
+                return ServerReply(status: 200)
+            }) != nil
+        }
+    }
+    let first = (0..<NASAFeed.atOnce).map { _ in ask() }
+    while sent.withLock({ $0 }) < NASAFeed.atOnce { try await Task.sleep(for: .milliseconds(2)) }
+    let second = (0..<3).map { _ in ask() }
+    try await Task.sleep(for: .milliseconds(50))
+    second.forEach { $0.cancel() }
+    for one in second { #expect(await !one.value) }
+    gate.withLock { $0 = true }
+    for one in first { #expect(await one.value) }
+    #expect(sent.withLock { $0 } == NASAFeed.atOnce)
+    for one in (0..<NASAFeed.atOnce).map({ _ in ask() }) { #expect(await one.value) }
+}
+
+/// Sends as many bytes as the address asks for, in pieces, and never says how many.
+private final class Torrent: URLProtocol, @unchecked Sendable {
+    static let sent = OSAllocatedUnfairLock(initialState: 0)
+    private let isOver = OSAllocatedUnfairLock(initialState: false)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { isOver.withLock { $0 = true } }
+    override func startLoading() {
+        let wish = request.value(forHTTPHeaderField: "X-Bytes")!.split(separator: "|").compactMap { Int($0) }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: wish[1], httpVersion: nil, headerFields: ["Retry-After": "90"])!, cacheStoragePolicy: .notAllowed)
+        let me = self
+        DispatchQueue.global().async {
+            var left = wish[0]
+            while left > 0, !me.isOver.withLock({ $0 }) {
+                let size = min(left, 250_000)
+                me.client?.urlProtocol(me, didLoad: Data(repeating: 7, count: size))
+                Self.sent.withLock { $0 += size }
+                left -= size
+                usleep(500)
+            }
+            if left == 0 { me.client?.urlProtocolDidFinishLoading(me) }
+        }
+    }
+}
+
+/// A reply is given up as soon as it is longer than its address can rightly send.
+@MainActor @Test func aReplyThatNeverEndsIsGivenUp() async throws {
+    let catalog = try Catalog(das: String(decoding: FakeNASA.page(first: base.advanced(by: -300), count: 301), as: UTF8.self))
+    func ask(_ address: String, _ bytes: Int, _ status: Int = 200) async throws -> ServerReply {
+        let setup = URLSessionConfiguration.ephemeral
+        (setup.protocolClasses, setup.httpAdditionalHeaders) = ([Torrent.self], ["X-Bytes": "\(bytes)|\(status)"])
+        return try await NASAFeed.fetch(address, 30, session: URLSession(configuration: setup))
+    }
+    let page = NASAFeed.base(.salt) + ".das", salt = try NASAFeed.query(base, of: .salt, in: catalog), carbon = try NASAFeed.query(base, of: .carbon, in: catalog)
+    let one = Species.salt.downloadBytes / FieldWindow.count
+    for (address, whole) in [(page, 100_000), (salt, one + 1000), (carbon, 3 * one + 1000)] {
+        #expect(NASAFeed.largest(address) >= whole && NASAFeed.largest(address) < whole + 1_100_000)
+        let begun = ContinuousClock.now
+        #expect(try await ask(address, whole).data.count == whole)
+        print("COST reading \(whole) bytes: \(begun.duration(to: .now))")
+        Torrent.sent.withLock { $0 = 0 }
+        await #expect(throws: FeedError.self) { _ = try await ask(address, 400_000_000) }
+        #expect(Torrent.sent.withLock { $0 } < 200_000_000)
+    }
+    // An error is not read at all.
+    let busy = try await ask(page, 400_000_000, 503)
+    #expect(busy.status == 503 && busy.data.isEmpty && busy.retryAfter == "90")
+}
+
 /// Against NASA's own server, into a temporary folder: TEST_NASA=1 ./test.sh. At most three fields at once.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_NASA"] != nil)) func theRealServer() async throws {
     try await inFolder { folder in
@@ -532,7 +829,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 
 /// The comparison with the analysis counts only if it is one row, at the same time.
 @MainActor @Test func aComparisonOfAnotherKindProvesNothing() async throws {
-    for wrong in 0...3 {
+    for wrong in 0...4 {
         try await inFolder { folder in
             let nasa = FakeNASA(), store = try stored(.carbon, in: folder, Array(-239 ... -1))
             nasa.lacks = ["brexttau"]
@@ -542,6 +839,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
                 case 0: FakeNASA.strip("ocexttau", at: base.advanced(by: k - 1))
                 case 2: FakeNASA.strip("ocexttau", at: base.advanced(by: k), latitude: 10)
                 case 1: FakeNASA.field(["ocexttau"], at: base.advanced(by: k))
+                // A minute late.
+                case 4: FakeNASA.strip("ocexttau", at: base.advanced(by: k), late: 1.0 / 1440)
                 default: FakeNASA.strip("ocexttau", at: base.advanced(by: k)).dropLast(4)
                 }
             }
@@ -574,7 +873,7 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
 
 /// A speed saved by the version with 17 days keeps its name in the menu.
 @MainActor @Test func aSavedSpeedSurvivesTheUpgrade() throws {
-    let name = UUID().uuidString, settings = try #require(UserDefaults(suiteName: name))
+    let name = settingsName(), settings = try #require(UserDefaults(suiteName: name))
     defer { settings.removePersistentDomain(forName: name) }
     App.keepSpeed(in: settings)
     #expect(settings.object(forKey: "secondsPerDay") == nil)
@@ -695,5 +994,71 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         #expect(rests.count > 3 && rests.dropLast().allSatisfy { $0.seconds == 0 } && rests.dropLast(2).allSatisfy { $0.dust < 240 }, "\(rests)")
         #expect(rests.last!.seconds >= 60 && rests.last!.dust == 240)
         #expect(zip(rests, rests.dropFirst()).allSatisfy { $0.dust < $1.dust || $1.dust == 240 }, "each pass gets somewhere")
+    }
+}
+
+/// Without compression the files are the decoded fields as they are. With it, they hold the same and no plain file is left.
+@MainActor @Test func newFieldsAreStoredAsChosen() async throws {
+    try await inFolder { folder in
+        for compresses in [false, true] {
+            let nasa = FakeNASA(), store = try stored(.salt, in: folder.appending(path: "\(compresses)"), Array(-239 ... -2))
+            let updater = Updater(engine: Engine(stores: [store]), feed: nasa.feed)
+            #expect(!updater.compresses)
+            updater.compresses = compresses
+            #expect(await updater.update() && nasa.asked.sorted() == [-1, 0])
+            for k in [-1, 0] {
+                let step = base.advanced(by: k), file = store.folder.appending(path: step.fileName), small = FieldStore.packedFile(file)
+                let decoded = try NASAFeed.decode(FakeNASA.field(["ssexttau"], at: step), of: .salt, expecting: step)
+                #expect((try? Data(contentsOf: file)) == (compresses ? nil : decoded))
+                #expect((try? Data(contentsOf: small)).flatMap(FieldStore.unpack)?.isEqual(to: decoded) == (compresses ? true : nil))
+                #expect(store.field(step)?.isEqual(to: decoded) == true)
+            }
+        }
+    }
+}
+
+/// A check for data, with packed fields and the forecast on, never makes the main thread wait for a field to be read, and decides the same.
+@MainActor @Test func aCheckReadsNoFieldOnTheMainThread() async throws {
+    for show in [Show.salt, .together] {
+        try await inFolder { folder in
+            let nasa = FakeNASA(), run = ForecastRun(dayOf: base)
+            nasa.runs = [run]
+            @MainActor func start() throws -> (engine: Engine, updater: Updater) {
+                let stores = try [Species.salt, .dust].map { try FieldStore(species: $0, folder: folder.appending(path: $0.folderName)) }
+                let engine = Engine(stores: stores, show: show, includesForecast: true), updater = Updater(engine: engine, feed: nasa.feed)
+                updater.compresses = true
+                return (engine, updater)
+            }
+            for species in [Species.salt, .dust] { _ = try stored(species, in: folder, Array(-239...0)) }
+            #expect(try await start().updater.update())
+            nasa.newest = 2
+            let (engine, updater) = try start(), stores = [Species.salt, .dust].map { engine[$0].store }
+            #expect(engine.window == FieldWindow(newest: base, run: run))
+            @MainActor func waits() -> Int { stores.reduce(0) { $0 + $1.waits + $1.forecast(run)!.waits } }
+            let before = waits()
+            #expect(await updater.update())
+            #expect(waits() == before, "\(show)")
+            let next = base.advanced(by: 2)
+            #expect(engine[.salt].pending == FieldWindow(newest: next, run: run))
+            #expect(FileManager.default.fileExists(atPath: FieldStore.packedFile(stores[0].file(FieldID(step: next.advanced(by: 1), run: run))!).path))
+        }
+    }
+}
+
+/// The satellite layer was in use in an earlier build and lacks one field, so an updater that had it would ask for that, on screen or behind another.
+@MainActor @Test(arguments: [Unconfirmed.off, .on], [Show.turns, .rain]) func itAsksGIBSOnlyWhenThatIsOffered(unconfirmed: Unconfirmed, show: Show) async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), whole: Set<Species> = [.vapor, .rain]
+        let stores = try Species.allCases.map { try stored($0, in: folder, whole.contains($0) ? Array(-239...0) : $0 == .observedRain ? Array(-239 ... -1) : []) }
+        let engine = Engine(stores: stores, choice: Choice(show, in: .weather, unconfirmed: unconfirmed)), real = nasa.feed
+        engine[.observedRain].store.markShown()
+        var feed = real, asked: [String] = []
+        feed.get = { address, seconds in
+            await MainActor.run { asked.append(address) }
+            return try await real.get(address, seconds)
+        }
+        #expect(await Updater(engine: engine, feed: feed).update())
+        #expect(asked.contains { $0.contains("opendap.nccs.nasa.gov") } && asked.contains { $0.contains("gibs.earthdata.nasa.gov") } == (unconfirmed == .on), "\(Set(asked))")
+        #expect(engine[.observedRain].store.available.count == (unconfirmed == .on ? 240 : 239))
     }
 }
