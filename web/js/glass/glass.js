@@ -1,6 +1,6 @@
 import { STEPS, lookOf, pack, softness, table } from "./lens.js";
 
-const BLUR = 6, EDGE_BLUR = 0.5;   // points, in the middle of a pane, where it is rounded to the nearest halved picture, and at its edge
+const BLUR = 12, EDGE_BLUR = 0.5;   // points, in the middle of a pane, where it is rounded to the nearest halved picture, and at its edge
 const LEVELS = 6;   // 0 is the picture, and there is no 1: see glass.wgsl
 
 /** Puts the globe on screen with panes of glass over it. Outside them not one pixel changes.

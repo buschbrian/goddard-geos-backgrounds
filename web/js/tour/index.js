@@ -7,14 +7,14 @@ import { PACE, Tour } from "../tour.js";
 import { CARD, before, card, controls, line, why } from "./words.js";
 
 const STAY = 5000, READING = 30_000;   // milliseconds for which the words and controls are there after the last touch, and while "Why here?" is open
-let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null;
+let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null, isCardDue = false, isFromAddress = false;
 
-const WORDS = `<div id="tour-card" class="glass" data-glass="panel" role="status"></div>
-<p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
+// The date in large and what stands under it are for Only the Date. Otherwise the page keeps its panels, and the tour has one of its own among them.
+const WORDS = `<p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
 <p id="tour-place"></p>
 <p id="tour-line"><span id="tour-layer"></span> · A NASA model (GEOS-FP, NASA Goddard), not a measurement · Not made or endorsed by NASA</p>`;
 const PANEL = `<section id="tour-panel" class="glass" data-glass="panel" aria-label="Tour" hidden>
-<div id="tour-at"></div><div id="tour-why" hidden></div>
+<div id="tour-card" role="status"></div><div id="tour-at"></div><div id="tour-why" hidden></div>
 <div id="tour-buttons"><button id="tour-next" type="button"></button><button id="tour-ask" type="button" aria-expanded="false" aria-controls="tour-why"></button></div></section>`;
 
 const put = (element, words) => { if (element.textContent !== words) element.textContent = words; };
@@ -25,7 +25,13 @@ function fill(element, tag, all) {
   all.forEach((words, i) => put(element.children[i], words));
 }
 
-const where = (page) => way?.view(page.clock.position, { radius: page.disc.radius, width: page.size.width, height: page.size.height }, page.camera.isCalm);
+/** On a phone the globe keeps between the words above and below it, as it does outside the tour. */
+function room({ disc: { radius, y }, size: { width, height }, isNarrow }) {
+  if (!isNarrow) return { radius, width, height };
+  const [top, bottom] = [document.getElementById("head").getBoundingClientRect().bottom, document.getElementById("foot").getBoundingClientRect().top];
+  return { radius, width, height, most: Math.max((bottom - top) / 2, radius * 1.04), lift: 0.5 - y / height };
+}
+const where = (page) => way?.view(page.clock.position, room(page), page.camera.isCalm);
 /** Three days have only two places or three. On a phone ten are enough to fetch, unless more are chosen. */
 const daysOf = (page) => (innerWidth < NARROW ? Math.max(page.options.get("days"), 10) : 30);
 function invitation(page) {
@@ -65,8 +71,8 @@ function sleep(page) {
   document.body.classList.toggle("tour", isOn);
   show(page);
 }
-/** The panel over the controls, which gives way to the menu. */
-function show(page) { parts.panel.hidden = !isOn || !isAwake || page.menu.isOpen; }
+/** The tour's panel: where it is and why, and after a touch its buttons. It gives way to the menu. */
+function show(page) { parts.panel.hidden = !isOn || page.menu.isOpen || (!isAwake && page.options.get("only-date")); }
 function ask(page, isIt) {
   isAsking = isIt;
   parts.why.hidden = !isIt;
@@ -75,7 +81,7 @@ function ask(page, isIt) {
 }
 function sayCard(page, isIt) {
   clearTimeout(cardTimer);
-  cardTimer = 0;
+  isCardDue = false;
   parts.card.classList.toggle("on", isIt);
   fill(parts.card, "p", isIt ? card(page.layer ?? page.options.get("layer"), matchMedia("(pointer: coarse)").matches) : []);
 }
@@ -87,7 +93,7 @@ function start(page) {
   document.body.classList.add("touring");
   readNames();
   sleep(page);
-  sayCard(page, !page.options.get("only-date"));
+  isCardDue = !page.options.get("only-date");
   const days = daysOf(page), isLonger = page.options.get("days") !== days, isShown = !!page.layer;
   // Asked for by the address, before there is a layer, it begins with that.
   if (isShown && page.clock.paused) page.pause(false);
@@ -122,8 +128,10 @@ function say(page) {
   const names = controls(now);
   put(parts.next, names.next);
   put(parts.ask, names.why);
-  // The card stays so long from when there is something to see.
-  if (!cardTimer && now.place && parts.card.classList.contains("on")) cardTimer = setTimeout(() => { sayCard(page, false); page.redraw(); }, CARD * 1000);
+  // The card comes when the first place is behind it, not on the way there.
+  if (!isCardDue || !now.place || !isUnderWay || page.camera.isFlying) return;
+  sayCard(page, true);
+  cardTimer = setTimeout(() => { sayCard(page, false); page.redraw(); }, CARD * 1000);
 }
 
 export default {
@@ -131,7 +139,7 @@ export default {
   options: [
     { id: "tour", group: "Playback", order: 20, kind: "action", closes: true, name: (page) => (page.isTour ? "End tour" : "Tour"), key: "t", bar: { order: 4 },
       words: invitation, run: (page) => (isOn ? end(page) : start(page)) },
-    { id: "only-date", group: "Playback", order: 21, kind: "switch", name: "Only the Date", words: "On tour, leaves out where it is and the color scale", default: false },
+    { id: "only-date", group: "Playback", order: 21, kind: "switch", name: "Only the Date", words: "On tour, leaves the globe and the date", default: false },
   ],
   mount(page) {
     page.slots.tour.insertAdjacentHTML("beforeend", WORDS);
@@ -143,7 +151,7 @@ export default {
     const match = () => document.body.classList.toggle("only-date", page.options.get("only-date"));
     page.options.on("only-date", (isIt) => { match(); if (isIt) sayCard(page, false); });
     match();
-    if (page.asked.has("tour")) start(page);
+    if (page.asked.has("tour")) { isFromAddress = true; start(page); }
   },
   layer(page, name, index) {
     put(parts.layer, page.layers[name].name);
@@ -156,7 +164,9 @@ export default {
     const stop = where(page);
     if (stop && !isUnderWay) {
       isUnderWay = true;
-      page.camera.fly(page.view(), () => where(page) ?? page.view(), 4);
+      // Opened with the tour, nobody was looking at another place, so there is no way to show.
+      page.camera.fly(page.view(), () => where(page) ?? page.view(), 4, page.camera.isCalm || isFromAddress);
+      isFromAddress = false;
     }
     return stop;
   },

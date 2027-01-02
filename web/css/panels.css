@@ -2,7 +2,7 @@
 .away { display: none !important; }
 .under { visibility: hidden !important; }
 .waiting { visibility: hidden; }
-.panel { --pane: -10px -12px; }
+.panel { --pane: -8px -12px; }
 #motion { display: none; }
 #name { color: var(--accent, inherit); }
 
@@ -10,6 +10,8 @@
 .pane { display: none; }
 .pane.glass { position: absolute; inset: var(--pane); z-index: -1; }
 .close :is(.panel:not(.bare), .legend) > .pane { display: block; }
+/* One column at the left, whatever each holds. */
+@media (min-width: 600px) { .close :is(#head, [data-slot=date], [data-slot=legend], [data-slot=numbers], [data-slot=method], [data-slot=sources]:not(.short)):not(.right) .pane.glass { right: auto; width: calc(var(--column) + 24px); } }
 .close :is(#head, [data-slot]).panel.panel.panel:not(:empty) { background: none; box-shadow: none; }
 
 /* The legend: a bar that is easy to read a color from, flush with its words. */
@@ -45,8 +47,6 @@
 .plot { position: relative; height: 72px; margin-top: 6px; cursor: pointer; pointer-events: auto; touch-action: none; }
 .plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .plot path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.plot path:first-of-type { opacity: 0.5; }
-.plot .band { fill: rgb(var(--ink) / 0.12); }
 .dot { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 2px var(--page); }
 .thirty.home .plot path { stroke: var(--home); }
 .thirty.home .dot { background: var(--home); }
@@ -102,7 +102,6 @@
   .short .lasting span:not([hidden]) + span:not([hidden])::before { content: " · "; }
   .short .credits, .short #newest, [data-slot=sources]:not(.short) .brief { display: none; }
   .empty :is([data-slot=numbers], [data-slot=chart]) { display: none !important; }
-  .tour .panel:not([data-slot=legend]) { opacity: 0; visibility: hidden !important; }
   .measuring .panel.away, .measuring .panel .away { display: block !important; }
   .measuring .panel .details:not(.gone).details { display: grid !important; }
   .measuring .panel .gone.gone.gone, .measuring #status { display: none !important; }
@@ -111,19 +110,17 @@
 @media (min-width: 600px) and (max-height: 599.98px) { #head.panel :is(h1, #unit + p) { display: none !important; } }
 @media (max-width: 599.98px) {
   .waiting { visibility: hidden; }
-.panel { --pane: -5px -8px; }
+  .panel { --pane: -5px -8px; }
   #head, #foot { zoom: var(--text, 1); }
   [data-slot=date] > .pane { display: none !important; }
   .on-wide, .lasting, .credits:not(.in-menu *), .brief { display: none; }
-  .panel:is(#head, [data-slot=legend], [data-slot=sources]) { position: relative; z-index: 0; }
-  [data-slot=legend] .unit { display: none; }
-  .legend.flat .scale { margin-top: 0; }
-  /* On tour: at the right edge, over the globe, and after the card at the start. */
-  .panel[data-slot=legend]:has(.edge) { position: static; }
-  .legend.edge { position: fixed; z-index: 0; right: 16px; top: calc(50% - 140px); max-width: 150px; transition: opacity 0.5s; }
-  body:has(#tour-card.on) .legend.edge { opacity: 0; }
+  .panel:is(#head, [data-slot=legend], [data-slot=chart], [data-slot=sources]) { position: relative; z-index: 0; }
+  .legend.flat .scale { margin-top: 2px; }
+  /* The timeline on one line between its two dates. */
+  .timeline { display: flex; align-items: center; gap: 12px; }
+  .timeline .slide { order: 1; flex: 1; }
+  .timeline .ends { display: contents; font-size: 12px; }
+  .timeline .ends span:last-child { order: 2; }
 }
 @media (max-width: 599.98px) and (max-height: 699.98px) { .legend.flat .note { display: none; } }
-/* On tour the color scale is over the shade of the tour's words, which would dim its colors. */
-.tour #left { z-index: 1; }
 @media (prefers-reduced-motion: reduce) { .panel.panel { transition: none; } }

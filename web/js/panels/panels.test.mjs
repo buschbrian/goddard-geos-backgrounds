@@ -9,7 +9,7 @@ import panels from "./index.js";
 import { COUNT, chart, dayLabel, heading, series, timeAt, timeline } from "./chart.js";
 import { LEVEL, figures, here, mean, peak, place as where } from "./figures.js";
 import { BAR, NIGHT, color, contrast, gradient, overOcean, position, textColor, ticks } from "./legend.js";
-import { PANELS, ROWS, TEXT, GLOBE, place } from "./place.js";
+import { PANELS, ROWS, TEXT, GLOBE, place, seat } from "./place.js";
 import { COMPUTED, HONESTY, MOTION, SOURCES_HEADING, METHOD_HEADING, WORDS, credit, details, lasting, method, note, sources } from "./words.js";
 
 /** A width for where there is no page to measure on. A little more than Inter and the system's faces take. */
@@ -270,6 +270,18 @@ test("on any screen no panel is on the globe, on another or off the screen, none
   // On a low window, where the globe is at the right, the date stands under the dataset and is never lost.
   const low = place({ width: 720, height: 480 }, { x: 550, y: 168, radius: 152 }, sizes("dust"), { taken: [{ x: 282, y: 426, width: 414, height: 34 }] });
   assert.ok(low.boxes.date.x === 24 && low.boxes.date.y > low.boxes.dataset.y + low.boxes.dataset.height && low.isFlat && low.boxes.legend, JSON.stringify(low));
+  // The timeline is there too, as wide as what the controls leave.
+  assert.deepEqual(low.boxes.timeline, { x: 24, y: 426, width: 246, height: 34 });
+});
+
+test("the tour's panel stands between the panels, or takes the credit's place alone", () => {
+  for (const [width, height] of [[1440, 900], [1920, 1080], [2560, 1440]]) {
+    const { boxes } = place({ width, height }, disc(width, height), sizes("dust"), { taken: controls(width, height) }), at = seat({ width, height }, [...Object.values(boxes), ...controls(width, height)], boxes.sources);
+    assert.ok(at.width >= 360 && at.width <= 560, `${width}`);
+    for (const box of [...Object.values(boxes), ...controls(width, height)]) assert.ok(at.x >= box.x + box.width || at.x + at.width <= box.x || box.y + box.height <= at.bottom - 190, `${width}: ${JSON.stringify([at, box])}`);
+  }
+  const credit = { x: 24, y: 310, width: 490, height: 104 };
+  assert.deepEqual(seat({ width: 720, height: 480 }, [credit, { x: 282, y: 426, width: 414, height: 34 }], credit), { x: 12, bottom: 414, width: 514 });
 });
 
 test("what can be chosen: each panel, the sides, the sizes and the way back", () => {

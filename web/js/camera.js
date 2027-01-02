@@ -89,10 +89,10 @@ export class Camera {
     this.#goal = null;
   }
 
-  /** Glides to a view, or to one that moves: to() gives it. */
-  fly(from, to, least = 2) {
+  /** Glides to a view, or to one that moves: to() gives it. As a cut it fades out and in again there. */
+  fly(from, to, least = 2, isCut = this.isCalm) {
     this.#goal = null;
-    this.#flight = { from, to, time: 0, length: this.isCalm ? 1 : seconds(from, to(), least) };
+    this.#flight = { from, to, isCut, time: 0, length: isCut ? 1 : seconds(from, to(), least) };
   }
 
   /** Where it is after so many seconds. turned is the longitude of the turning globe. */
@@ -100,8 +100,8 @@ export class Camera {
     this.#rested = this.isHeld ? 0 : this.#rested + elapsed;
     if (this.#flight) {
       this.#rested = 0;
-      const { from, to, length } = this.#flight, t = (this.#flight.time += elapsed) / length;
-      this.stand(between(from, to(), t, this.isCalm), turned);
+      const { from, to, isCut, length } = this.#flight, t = (this.#flight.time += elapsed) / length;
+      this.stand(between(from, to(), t, isCut), turned);
       if (t >= 1) this.#flight = null;
     } else if (this.#goal) {
       const goal = this.#goal, left = Math.exp(-FOLLOW * elapsed);

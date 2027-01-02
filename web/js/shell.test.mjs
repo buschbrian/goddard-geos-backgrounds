@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { STEP, daysFor, timeOf } from "./fields.js";
 import route, { NAME } from "../cloudflare/data.js";
 import { WHOLE, disc } from "./camera.js";
 import { cellOf, values } from "./cells.js";
@@ -130,6 +131,13 @@ test("the clock goes to the field nearest to a time", () => {
   const clock = new Clock(), slots = Array.from({ length: 5 }, (_, i) => ({ time: i * 100, state: "waiting" }));
   clock.take(slots, null);
   for (const [time, position] of [[240, 2], [1e9, 4], [-5, 0], [NaN, 0]]) { clock.seek(time); assert.equal(clock.position, position); }
+});
+
+test("a link's time widens the days as far as it needs, and no farther", () => {
+  const newest = Date.UTC(2027, 0, 1, 1, 30), name = (time) => new Date(time).toISOString().replace(/^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d).*/, "$1$2$3_$4$5");
+  const fields = Array.from({ length: 240 }, (_, i) => ({ time: name(newest - i * STEP) }));
+  for (const [time, days] of [["20261212_2100", 30], ["20261225_0130", 10], ["20261231_0130", 3], ["20270101_0130", 3], ["20261101_0000", undefined], ["20270301_0000", undefined]]) assert.equal(daysFor(fields, timeOf(time), [3, 10, 30]), days, time);
+  assert.equal(daysFor([], newest, [3, 10, 30]), undefined);
 });
 
 test("the data's address answers for the names of the layout, and for nothing else", async () => {

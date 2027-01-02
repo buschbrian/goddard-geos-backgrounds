@@ -8,7 +8,7 @@ export const ROWS = { top: "Dataset and Date", middle: "Legend and Numbers", bot
 export const TEXT = { small: 0.8, standard: 1, large: 1.2 }, GLOBE = { small: 0.7, medium: 0.85, full: 1 };
 
 export const MARGIN = 24;
-const TOP = 20, CLEAR = 12, GAP = 24;
+const TOP = 20, CLEAR = 12, GAP = 24, LEAST = 90;
 /** The chart and the timeline are one pane, and so are the dataset and its details. This is between their halves, as in css/panels.css. */
 export const INSIDE = 12;
 // The order within a stack is from the edge of the screen in. The first in FIRST gets its room first. "credit" is the short form of the sources, which always stays.
@@ -59,6 +59,8 @@ export function place(screen, disc, sizes, { hidden = ["details"], swapped = [],
       if (middle && !(isFlat && middle === "legend")) {
         const at = box(middle, 0);
         at.y = Math.max(Math.min(disc.y - at.height / 2, foot - at.height), top);
+        // So near to what stands under it, it joins that column.
+        if (middle === "legend" && last && foot - at.height - at.y < 80) at.y = Math.max(foot - at.height, top);
         // On a tall screen the numbers stand under the date instead.
         if (middle === "numbers" && !isFree(at)) at.y = top;
         boxes[middle] = at;
@@ -78,5 +80,21 @@ export function place(screen, disc, sizes, { hidden = ["details"], swapped = [],
     const next = arrange([...shown, panel], isFlat);
     if (next) [shown, boxes] = [[...shown, panel], next];
   }
+  // A low window has room for the timeline alone, as wide as what the controls leave beside them.
+  if (wanted.includes("timeline") && !boxes.timeline && taken.length) {
+    const { height } = sizes.timeline, bar = taken[0], y = bar.y + bar.height - height, right = bar.x - CLEAR;
+    const box = { x: MARGIN, y, width: Math.min(right - MARGIN, sizes.timeline.width), height };
+    if (box.width >= LEAST && isFree(box) && !Object.values(boxes).some((other) => meets(box, other, INSIDE - 1))) { boxes.timeline = box; shown.push("timeline"); }
+  }
   return { boxes, sheet: wanted.filter((panel) => !shown.includes(panel)), isFlat };
+}
+
+/** Where the tour's own panel goes: at the foot between what stands left and right, or, without room there, over the credit, which is then said elsewhere.
+ *  boxes: what it may not lie on. credit: its box. It grows upward from bottom, and tall is about as high as it gets. */
+export function seat(screen, boxes, credit, { widest = 560, least = 360, tall = 190 } = {}) {
+  const bottom = screen.height - TOP, near = boxes.filter((box) => box.y < bottom && box.y + box.height > bottom - tall), isLeft = (box) => box.x + box.width / 2 < screen.width / 2;
+  const left = Math.max(0, ...near.filter(isLeft).map((box) => box.x + box.width)) + CLEAR, right = Math.min(screen.width, ...near.filter((box) => !isLeft(box)).map((box) => box.x)) - CLEAR;
+  const width = Math.min(right - left, widest);
+  if (width >= least) return { x: Math.min(Math.max((screen.width - width) / 2, left), right - width), bottom, width };
+  return { x: credit.x - 12, bottom: credit.y + credit.height, width: Math.min(Math.max(credit.width + 24, least), screen.width - 2 * credit.x + 24) };
 }

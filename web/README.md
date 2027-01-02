@@ -26,7 +26,7 @@ Then serve the page to this computer, and open http://127.0.0.1:8791/ in a brows
 
 Add a port after it for another than 8791. Control-C stops it. The page reads the map files through `web/resources`, a link to `Resources`.
 
-To see one time, held still, add it in UTC: `?layer=rain&at=20261230_2230`. To start with the tour: `?tour&layer=rain`, or both.
+To see one time, held still, add it in UTC: `?layer=rain&at=20261230_2230`. The days then go back as far as that time needs. To start with the tour: `?tour&layer=rain`, or both.
 
 The arithmetic of the view, the tour, the options and the layout is tested without a browser:
 
@@ -69,7 +69,7 @@ The globe stops turning while someone steers it. Two seconds after the last touc
 - Your own cities and a home, by a name, by latitude and longitude, or with the browser's own location. The home's value stands under its name, and its 30-day line in the menu and, if chosen under Chart Shows, in the chart.
 - Fly Home, or Fly Here to any of your cities. The globe goes there in 4 seconds, stays 20 and comes back. Back to the Globe, Escape, or choosing the same city again brings it back early. A drag ends the visit where it is.
 
-**Panels and Sizes.** Around the globe stand the dataset, the date, the color scale, the three global numbers, the 30-day chart over its timeline, How It Is Made and the sources. Dataset Details is off until it is turned on. Each can be turned on or off, and left and right swapped. There are three sizes of text and of the globe, and Put Everything Back. The globe never moves for a panel: one that has no room beside it is in the menu instead, and so are all but the color scale on a phone. Press or drag on the chart or the timeline, or use the arrow keys, Page Up, Page Down, Home and End on its knob, to go to a time. A day outside the days that are playing first brings in 10 or 30.
+**Panels and Sizes.** Around the globe stand the dataset, the date, the color scale, the three global numbers, the 30-day chart over its timeline, How It Is Made and the sources. Dataset Details is off until it is turned on. Each can be turned on or off, and left and right swapped. There are three sizes of text and of the globe, and Put Everything Back. The globe never moves for a panel: one that has no room beside it is in the menu instead, and so are all but the color scale and the timeline on a phone. Press or drag on the chart or the timeline, or use the arrow keys, Page Up, Page Down, Home and End on its knob, to go to a time. A day outside the days that are playing first brings in 10 or 30.
 
 **Appearance.** The themes Night, Dusk, Day, and Match This Device, which is Day while the device asks for light pages and Night otherwise. Five sets of colors: By Layer, Neon, Aurora, Ember and Soft. City Lights, Dark Land (Plain Land by day) or Outlines. Five views, from the Arctic to the Antarctic: where the whole globe is seen from, and goes back to.
 
@@ -122,11 +122,11 @@ It stops where one step of the model's grid, 0.25° from row to row, is 8 points
 
 ## The tour
 
-The tour hides the words and controls and goes to where the layer is strongest, for a page left running as a background. A card at the start says what it does. Then the date and hours of the field shown stay, with the day of the loop, the place, and why it is there, and the color scale at the right edge. Only the Date leaves out the place and the color scale. City names and events follow their own switches.
+The tour goes to where the layer is strongest, for a page left running as a background. The controls go, and every panel keeps the place it has outside the tour. One more panel, at the foot between the others, has the day of the loop, the place, and why it is there. A card there says at the start what the tour does, once the first place is on screen. Where there is no room between the others, as on a phone or a low window, it takes the place of the sources, and a short credit stands where the controls were. Only the Date leaves the globe, the date in large and that credit. City names and events follow their own switches.
 
 The reason names the fields that chose the place, because they are four fields and not the whole day. A city is named if it is within 1,000 km, from the page's public list and never a home.
 
-A key, a click, a touch or a move of the mouse brings the rest back for five seconds, with a panel that has Next day and "Why here?", which gives the averages. Steering the globe ends the tour.
+A key, a click, a touch or a move of the mouse brings the controls back for five seconds, and the tour's panel then has Next day and "Why here?", which gives the averages. Steering the globe ends the tour.
 
 Its rule: **each day, in UTC, the tour goes to the place whose average over the 1,500 km around it, in the day's first four fields, is greatest, and it stays where it is while the average there is at least nine tenths of that.**
 
@@ -204,7 +204,7 @@ Paused, the page draws nothing. `page.redraw()` asks for one frame. For a moveme
 - `group` is one of those in `js/menu.js`. `order` sorts within it, across parts. Options with the same `heading` stand under it. `words` is a line under the name.
 - `name`, `words`, `values` and `default` may be functions of `page`. `enabled(page)` false dims a row, and `isHidden(page)` leaves it out. `closes` shuts the menu after a press.
 - `key` is one key for the whole page. `o`, `,`, `p` and `t` (the tour) are taken, and so are the globe's: arrows, `+`, `-`, `0`, Home, Escape. Two options with one key fail a test.
-- `bar: { order, name, isWide }` also puts it among the controls on the page, with `isWide` not on a phone. It is there only while it is enabled.
+- `bar: { order, name, isWide, stays }` also puts it among the controls on the page, with `isWide` not on a phone. It is there only while it is enabled, or with `stays` dimmed while it is not.
 
 `page.options.get(id)`, `set(id, value)`, `reset(ids)` and `on(id, fn)` do the rest, and an option of a part that is not there is `undefined`. The address (`?names=0`) comes first, then what this browser keeps, then the default. What a person chooses is kept. What the page does by itself is set with `set(id, value, false)`, which is not. `link()` leaves out every `data` option and every one with `isPrivate`, and neither is read from the address: a home is one of these.
 
@@ -212,7 +212,7 @@ Paused, the page draws nothing. `page.redraw()` asks for one frame. For a moveme
 
 `page.slots` are `data`, `date`, `now` (a line under the date), `method`, `legend`, `sources` at the left edge, `numbers`, `chart` at the right, `tour` and `sheet`. An empty one takes no room. Add your own element to a slot and never clear it: another part may have one there. Put each label directly above its value.
 
-No words can move the globe on a wide screen: it keeps clear of four fixed boxes in `index.html` and of nothing else. So ask `page.fits("legend")` from `arranged` whether a panel is clear of the globe and the other words, and where it is not, hide it and show it in the menu as a `view`. Under 600 points wide the globe fills the width between the words above and below, `method`, `numbers` and `chart` are not shown, and `legend` has 44 points of height kept for it.
+No words can move the globe on a wide screen: it keeps clear of four fixed boxes in `index.html` and of nothing else. So ask `page.fits("legend")` from `arranged` whether a panel is clear of the globe and the other words, and where it is not, hide it and show it in the menu as a `view`. Under 600 points wide the globe fills the width between the words above and below, `method` and `numbers` are not shown, `chart` has only the timeline, and `legend` has 80 points of height kept for it.
 
 Colors are the variables at the top of `css/page.css`. Use them, so that a theme changes everything at once. New panes and buttons take the class `glass` and the attribute `data-glass`.
 

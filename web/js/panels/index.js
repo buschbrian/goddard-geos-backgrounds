@@ -8,7 +8,7 @@ import places from "../places/index.js";
 import playback from "../playback/index.js";
 import { about, parts } from "./about.js";
 import { css, textColor } from "./legend.js";
-import { GLOBE, MARGIN, PANELS, ROWS, TEXT, place } from "./place.js";
+import { GLOBE, PANELS, ROWS, TEXT, place, seat } from "./place.js";
 import { chartView, detailsView, legendView, make, methodView, numbered, numbersView, put, sourcesView } from "./views.js";
 import { HONESTY, WORDS, credit, lasting } from "./words.js";
 
@@ -17,7 +17,6 @@ const shows = (page, panel) => page.options.get("data-panels") && page.options.g
 const hasHome = (page) => !!page.homeSeries;
 const homeName = (page) => page.homeSeries?.name ?? "Home City";
 
-const WORDS_OF_TOUR = 216;   // points from the foot of the page that the tour's own words may take
 let page = null, own = null, latest = null, views = [], sheet = [], days = null, homeLine = null, now = null, wanted = NaN, wasPaused = null, wasTour = false, newest = null, colors = "";
 
 /** What the views are given. */
@@ -78,29 +77,24 @@ function arrange() {
   const { body } = document, { slots, isNarrow, isTour, size } = page, before = sheet.join();
   const off = Object.keys(PANELS).filter((panel) => !shows(page, panel)), head = $("head"), date = slots.date;
   if (isNarrow !== (date.parentElement === $("words"))) isNarrow ? $("words").append(date) : $("right").prepend(date);
+  if (isNarrow !== (slots.chart.parentElement === $("foot"))) isNarrow ? slots.legend.after(slots.chart) : $("right").append(slots.chart);
   const away = (element, isAway) => element.classList.toggle("away", isAway);
   let text = TEXT[page.options.get("text-size")];
   const scale = () => body.style.setProperty("--text", text);
   scale();
-  const edge = own.legend.element;
 
   if (isNarrow) {
-    for (const element of own.panels) element.removeAttribute("style");
+    for (const element of [...own.panels, $("tour-panel")]) element?.removeAttribute("style");
     for (const element of [...own.dataset, own.details.element, date, head]) away(element, false);
     away(own.details.element, true);
     body.classList.remove("without-dataset");
-    sheet = ["details", "numbers", "chart", "timeline", "method", "sources"];
-    // In the tour the color scale stands up at the right edge. Its room below stays, so that the globe does.
-    const isUp = isTour && !off.includes("legend"), foot = $("foot");
-    if (isUp && !edge.classList.contains("edge")) { own.legend.update(now, true); foot.style.minHeight = `${foot.getBoundingClientRect().height / text}px`; }
-    if (!isUp) foot.style.minHeight = "";
-    edge.classList.toggle("edge", isUp);
-    edge.classList.toggle("right", isUp);
-    own.isFlat = !isUp;
+    sheet = ["details", "numbers", "chart", "method", "sources"];
+    own.isFlat = true;
     away(slots.legend, off.includes("legend"));
+    away(own.thirty.chart, true);
+    away(own.thirty.timeline, off.includes("timeline"));
+    away(slots.chart, off.includes("timeline"));
   } else {
-    $("foot").style.minHeight = "";
-    edge.classList.remove("edge", "right");
     const measured = () => {
       body.classList.add("measuring");
       const { sources, legend } = slots, { details, thirty } = own, sizes = {};
@@ -128,20 +122,13 @@ function arrange() {
     };
     if (!now) now = read(latest);
     const swapped = Object.keys(ROWS).filter((row) => page.options.get(`swap-${row}`)), taken = [boxOf($("bar"))].filter(({ width }) => width);
-    const find = () => {
-      const sizes = measured();
-      if (!isTour || off.includes("legend")) return place(size, page.disc, sizes, { hidden: off, swapped, taken });
-      // In the tour the color scale is at the right edge whatever is behind it, and the rest stands clear of it.
-      const { width, height } = sizes.legend, legend = { x: size.width - MARGIN - width, y: Math.max(Math.min((size.height - height) / 2, size.height - WORDS_OF_TOUR - height), MARGIN), width, height };
-      const found = place(size, page.disc, sizes, { hidden: [...off, "legend"], swapped: [...swapped.filter((row) => row !== "middle"), "middle"], taken: [...taken, legend] });
-      return { ...found, boxes: { ...found.boxes, legend } };
-    };
+    const find = () => place(size, page.disc, measured(), { hidden: off, swapped, taken });
     let found = find();
     // Larger words never cost the legend.
     if (text > 1 && !off.includes("legend") && !found.boxes.legend) { text = 1; scale(); found = find(); }
     const { boxes, isFlat } = found;
     sheet = found.sheet;
-    own.isFlat = isFlat && !isTour;
+    own.isFlat = isFlat;
     body.classList.toggle("without-dataset", !boxes.dataset);
     for (const element of own.dataset) away(element, !boxes.dataset);
     away(own.details.element, !boxes.details);
@@ -160,6 +147,16 @@ function arrange() {
       element.style.left = isRight ? "auto" : `${box.x / text}px`;
       element.style.right = isRight ? `${(size.width - box.x - box.width) / text}px` : "auto";
     }
+    // The timeline may be narrower than the chart. Close in, the panes at the left are one column.
+    slots.chart.style.width = boxes.timeline && !boxes.chart ? `${boxes.timeline.width / text}px` : "";
+    const column = Math.max(0, ...["dataset", "details", "date", "legend", "numbers", "method", "sources"].map((panel) => boxes[panel]).filter((box) => box && box.x + box.width / 2 < size.width / 2).map(({ width }) => width));
+    body.style.setProperty("--column", `${column / text}px`);
+    if (isTour) {
+      const around = Object.entries(boxes).map(([, box]) => (box.x + box.width / 2 < size.width / 2 && box !== boxes.timeline && box !== boxes.credit ? { ...box, width: Math.max(box.width, column) } : box)).map(({ x, y, width, height }) => ({ x: x - 12, y: y - 8, width: width + 24, height: height + 16 }));
+      const at = seat(size, [...around, ...taken], boxes.sources ?? boxes.credit), { style } = $("tour-panel");
+      [style.left, style.bottom, style.width] = [at.x, size.height - at.bottom, at.width].map((length) => `${length}px`);
+      body.style.setProperty("--said", `${boxOf($("bar")).width}px`);
+    }
   }
   update();
   own.legend.update(now, own.isFlat);
@@ -169,12 +166,14 @@ function arrange() {
 
 /** Panels under the menu go while it is there: its glass may be drawn with the globe, and then it cannot blur the page's words. */
 function uncover() {
-  const over = [...document.querySelectorAll("#menu, .list, #city, #tour-panel")].filter((one) => one.offsetWidth).map(({ offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight }) => ({ left, top, right: left + offsetWidth, bottom: top + offsetHeight }));
-  const panels = page.isNarrow ? [$("head"), page.slots.legend, page.slots.sources] : own.panels;
+  const over = [...document.querySelectorAll("#menu, .list, #city, #tour-panel")].filter((one) => one.offsetWidth).map(({ id, offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight }) => ({ by: id === "tour-panel" ? 2 : 12, left, top, right: left + offsetWidth, bottom: top + offsetHeight }));
+  const panels = page.isNarrow ? [$("head"), page.slots.legend, page.slots.chart, page.slots.sources] : own.panels;
   for (const panel of own.panels) {
     const box = panel.getBoundingClientRect();
-    panel.classList.toggle("under", panels.includes(panel) && over.some((one) => box.left < one.right + 12 && one.left < box.right + 12 && box.top < one.bottom + 12 && one.top < box.bottom + 12));
+    panel.classList.toggle("under", panels.includes(panel) && over.some(({ by, left, top, right, bottom }) => box.left < right + by && left < box.right + by && box.top < bottom + by && top < box.bottom + by));
   }
+  // Under the tour's panel the credit goes where the controls are after a touch.
+  document.body.classList.toggle("said-below", page.isTour && page.slots.sources.classList.contains("under"));
 }
 
 const closeable = (heading, words) => {
@@ -223,7 +222,7 @@ const options = [
   { ...LAID, id: "data-panels", order: 20, kind: "switch", name: "Show Data Panels", key: "d", default: true },
   ...Object.entries(PANELS).map(([panel, name], i) => ({
     ...LAID, id: `panel-${panel}`, order: 30 + i, kind: "switch", name, default: panel !== "details", enabled: (page) => page.options.get("data-panels"),
-    isHidden: (page) => page.isNarrow && panel !== "legend", words: panel === "sources" ? "Off leaves a short credit" : undefined,
+    isHidden: (page) => page.isNarrow && !["legend", "timeline"].includes(panel), words: panel === "sources" ? "Off leaves a short credit" : undefined,
   })),
   { ...LAID, id: "chart-line", order: 50, kind: "one", name: "Chart Shows", values: (page) => [{ value: "global", name: "Global Mean" }, ...(hasHome(page) ? [{ value: "home", name: homeName(page) }] : [])], default: "global", isHidden: (page) => !hasHome(page), isPrivate: true },
   ...Object.entries(ROWS).map(([row, name], i) => ({ ...LAID, id: `swap-${row}`, order: 60 + i, kind: "switch", heading: "Swap Left and Right", name, default: false, isHidden: (page) => page.isNarrow })),

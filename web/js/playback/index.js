@@ -79,7 +79,7 @@ export default {
       default: (page) => holding(now(page).show) },
     { id: "next-subject", group: "Subject and Layers", order: 20, kind: "action", key: "s", enabled: (page) => !!now(page).nextSubject,
       name: (page) => { const next = now(page).nextSubject; return next ? `Next Subject: ${SUBJECTS[next].name}` : "Next Subject"; }, run: (page) => choose(page, choice.in(choice.nextSubject)) },
-    { id: "show", group: "Subject and Layers", order: 30, kind: "one", name: "Layer", bar: { order: 1, isWide: true },
+    { id: "show", group: "Subject and Layers", order: 30, kind: "one", name: "Layer", bar: { order: 1 },
       values: (page) => now(page).shows.map((show) => ({ value: show, name: nameOf(show), key: KEYS[show], words: show === "turns" ? "One layer for each loop, fetched when its turn comes" : undefined })),
       default: (page) => page.options.get("layer") },
     // The layer on screen, whoever chose it. Menu and controls have "show", which may be taking turns.
@@ -97,7 +97,7 @@ export default {
     { id: "turning", group: "Playback", order: 14, kind: "switch", name: WORDS.turning, key: "g", default: (page) => turnsGlobe(null, page.camera.isCalm) },
     { id: "speed", group: "Playback", order: 30, kind: "one", name: WORDS.speed, default: "normal",
       values: (page) => Object.entries(SPEEDS).map(([value, { name }]) => ({ value, name, words: value === "fast" ? fastWords(page) : undefined })) },
-    { id: "days", group: "Playback", order: 50, kind: "one", name: "Days", isShared: true, bar: { order: 2, isWide: true }, enabled: (page) => !page.isTour,
+    { id: "days", group: "Playback", order: 50, kind: "one", name: "Days", isShared: true, bar: { order: 2, isWide: true, stays: true }, enabled: (page) => !page.isTour,
       values: (page) => [3, 10, 30].map((value) => ({ value, name: `${value} days`, words: daysWords(page, value) })), default: 3 },
     { id: "lighter", group: "Playback", order: 60, kind: "one", name: WORDS.lighter, isPrivate: true, default: "automatic",
       values: () => LIGHTER.map((value) => ({ value, name: lighterName(value, navigator.deviceMemory), words: value === "on" ? "Fewer frames and pixels, the same data" : undefined })) },

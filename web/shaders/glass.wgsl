@@ -79,7 +79,7 @@ fn richer(c: vec3f, held: f32) -> vec3f {
   let chroma = length(lab.yz); let pale = 1.0 - smoothstep(0.04, 0.24, chroma / lab.x);
   let yellow = smoothstep(0.62, 0.98, dot(lab.yz, vec2f(-0.139, 0.990)) / max(chroma, 1e-5));
   let turn = -0.62 * yellow * held; let co = cos(turn); let si = sin(turn);
-  let hue = vec2f(lab.y * co - lab.z * si, lab.y * si + lab.z * co) * (1.1 + held * (1.5 * pale + 0.5 * yellow));
+  let hue = vec2f(lab.y * co - lab.z * si, lab.y * si + lab.z * co) * (1.0 + held * (0.7 * pale + 0.15 * yellow));
   let cones = kFromLab * vec3f(lab.x, hue);
   return max(kFromCones * (cones * cones * cones), vec3f(0.0));
 }
@@ -101,10 +101,10 @@ fn richer(c: vec3f, held: f32) -> vec3f {
   let seen = in.position.xy - out * bent.x * pane.rim * u.ratio;
   var c = soft(seen, clamp(max(by, log2(max(bent.y, 1.0))), 0.0, LEVELS));
 
-  // Bright parts are held down under the words, and less so at the rim, where there are none.
-  let most = u.ceiling * mix(4.0, 1.0, smoothstep(0.0, 1.0, t)); let light = dot(c, kLuma); let allowed = light / sqrt(1.0 + light * light / (most * most));
+  // Bright parts are held down under the words, and at the rim as much, or a dark slab would seem to lie inside a pale frame.
+  let most = u.ceiling; let light = dot(c, kLuma); let allowed = light / sqrt(1.0 + light * light / (most * most));
   c = richer(c, 1.0 - allowed / max(light, 1e-6));
-  c = mix(c * (allowed / max(dot(c, kLuma), 1e-6)), u.tint.rgb, u.tint.a * mix(0.5, 1.0, smoothstep(0.0, 1.0, t)));
+  c = mix(c * (allowed / max(dot(c, kLuma), 1e-6)), u.tint.rgb, u.tint.a);
 
   // Light along the edge: most towards the light, some opposite, where it leaves the glass again, and a little everywhere.
   let facing = dot(out, kLight); let along = clamp(0.5 + 0.5 * dot(p / half, kLight) / 1.4, 0.0, 1.0);

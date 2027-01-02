@@ -82,7 +82,7 @@ export function legendView() {
 }
 
 const WIDE = 304, TALL = 72, TITLE = "600 11px Inter, -apple-system, system-ui, sans-serif";
-let pen = null, clips = 0;
+let pen = null;
 function measure(text) {
   pen ??= document.createElement("canvas").getContext("2d");
   pen.font = TITLE;
@@ -90,12 +90,12 @@ function measure(text) {
 }
 /** The chart over its timeline. seek(time, isFirst) goes to a field of the 30 days, and hold(isHeld) says that the knob is being drawn along. */
 export function chartView({ seek, hold }) {
-  const id = `playing-${++clips}`, element = make("div", "thirty");
+  const element = make("div", "thirty");
   element.innerHTML = `<div class="chart"><p class="over"><b></b><span></span></p><div class="plot"><svg viewBox="0 0 ${WIDE} ${TALL}" preserveAspectRatio="none" role="img">
-<clipPath id="${id}"><rect height="${TALL}"></rect></clipPath><rect class="band" height="${TALL}"></rect><path></path><path clip-path="url(#${id})"></path></svg><i class="dot"></i></div></div>
+<path></path></svg><i class="dot"></i></div></div>
 <div class="timeline"><div class="slide" role="slider" tabindex="0" aria-label="Time shown, in the newest ${DAYS} days"><i class="track"></i><i class="playing"></i><i class="fill"></i><i class="knob"></i></div><p class="ends"><span></span><span></span></p></div>`;
   const [plotted, timed] = element.children, [title, range] = plotted.querySelectorAll(".over > *"), svg = plotted.querySelector("svg"), plot = plotted.querySelector(".plot");
-  const [clip, band] = svg.querySelectorAll("rect"), paths = svg.querySelectorAll("path"), dot = plotted.querySelector(".dot");
+  const path = svg.querySelector("path"), dot = plotted.querySelector(".dot");
   const slide = timed.querySelector(".slide"), [, playing, fill, knob] = slide.children, [first, last] = timed.querySelectorAll(".ends span");
   let now = null;
 
@@ -105,9 +105,7 @@ export function chartView({ seek, hold }) {
     put(title, known || !home ? words.title : home.words || words.title);
     put(range, words.range);
     svg.setAttribute("aria-label", known ? `${words.title.toLowerCase()}, ${words.range}` : "No values");
-    for (const path of paths) path.setAttribute("d", all.path);
-    for (const box of [clip, band]) { box.setAttribute("x", all.playing?.x ?? 0); box.setAttribute("width", all.playing?.width ?? 0); }
-    band.style.visibility = all.playing?.width < WIDE - 1 ? "" : "hidden";
+    path.setAttribute("d", all.path);
     element.classList.toggle("home", !!home);
     dot.hidden = !marker;
     if (marker) Object.assign(dot.style, { left: `${(marker.x / WIDE) * 100}%`, top: `${marker.y}px` });

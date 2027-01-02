@@ -98,14 +98,14 @@ export class Tour {
     };
   }
 
-  /** The view at a position. radius is that of the whole globe. Null before the first place is known. */
-  view(position, { radius, width, height }, isCalm) {
+  /** The view at a position. radius is that of the whole globe, and most the largest the disc may be. Null before the first place is known. */
+  view(position, { radius, width, height, most = Infinity, lift = LIFT }, isCalm) {
     const { place, from, since } = this.#now ?? {};
     this.#isCalm = !!isCalm;
     if (!place) return null;
     const length = Math.max(this.slots.length - 1, 1), phase = isCalm ? 0 : (2 * Math.PI * Math.max(Math.round(length / ROUND), 1) * position) / length;
-    const tall = heightOf(SIZE * (1 + PUSH * Math.sin(phase)) * Math.min(width, height), radius);
-    const over = (place) => ({ latitude: place.latitude, longitude: place.longitude + (isCalm ? 0 : SWAY * Math.cos(phase)), height: tall, lift: LIFT, opacity: 1 });
+    const tall = heightOf(Math.min(SIZE * (1 + PUSH * Math.sin(phase)) * Math.min(width, height), most), radius);
+    const over = (place) => ({ latitude: place.latitude, longitude: place.longitude + (isCalm ? 0 : SWAY * Math.cos(phase)), height: tall, lift, opacity: 1 });
     if (!from) return over(place);
     const time = Math.max(position - since, 0) * PACE, [a, b] = [over(from), over(place)], way = this.#glide();
     return time < way ? between(a, b, time / way, isCalm) : b;

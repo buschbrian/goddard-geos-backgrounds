@@ -2,7 +2,7 @@
 import { Camera, WHOLE, disc, lowest, scale } from "./camera.js";
 import { Clock, SECONDS_PER_FIELD } from "./clock.js";
 import { FEATURES, caller } from "./features.js";
-import { index, kind, label, slots, timeOf } from "./fields.js";
+import { daysFor, index, kind, label, slots, timeOf } from "./fields.js";
 import { Globe } from "./globe.js";
 import { LAYERS } from "./layers.js";
 import { NARROW, between, clears, room } from "./layout.js";
@@ -18,7 +18,7 @@ const canvas = $("globe"), clock = new Clock(), camera = new Camera(), parts = c
 const base = new URL(document.querySelector("meta[name=data-base]").content + "v1/", document.baseURI);
 // Where to start, for a picture of one time: ?layer=rain&at=20261231_1630
 const asked = new URLSearchParams(location.search);
-let when = timeOf(asked.get("at")), globe, core, frame = 0, last = 0, isDrawn = false, isBroken = false, later = Infinity, alarm = 0, placed = { key: "" };
+let when = timeOf(asked.get("at")), globe, core, frame = 0, last = 0, isDrawn = false, isBroken = false, isAsked = Number.isFinite(when), later = Infinity, alarm = 0, placed = { key: "" };
 
 /** What every part is given. README.md lists it. */
 const page = {
@@ -176,6 +176,12 @@ async function show(name, isFresh = false) {
   const read = isNew || page.index?.problem ? await index(page.address(`${name}/index.json`)) : page.index;
   if (page.layer !== name || page.reel) return;
   page.index = read;
+  // A link that names a time shows that time, also where the days chosen do not go back so far.
+  if (isAsked && !page.isTour) {
+    isAsked = false;
+    const days = page.options.get("days"), least = daysFor(read.fields ?? [], when, page.options.values("days").map(({ value }) => value).filter((count) => count >= days));
+    if (least > days) return void page.options.set("days", least, false);   // and comes here again
+  }
   const here = slots(read.fields ?? [], page.options.get("days"));
   globe.setLayer(LAYERS[name]);
   if (here.length) {

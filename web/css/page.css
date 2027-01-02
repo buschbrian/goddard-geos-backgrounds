@@ -61,13 +61,13 @@ p:empty, [data-slot]:empty { display: none; }
   #rooms { display: none; }
   #left { left: var(--edge); right: var(--edge); max-width: none; top: max(14px, env(safe-area-inset-top)); bottom: calc(14px + env(safe-area-inset-bottom) + var(--bar) + 12px); }
   /* As tall as its words ever are, so that the globe keeps its place. */
-  #head { max-width: none; min-height: 104px; }
+  #head { max-width: none; min-height: 86px; }
   /* On a phone these go in the menu. */
-  [data-slot=method], #right, #motion, .wide { display: none !important; }
+  [data-slot=method], #right, #motion, #unit, .wide { display: none !important; }
   .narrow { display: block; }
-  #foot { gap: 10px; align-self: stretch; }
+  #foot { gap: 14px; align-self: stretch; }
   /* Room for the color scale, before there is one and after. */
-  [data-slot=legend], [data-slot=legend]:empty { display: block; min-height: 44px; }
+  [data-slot=legend], [data-slot=legend]:empty { display: block; min-height: 80px; }
   #bar { left: var(--edge); right: var(--edge); bottom: calc(14px + env(safe-area-inset-bottom)); }
   h1 { font-size: 12px; }
 }

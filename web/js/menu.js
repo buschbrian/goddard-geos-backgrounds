@@ -251,9 +251,10 @@ export class Bar {
     const { page } = this;
     attribute(this.button, "aria-expanded", page.menu.isOpen);
     for (const [option, button] of this.#controls) {
-      const isShown = isOn(option, page) && !option.isHidden?.(page);
+      const isShown = (isOn(option, page) || option.bar.stays) && !option.isHidden?.(page);
       if (!isShown && button === document.activeElement) this.button.focus();   // the button is about to go
       button.hidden = !isShown;
+      button.disabled = !isOn(option, page);
       const name = read(option.bar.name ?? option.name, page), now = option.kind === "one" ? page.options.values(option.id).find((one) => one.value === page.options.get(option.id))?.name ?? "" : name;
       put(button, now);
       if (option.kind === "one") attribute(button, "aria-label", `${name}: ${now}`);

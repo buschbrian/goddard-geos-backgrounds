@@ -23,6 +23,7 @@
 button { font: inherit; }
 #bar button { height: var(--bar); min-width: 64px; padding: 0 14px; border-radius: calc(var(--bar) / 2); font-weight: 500; white-space: nowrap; cursor: pointer; box-shadow: 0 6px 20px rgb(0 0 0 / 0.35), inset 0 0 10px rgb(var(--light) / 0.05); transition: background-color 0.15s; }
 #bar button:hover, #bar button[aria-expanded=true] { background-color: rgb(70 88 122 / 0.55); }
+#bar button:disabled { opacity: 0.45; cursor: default; }
 #bar #bar-tour { min-width: 84px; }
 #bar .picks { padding-right: 30px; }
 #bar .picks::after { content: ""; position: absolute; right: 14px; top: calc(50% - 5px); width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: 0.7; }
@@ -56,7 +57,9 @@ button { font: inherit; }
 .row .name > * { display: block; }
 .row small:empty, .row kbd:empty { display: none; }
 .row small { font-size: 11px; line-height: 14px; color: rgb(var(--light) / 0.82); }
-.row kbd { margin-left: 12px; font: inherit; color: rgb(var(--light) / 0.78); }
+.row kbd { box-sizing: border-box; flex: none; min-width: 18px; margin-left: 12px; padding: 0 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(var(--light) / 0.3); font: 500 11px/18px var(--type); text-align: center; color: rgb(var(--light) / 0.82); }
+/* Where there is only touch there is no key to press. */
+@media (hover: none) and (pointer: coarse) { .row kbd { display: none; } }
 .row[data-group]::after { content: ""; flex: none; width: 6px; height: 6px; margin: 0 3px 0 12px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); opacity: 0.65; }
 .row[data-group] .tick { flex-basis: 5px; }
 .body h3 { margin: 0; padding: 7px 10px 3px 11px; font-size: 11px; line-height: 14px; font-weight: 600; color: rgb(var(--light) / 0.8); }
@@ -80,6 +83,10 @@ button { font: inherit; }
   #bar { gap: 6px; }
   #bar button { min-width: 0; padding: 0 10px; flex: 1 1 auto; }
   #bar #bar-tour { min-width: 0; }
+  #bar .picks { flex: 0 1 auto; padding-right: 26px; overflow: hidden; text-overflow: ellipsis; }
+  /* Close in, the way back takes the room of Tour, which the menu has too. */
+  #bar:has(#bar-whole:not([hidden])) #bar-tour { display: none; }
+  #bar #bar-whole { padding: 0 5px; }
   #bar .wide { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { #menu { animation: none; } }
