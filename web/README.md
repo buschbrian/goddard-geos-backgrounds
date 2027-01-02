@@ -16,6 +16,10 @@ Put data in `web/data/v1`, which Git ignores:
 
 The layers are `salt`, `dust`, `vapor`, `carbon`, `sulfate-nitrate`, `all-aerosols` and `rain`. The page looks for `data/` beside itself. For another place, change `data-base` near the top of `index.html`. Another address must allow this page to read from it (CORS).
 
+The fetcher makes that layout from the app's own fields, in `FOLDER/data/v1` (see "The fetcher"):
+
+    node web/fetcher/fetch.mjs --from "$HOME/Library/Application Support/SeaSaltBackground" --out FOLDER
+
 Then serve the page to this computer, and open http://127.0.0.1:8791/ in a browser with WebGPU:
 
     web/tools/serve.sh
@@ -73,3 +77,30 @@ To try it on this computer first, with the data of `web/data/v1` in a local stan
     wrangler dev --local
 
 On the free plan, as Cloudflare's documentation had it on January 1, 2027, the page's own files are free, the script answers 100,000 requests a day, and R2 gives 10 GB and 10 million reads a month. Each field or list a browser does not already have is one of each.
+
+## The fetcher
+
+`web/fetcher` is the program that will keep the fields of a published page up to date. It asks NASA for each GEOS-FP analysis field of the last 30 days once, checks it with the app's own core, and writes the files that are new in the bucket to a folder. It uses no packages, only Node 20.19 or later and the core:
+
+    web/tools/build-core.sh
+    node --test web/fetcher
+
+The same files can come from a folder laid out like the app's own, which is only read, without any network. That is how the bucket is first filled:
+
+    node web/fetcher/fetch.mjs --from FOLDER --out NEW-FOLDER
+
+To add to a bucket that has fields, name it with `--bucket`, as an address or a folder that holds `data/v1`. Without that, the indexes written list only these fields.
+
+From NASA:
+
+    node web/fetcher/fetch.mjs --server ADDRESS --bucket PLACE --out NEW-FOLDER
+
+- `ADDRESS` ends with `/0.25_deg/`. There is no default, so that nothing is asked of NASA by accident. `web/fetcher/publish.sh` has NASA's.
+- `--new` says that the bucket is empty. Without it a bucket with no index stops the run, since a wrong address looks the same.
+- `--cap 24` is the most fields asked for in one run for each layer, `--pause 2` the seconds between two requests, and `--minutes 40` the time after which nothing more is asked.
+
+It makes one request at a time and stops at the first failure. The newest missing fields come first. A field that was refused is remembered in the layer's index under `refused`, which readers ignore, and is asked for again after all others, at the app's own intervals: twice in the next runs, then after 1, 2, 4 hours and so on, to a day.
+
+It ends with 0 when it is done, 75 when it stopped early and what it wrote is good, and 1 when something is wrong and nothing may be published. The folder then holds `data/v1`, laid out as the bucket, and `delete.txt`, the files that have left the 30 days. Copy the fields first, then each layer's index, then `data/v1/index.json`, and delete last.
+
+`.github/workflows/fields.yml` does all of that. It runs only by hand until the repository variable `FIELDS_ON` is `true`, and it needs the variable `R2_BUCKET` and the secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
