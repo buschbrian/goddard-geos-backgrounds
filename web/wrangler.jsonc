@@ -1,0 +1,13 @@
+// The page and its data on one Cloudflare address. "Putting it online" in README.md says how to use this.
+{
+  "name": "geos-visualization-background",
+  "main": "cloudflare/data.js",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  // web/tools/build-site.sh makes this folder.
+  "assets": { "directory": "dist", "html_handling": "auto-trailing-slash", "not_found_handling": "none", "run_worker_first": ["/data/*"] },
+  // Fill in or confirm: the name of the bucket that the fields are in.
+  "r2_buckets": [{ "binding": "FIELDS", "bucket_name": "geos-visualization-background" }]
+}

@@ -1,0 +1,65 @@
+name: Fields
+# Brings the bucket of the browser version up to date with NASA's GEOS-FP fields. See "The fetcher" in web/README.md.
+# The schedule does nothing until the repository variable FIELDS_ON is true.
+on:
+  workflow_dispatch:
+    inputs:
+      new_bucket:
+        description: The bucket is empty. Without this, a bucket with no index stops the run.
+        type: boolean
+        default: false
+  schedule:
+    - cron: "37 */3 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: fields
+  cancel-in-progress: false
+
+jobs:
+  fields:
+    if: github.event_name == 'workflow_dispatch' || vars.FIELDS_ON == 'true'
+    runs-on: ubuntu-24.04
+    # Well over the 40 minutes after which the program asks for nothing more, so that what it has is always copied.
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      EMSCRIPTEN: 7.0.5
+      # The commit of Emscripten's installer that its tag 7.0.5 named on January 1, 2027.
+      EMSDK: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Emscripten's own installer at one version, which names the one build of the compiler that goes with it.
+      - name: Emscripten
+        run: |
+          git init --quiet "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK"
+          git -C "$RUNNER_TEMP/emsdk" checkout --quiet FETCH_HEAD
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
+          echo "EM_CONFIG=$RUNNER_TEMP/emsdk/.emscripten" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Core
+        run: |
+          em++ --version | grep -F " $EMSCRIPTEN"
+          web/tools/build-core.sh
+      - name: Test
+        run: node --test web/fetcher/fetcher.test.mjs
+      - name: Fetch and publish
+        env:
+          NEW_BUCKET: ${{ inputs.new_bucket }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "10"
+          # R2 does not take the check sums that newer versions of the tool add by themselves.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: web/fetcher/publish.sh "$RUNNER_TEMP/fields"
