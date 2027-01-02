@@ -92,14 +92,14 @@ struct MenuContents {
     /// Whether stored fields are packed, what that saves now, and how far it is with those from before.
     var compresses = false, saved = 0, compressing: (done: Int, all: Int)?
 
-    func state(of show: Show) -> LayerState { state(of: engine.choice.subject.species(of: show)) }
+    func state(of show: Show) -> LayerState { state(of: engine.choice.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
         LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false)
     }
 
     /// The next choice in the subject whose data is already here, so that a key press never starts a large download.
     var next: Show? {
-        let all = engine.choice.subject.shows, i = all.firstIndex(of: engine.show)!
+        let all = engine.choice.shows, i = all.firstIndex(of: engine.show)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { show in
             show != .turns && show.species.allSatisfy { engine[$0].isReady }
         }
@@ -107,13 +107,13 @@ struct MenuContents {
 
     /// The next subject that would show what is already here.
     var nextSubject: Subject? {
-        let all = Subject.allCases, i = all.firstIndex(of: engine.choice.subject)!
+        let all = Subject.allCases.filter(engine.choice.unconfirmed.offers), i = all.firstIndex(of: engine.choice.subject)!
         return (1..<all.count).map { all[(i + $0) % all.count] }.first { engine.choice(in: $0).species.allSatisfy { engine[$0].isReady } }
     }
 
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
-        Species.allCases.filter { !engine.choice.species.contains($0) && !engine.layers.contains($0) }
+        Species.allCases.filter { engine.choice.unconfirmed.offers($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
             .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
     }
 
@@ -188,13 +188,13 @@ struct MenuContents {
             row.setAccessibilityLabel("\(row.title). \(before)\(state.words)")
             return row
         }
-        let subject = engine.choice.subject, nextSubject = nextSubject
+        let subject = engine.choice.subject, unconfirmed = engine.choice.unconfirmed, nextSubject = nextSubject
         // It names the subject in place of a heading, so that the menu is no longer than without subjects.
-        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().map { i, one in
+        all.append(submenu("Subject: \(subject.name)", Subject.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
             let choice = engine.choice(in: one)
             return say(state(of: choice.species), before: choice.show.name + ". ", on: item(one.name, #selector(App.setSubject), on: one == subject, tag: i))
         } + [line(), item(nextSubject.map { "Next Subject: \($0.name)" } ?? "Next Subject", nextSubject == nil ? nil : #selector(App.nextSubject), key: "s")]))
-        all += subject.shows.map { show in
+        all += engine.choice.shows.map { show in
             say(state(of: show), on: item(show.name, #selector(App.setShow), key: show.key, on: engine.show == show, tag: Show.allCases.firstIndex(of: show)!))
         }
 
@@ -204,8 +204,8 @@ struct MenuContents {
         let globe = [item("City Names", #selector(App.togglePlaces), key: "l", on: showsPlaces),
                      item("Country Borders", #selector(App.toggleBorders), on: showsBorders)]
             // One that is always on in the subject cannot be switched off there.
-            + Overlay.allCases.enumerated().map { i, one in
-                let isOn = subject.draws(one, chosen: overlays)
+            + Overlay.allCases.enumerated().filter { unconfirmed.offers($0.element) }.map { i, one in
+                let isOn = engine.choice.draws(one, chosen: overlays)
                 return item(one.name + (isOn && empty.contains(one) ? " (none now)" : ""), subject.overlays.contains(one) ? nil : #selector(App.toggleOverlay), key: one.key, on: isOn, tag: i)
             }
             + [heading("Day and Night")] + Daylight.allCases.enumerated().map { i, one in

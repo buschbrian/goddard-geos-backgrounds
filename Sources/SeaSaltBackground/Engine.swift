@@ -90,7 +90,7 @@ final class Engine {
     /// What is chosen in the subject. One that the subject does not have brings its own subject.
     var show: Show {
         get { choice.show }
-        set { choice = Choice(newValue, in: choice.subject, last: choice.last) }
+        set { choice = Choice(newValue, in: choice.subject, last: choice.last, unconfirmed: choice.unconfirmed) }
     }
     var choice: Choice {
         didSet {
@@ -106,8 +106,8 @@ final class Engine {
     }
     /// The choice with another subject, as it was left. The first time, that is its first layer already here, so that it starts no download if it can.
     func choice(in subject: Subject) -> Choice {
-        let here = subject.shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
-        return Choice(choice.last[subject] ?? here ?? subject.shows[0], in: subject, last: choice.last)
+        let shows = subject.shows.filter(choice.unconfirmed.offers), here = shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
+        return Choice(choice.last[subject] ?? here ?? shows[0], in: subject, last: choice.last, unconfirmed: choice.unconfirmed)
     }
     /// Chosen from the menu. What is on screen fades out first.
     private var wanted: [Species]?
@@ -149,8 +149,9 @@ final class Engine {
     var statistics: StatsCache { track.statistics }
     var window: FieldWindow? { track.window }
 
+    /// For a still and for tests, which may ask for any layer.
     convenience init(stores: [FieldStore], show: Show = .salt, includesForecast: Bool = false) {
-        self.init(stores: stores, choice: Choice(show), includesForecast: includesForecast)
+        self.init(stores: stores, choice: Choice(show, unconfirmed: .on), includesForecast: includesForecast)
     }
 
     init(stores: [FieldStore], choice: Choice, includesForecast: Bool = false) {
@@ -281,7 +282,7 @@ final class Engine {
 
     subscript(species: Species) -> Track { tracks[species]! }
     /// Layers not chosen now, in the order of the menu.
-    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil } }
+    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil && choice.unconfirmed.offers($0) } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling

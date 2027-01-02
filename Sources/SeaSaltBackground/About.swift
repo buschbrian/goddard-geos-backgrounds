@@ -6,21 +6,23 @@ enum About {
     private static func number(_ value: Float) -> String { String(format: "%g", value) }
 
     /// Headings and their paragraphs. **Bold** and [links](https://nasa.gov) are Markdown.
-    static var sections: [(heading: String, paragraphs: [String])] {
-        [
+    static func sections(_ unconfirmed: Unconfirmed) -> [(heading: String, paragraphs: [String])] {
+        let isOn = unconfirmed == .on
+        func only(_ words: String) -> String { isOn ? words : "" }
+        let all = [
             ("What you see", [
-                "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements. One layer, \(Species.observedRain.name.lowercased()), is not from the model. It is an estimate made from satellite observations.",
+                "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements.\(only(" One layer, \(Species.observedRain.name.lowercased()), is not from the model. It is an estimate made from satellite observations."))",
                 "This app is not made or endorsed by NASA.",
             ]),
             ("The layers", [
-                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events, Satellites or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
+                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events\(only(", Satellites")) or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
                 "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. It has no unit. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
                 "**Sulfate and nitrate.** Their optical depths, added together. Both come from people and from nature. SUEXTTAU plus NIEXTTAU in tavg3_2d_aer_Nx.",
                 "**All aerosols.** Optical depth of every kind of particle in total. TOTEXTTAU in tavg3_2d_aer_Nx.",
                 "**Rain and snow.** Total precipitation as millimeters of water per hour. PRECTOT in tavg3_2d_smp_Nx, three-hour averages.",
-                "**Satellite rain and snow.** NASA's IMERG estimate from the GPM satellites, for the same three hours as the layer above, so the two can be compared. It is not model output, and it is not a direct measurement. IMERG merges microwave and infrared observations from many satellites and uses rain gauges for calibration. Between satellite passes it moves the rain along, with motion from GEOS-FP, so the two layers are not fully independent. This is the Early Run, GPM_3IMERGHHE, the first version out. The app reads the values from the colors of the pictures in NASA's Global Imagery Browse Services (GIBS), to within 3%, and averages six half-hours. IMERG's grid is 0.1°, and each cell of the model's grid gets the mean of what it covers. The pictures are clear below 0.1 mm/h, and clear counts as none. So a mean under 0.1 mm/h includes half-hours or pixels that were clear: no rain, rain under 0.1 mm/h or, beyond 60° from the equator, perhaps no estimate. It is a minimum. The last color means at least 53 mm/h and counts as that, so the strongest rain can be too low. The app takes the time of a picture as the start of its half-hour. NASA's list of times and its catalog fit that, but no NASA page says so.",
+                only("**Satellite rain and snow.** NASA's IMERG estimate from the GPM satellites, for the same three hours as the layer above, so the two can be compared. It is not model output, and it is not a direct measurement. IMERG merges microwave and infrared observations from many satellites and uses rain gauges for calibration. Between satellite passes it moves the rain along, with motion from GEOS-FP, so the two layers are not fully independent. This is the Early Run, GPM_3IMERGHHE, the first version out. The app reads the values from the colors of the pictures in NASA's Global Imagery Browse Services (GIBS), to within 3%, and averages six half-hours. IMERG's grid is 0.1°, and each cell of the model's grid gets the mean of what it covers. The pictures are clear below 0.1 mm/h, and clear counts as none. So a mean under 0.1 mm/h includes half-hours or pixels that were clear: no rain, rain under 0.1 mm/h or, beyond 60° from the equator, perhaps no estimate. It is a minimum. The last color means at least 53 mm/h and counts as that, so the strongest rain can be too low. The app takes the time of a picture as the start of its half-hour. NASA's list of times and its catalog fit that, but no NASA page says so."),
             ]),
             ("How it is made", [
                 "NASA's model works out the weather with hybrid 4D-EnVar data assimilation, which fits it to observations such as radiosondes (weather balloons) and satellite radiances. The particles come from its aerosol part, GOCART-2G. The model's grid is about 12.5 km. Its output here is on a grid of 0.3125° by 0.25° (1152 by 721 points).",
@@ -28,13 +30,13 @@ enum About {
                 "Dataset Details, under Panels and Sizes in the menu, shows these names and codes beside the globe.",
             ]),
             ("Color", [
-                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². Both layers of rain and snow use one logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h, so the same amount has the same color in both. The others use square-root scales.",
-                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for both layers of rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
+                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². \(isOn ? "Both layers of rain and snow use one" : "Rain and snow uses a") logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h\(only(", so the same amount has the same color in both")). The others use square-root scales.",
+                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for \(only("both layers of "))rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
                 "Shown together, salt and dust share one cube-root scale. Equal distance along the two scales means equal amounts, and overlapping color is an average of the two that leans toward the one with more. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude: the global mean, the share of the globe above a level (0.1, \(number(Species.vapor.shareLevel)) kg/m² for water vapor or \(number(Species.rain.shareLevel)) mm/h for both layers of rain and snow), and the maximum with its place. They describe the nearest NASA field, not the picture drawn between two fields. For satellite rain and snow they cover only 60° north to 60° south, because IMERG has less to go on nearer the poles. Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a short credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude: the global mean, the share of the globe above a level (0.1, \(number(Species.vapor.shareLevel)) kg/m² for water vapor or \(number(Species.rain.shareLevel)) mm/h for \(only("both layers of "))rain and snow), and the maximum with its place. They describe the nearest NASA field, not the picture drawn between two fields.\(only(" For satellite rain and snow they cover only 60° north to 60° south, because IMERG has less to go on nearer the poles.")) Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a short credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
                 "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
@@ -48,7 +50,7 @@ enum About {
                 "Each layer fades out where a field is missing and at the end of each loop.",
             ]),
             ("Forecast", [
-                "5-Day Forecast in the menu adds 5 days of any layer but water vapor and satellite rain and snow after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
+                "5-Day Forecast in the menu adds 5 days of any layer but water vapor\(only(" and satellite rain and snow")) after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only.",
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
@@ -57,12 +59,12 @@ enum About {
                 "Only a few are shown at once, and an event near something seen in a field is not proof that it caused it.",
             ]),
             ("Satellites", [
-                "The Satellites subject always shows scientific satellites, and Satellites in the menu adds them to any other subject. They are shown where they are now, by the real clock, not on the date of the globe. One line under the title says so, with the time in UTC and then the day of the colors on the globe. Under it is a card about one satellite in view, and every \(Int(Spotlight.seconds)) seconds about the next: its name and mission, who runs it, its launch, what it is for, its height and the place beneath it, and where its position is from. The card stands where Dataset Details would be. With every panel off the line stays and the card goes.",
-                "They are the \(Satellite.all.count) spacecraft in the first table below, while NASA's Satellite Situation Center lists positions of them for now. Commercial satellites are left out. Of a satellite the center stops listing, nothing is shown, and the last known place is not kept.",
-                "A diamond is a satellite in a low orbit, at its true height over the globe, with a trail of where it has just been. It is hidden while it is behind the Earth. A triangle is one much farther out, such as a weather satellite that stays over one place. At true scale it would be off the screen, so it is drawn at the place beneath it, without a trail. Satellites of one family that are close together share a mark and a count. Every satellite over the face of the globe has its mark, and one beside the globe only in the sky that the panels leave free around it. A name shows only where there is room for it. \"With 2 more\" after a name counts others close to it. Names of cities and events make room for the marks.",
-                "Positions are from [NASA's Satellite Situation Center](https://sscweb.gsfc.nasa.gov/), two minutes apart for low orbits and four for the others. They are asked for about every \(Int(SatelliteFeed.after - SatelliteStore.spare) / 3_600) hours, a little more than a day ahead. The center [marks those ahead as predictive](https://sscweb.gsfc.nasa.gov/sscweb_data_provenance.html). Between two points the app places a satellite on the arc between them, within about 3 km for low orbits, and never past the last point. The center is closed for maintenance on one Wednesday a month. Without positions for now there are no marks, and the line says that they are not available.",
-                "NASA names \(Satellite.all.filter(\.feeds).count) of them, by name, series or constellation, among the sources of observations for GEOS-FP, in its list for version 5.43.0: Metop-B, NOAA-20, NOAA-21 and the six COSMIC-2 satellites. It also names GOES-16, which has since gone into storage in orbit. A satellite seen near something in a field does not mean that it observed it, or that the model used it there.",
-                "The facts in the tables were gathered on 1 January 2027, and each row links to its source. A date links to the source of the launch. A satellite that is not simply at work has a note under its name. That the others work mostly rests on pages of their agencies that have no date. What could not be confirmed says so or is left out.",
+                only("The Satellites subject always shows scientific satellites, and Satellites in the menu adds them to any other subject. They are shown where they are now, by the real clock, not on the date of the globe. One line under the title says so, with the time in UTC and then the day of the colors on the globe. Under it is a card about one satellite in view, and every \(Int(Spotlight.seconds)) seconds about the next: its name and mission, who runs it, its launch, what it is for, its height and the place beneath it, and where its position is from. The card stands where Dataset Details would be. With every panel off the line stays and the card goes."),
+                only("They are the \(Satellite.all.count) spacecraft in the first table below, while NASA's Satellite Situation Center lists positions of them for now. Commercial satellites are left out. Of a satellite the center stops listing, nothing is shown, and the last known place is not kept."),
+                only("A diamond is a satellite in a low orbit, at its true height over the globe, with a trail of where it has just been. It is hidden while it is behind the Earth. A triangle is one much farther out, such as a weather satellite that stays over one place. At true scale it would be off the screen, so it is drawn at the place beneath it, without a trail. Satellites of one family that are close together share a mark and a count. Every satellite over the face of the globe has its mark, and one beside the globe only in the sky that the panels leave free around it. A name shows only where there is room for it. \"With 2 more\" after a name counts others close to it. Names of cities and events make room for the marks."),
+                only("Positions are from [NASA's Satellite Situation Center](https://sscweb.gsfc.nasa.gov/), two minutes apart for low orbits and four for the others. They are asked for about every \(Int(SatelliteFeed.after - SatelliteStore.spare) / 3_600) hours, a little more than a day ahead. The center [marks those ahead as predictive](https://sscweb.gsfc.nasa.gov/sscweb_data_provenance.html). Between two points the app places a satellite on the arc between them, within about 3 km for low orbits, and never past the last point. The center is closed for maintenance on one Wednesday a month. Without positions for now there are no marks, and the line says that they are not available."),
+                only("NASA names \(Satellite.all.filter(\.feeds).count) of them, by name, series or constellation, among the sources of observations for GEOS-FP, in its list for version 5.43.0: Metop-B, NOAA-20, NOAA-21 and the six COSMIC-2 satellites. It also names GOES-16, which has since gone into storage in orbit. A satellite seen near something in a field does not mean that it observed it, or that the model used it there."),
+                only("The facts in the tables were gathered on 1 January 2027, and each row links to its source. A date links to the source of the launch. A satellite that is not simply at work has a note under its name. That the others work mostly rests on pages of their agencies that have no date. What could not be confirmed says so or is left out."),
             ]),
             ("The globe", [
                 "City Lights is a fixed picture from 2016, and every place is shown at night unless day and night is on. In it the land is tinted a cooler blue and Antarctica is darkened, so that the data and the lights stand out. The Day theme leaves the lights out.",
@@ -75,32 +77,32 @@ enum About {
                 "Fly Home and Fly Here in the menu bring the globe round to one of your cities and closer for 20 seconds, then let it go again. Up close the model's cells of about 17 miles look soft, because no detail is made up to fill them. With Reduce Motion on, the globe fades to the closer view instead.",
             ]),
             ("Over your home city", [
-                "With a home city set, its name carries the model's value for the field nearest the time shown, and the \(FieldWindow.days)-day chart can draw that value instead of the global mean. For satellite rain and snow it is IMERG's estimate instead. Where every picture was clear, or all but a little, it says under 0.1 mm/h, and farther than 60° from the equator it is a dash, because there the pictures do not tell no rain from no estimate. It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.",
+                "With a home city set, its name carries the model's value for the field nearest the time shown, and the \(FieldWindow.days)-day chart can draw that value instead of the global mean.\(only(" For satellite rain and snow it is IMERG's estimate instead. Where every picture was clear, or all but a little, it says under 0.1 mm/h, and farther than 60° from the equator it is a dash, because there the pictures do not tell no rain from no estimate.")) It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.",
                 "Optical depth is for the whole column of air, not what is at the ground. A dash, or a gap in the chart, means the field is not here or is still being read. Value at Home, in the city's submenu, turns the number off. Panels and Sizes chooses what the chart shows.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",
             ]),
             ("On this Mac", [
-                "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate, \(LayerState.size(Species.carbon.downloadBytes)) for carbon and \(LayerState.size(Species.observedRain.downloadBytes)) for satellite rain and snow. Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
+                "A layer is downloaded when you first choose it, and goes on loading behind another you choose after it: about \(LayerState.size(Species.salt.downloadBytes)), or \(LayerState.size(Species.sulfateNitrate.downloadBytes)) for sulfate and nitrate\(isOn ? "," : " and") \(LayerState.size(Species.carbon.downloadBytes)) for carbon\(only(" and \(LayerState.size(Species.observedRain.downloadBytes)) for satellite rain and snow")). Each keeps about \(LayerState.size(FieldStore.fileSize * FieldWindow.count)) on disk, and more with a forecast.",
                 "Compress Stored Data in the menu keeps the fields in about half that space. It is lossless: every value comes back exactly, and each compressed field is read back and compared before it replaces the original. Turned off, it leaves what is compressed as it is. An older version of this app cannot read compressed fields and would download them again.",
                 "If Reduce Motion is on in System Settings, the globe stays still and only the data moves. Turn the Globe in the menu changes that.",
             ]),
             ("Credit and sources", [
                 "The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.",
-                "Satellite rain and snow: The IMERG data were provided by the NASA/Goddard Space Flight Center's Mesoscale Atmospheric Processes Laboratory and PPS, which develop and compute IMERG as a contribution to GPM, and archived at the NASA GES DISC. We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS).",
-                "The dataset: Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan, 2024: GPM IMERG Early Precipitation L3 Half Hourly 0.1 degree x 0.1 degree V07. Greenbelt, MD, Goddard Earth Sciences Data and Information Services Center (GES DISC). doi:10.5067/GPM/IMERG/3B-HH-E/07",
+                only("Satellite rain and snow: The IMERG data were provided by the NASA/Goddard Space Flight Center's Mesoscale Atmospheric Processes Laboratory and PPS, which develop and compute IMERG as a contribution to GPM, and archived at the NASA GES DISC. We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS)."),
+                only("The dataset: Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan, 2024: GPM IMERG Early Precipitation L3 Half Hourly 0.1 degree x 0.1 degree V07. Greenbelt, MD, Goddard Earth Sciences Data and Information Services Center (GES DISC). doi:10.5067/GPM/IMERG/3B-HH-E/07"),
                 "Lights: NASA's Black Marble, NASA Earth Observatory images by Joshua Stevens, using Suomi NPP VIIRS data from Miguel Román, NASA GSFC.",
                 "City names, coastlines and country borders: made with Natural Earth, public domain.",
                 "Storms and wildfires: NASA's Earth Observatory Natural Event Tracker (EONET), which lists reports from others. Most are from the Global Disaster Alert and Coordination System (GDACS). Others are from the Joint Typhoon Warning Center (JTWC) and Integrated Reporting of Wildfire Information (IRWIN). The line on screen names the sources of the events for the layer shown.",
-                "Satellites: positions from NASA's Satellite Situation Center, a service of NASA's Space Physics Data Facility. The facts about each are from the pages linked in the tables.",
+                only("Satellites: positions from NASA's Satellite Situation Center, a service of NASA's Space Physics Data Facility. The facts about each are from the pages linked in the tables."),
                 "Places you type: found by Apple's map service.",
                 "Drawing: Apple's metal-cpp, Apache License 2.0.",
                 "[NASA Global Modeling and Assimilation Office](https://gmao.gsfc.nasa.gov/)",
                 "[GEOS near-real-time data and NASA's notes on its use](https://gmao.gsfc.nasa.gov/gmao-products/geos-near-real-time-data-products/)",
                 "[NASA Center for Climate Simulation](https://www.nccs.nasa.gov/)",
-                "[NASA IMERG](https://gpm.nasa.gov/data/imerg)",
-                "[NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/)",
+                only("[NASA IMERG](https://gpm.nasa.gov/data/imerg)"),
+                only("[NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/)"),
                 "[NASA Earth Observatory: the night lights picture](https://science.nasa.gov/earth/earth-observatory/night-light-maps-open-up-new-applications-90008/)",
                 "[Natural Earth](https://www.naturalearthdata.com/)",
                 "[NASA EONET](https://eonet.gsfc.nasa.gov/)",
@@ -110,9 +112,10 @@ enum About {
                 "[metal-cpp](https://developer.apple.com/metal/cpp/)",
             ]),
         ]
+        return all.map { ($0.0, $0.1.filter { !$0.isEmpty }) }.filter { !$0.1.isEmpty }
     }
 
-    static var text: NSAttributedString {
+    static func text(_ unconfirmed: Unconfirmed) -> NSAttributedString {
         let all = NSMutableAttributedString()
         func add(_ words: NSAttributedString, before: CGFloat, after: CGFloat) {
             let style = NSMutableParagraphStyle()
@@ -122,7 +125,7 @@ enum About {
             all.append(NSAttributedString(string: "\n"))
             all.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: all.length - start))
         }
-        for (i, section) in sections.enumerated() {
+        for (i, section) in sections(unconfirmed).enumerated() {
             add(NSAttributedString(string: section.heading, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.labelColor]),
                 before: i == 0 ? 0 : 16, after: 6)
             for paragraph in section.paragraphs { add(words(paragraph), before: 0, after: 8) }
@@ -185,7 +188,7 @@ enum About {
         all.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 8)]))
     }
 
-    static func makeWindow() -> NSWindow {
+    static func makeWindow(_ unconfirmed: Unconfirmed) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
         window.title = "About the Data"
         window.isReleasedWhenClosed = false
@@ -196,7 +199,7 @@ enum About {
         words.isEditable = false
         words.isSelectable = true
         words.textContainerInset = NSSize(width: 26, height: 24)
-        words.textStorage!.setAttributedString(text)
+        words.textStorage!.setAttributedString(text(unconfirmed))
         words.setAccessibilityLabel("About the data")
         window.contentView = scroll
         window.initialFirstResponder = words

@@ -7,6 +7,7 @@ import Testing
 private func withSettings(_ body: (UserDefaults) throws -> Void) throws {
     let name = settingsName(), settings = try #require(UserDefaults(suiteName: name))
     defer { settings.removePersistentDomain(forName: name) }
+    settings.offerEverything()
     try body(settings)
 }
 

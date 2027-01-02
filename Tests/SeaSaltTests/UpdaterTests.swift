@@ -753,3 +753,21 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
         }
     }
 }
+
+/// The satellite layer was in use in an earlier build and lacks one field, so an updater that had it would ask for that, on screen or behind another.
+@MainActor @Test(arguments: [Unconfirmed.off, .on], [Show.turns, .rain]) func itAsksGIBSOnlyWhenThatIsOffered(unconfirmed: Unconfirmed, show: Show) async throws {
+    try await inFolder { folder in
+        let nasa = FakeNASA(), whole: Set<Species> = [.vapor, .rain]
+        let stores = try Species.allCases.map { try stored($0, in: folder, whole.contains($0) ? Array(-239...0) : $0 == .observedRain ? Array(-239 ... -1) : []) }
+        let engine = Engine(stores: stores, choice: Choice(show, in: .weather, unconfirmed: unconfirmed)), real = nasa.feed
+        engine[.observedRain].store.markShown()
+        var feed = real, asked: [String] = []
+        feed.get = { address, seconds in
+            await MainActor.run { asked.append(address) }
+            return try await real.get(address, seconds)
+        }
+        #expect(await Updater(engine: engine, feed: feed).update())
+        #expect(asked.contains { $0.contains("opendap.nccs.nasa.gov") } && asked.contains { $0.contains("gibs.earthdata.nasa.gov") } == (unconfirmed == .on), "\(Set(asked))")
+        #expect(engine[.observedRain].store.available.count == (unconfirmed == .on ? 240 : 239))
+    }
+}

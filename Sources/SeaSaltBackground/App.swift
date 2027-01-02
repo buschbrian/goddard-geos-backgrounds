@@ -41,7 +41,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let network = NWPathMonitor()
     private var appearance: NSKeyValueObservation?
     private var isMenuOpen = false
-    private lazy var aboutWindow = About.makeWindow()
+    private lazy var aboutWindow = About.makeWindow(engine.choice.unconfirmed)
     private var themeChoice: ThemeChoice { chosen("theme", .night) }
     private var lighter: Lighter { chosen("lighter", .automatic) }
     private var cities: CityDensity { chosen("cities", .standard) }
@@ -62,8 +62,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Self.keepSpeed(in: settings)
         settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "glassFades": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
-            engine = Engine(stores: try Species.allCases.map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
-                            choice: Choice(in: settings), includesForecast: settings.bool(forKey: "includeForecast"))
+            let choice = Choice(in: settings)
+            engine = Engine(stores: try Species.allCases.filter(choice.unconfirmed.offers).map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
+                            choice: choice, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
             painter = try makePainter(widestGlobe, style)
             painter.showsBorders = settings.bool(forKey: "showBorders")
@@ -112,7 +113,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.redrawIfPaused()
             self?.refreshMenu()
         }
-        compressor = Compressor(Species.allCases.map { ($0, engine[$0].store.folder) })
+        compressor = Compressor(Species.allCases.filter(engine.choice.unconfirmed.offers).map { ($0, engine[$0].store.folder) })
         compressor.onChange = { [weak self] in self?.refreshMenu() }
         updater.compresses = settings.bool(forKey: "compressData")
         if updater.compresses { compressor.start() } else { Task { await compressor.count() } }
@@ -450,7 +451,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Overlay.allCases[item.tag].toggle(in: settings)
         overlays.match()
     }
-    private func shows(_ overlay: Overlay) -> Bool { engine.choice.subject.draws(overlay, chosen: Overlay.chosen(in: settings)) }
+    private func shows(_ overlay: Overlay) -> Bool { engine.choice.draws(overlay, chosen: Overlay.chosen(in: settings)) }
     private lazy var overlays = OverlayRunner(isOn: { [unowned self] in shows($0) }, source: { [unowned self] in source(of: $0) })
 
     /// All the app knows about each overlay: where it comes from, how it is drawn and when it has nothing to show.

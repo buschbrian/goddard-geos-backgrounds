@@ -95,14 +95,23 @@ enum Subject: String, CaseIterable {
 struct Choice: Equatable {
     private(set) var subject: Subject
     private(set) var last: [Subject: Show]
+    let unconfirmed: Unconfirmed
     var show: Show { last[subject]! }
-    var species: [Species] { subject.species(of: show) }
+    var species: [Species] { species(of: show) }
 
-    /// Without a subject, or with one that does not have it, the layer brings its own.
-    init(_ show: Show, in subject: Subject? = nil, last: [Subject: Show] = [:]) {
-        self.subject = subject.flatMap { $0.shows.contains(show) ? $0 : nil } ?? .holding(show)
-        self.last = last.filter { $0.shows.contains($1) }
-        self.last[self.subject] = show
+    /// What the subject offers, in the order of the menu.
+    var shows: [Show] { subject.shows.filter(unconfirmed.offers) }
+    func species(of show: Show) -> [Species] { subject.species(of: show).filter(unconfirmed.offers) }
+    func draws(_ overlay: Overlay, chosen: Set<Overlay>) -> Bool { unconfirmed.offers(overlay) && subject.draws(overlay, chosen: chosen) }
+
+    /// Without a subject, or with one that does not have it, the layer brings its own. A subject that is not offered gives way to sea salt,
+    /// and a layer that is not offered to the first of its subject.
+    init(_ show: Show, in subject: Subject? = nil, last: [Subject: Show] = [:], unconfirmed: Unconfirmed) {
+        let home = subject.flatMap { $0.shows.contains(show) ? $0 : nil } ?? .holding(show), isOffered = unconfirmed.offers(home)
+        self.unconfirmed = unconfirmed
+        self.subject = isOffered ? home : .aerosols
+        self.last = last.filter { $0.shows.contains($1) && unconfirmed.offers($0) && unconfirmed.offers($1) }
+        self.last[self.subject] = !isOffered ? .salt : unconfirmed.offers(show) ? show : home.shows.first(where: unconfirmed.offers)!
     }
 
     /// "show" is older than the subjects, so a choice saved before them is read the same way. So is one that an older version
@@ -112,7 +121,7 @@ struct Choice: Equatable {
             Subject(rawValue: name).flatMap { subject in (show as? String).flatMap(Show.init).map { (subject, $0) } }
         }
         let saved = Dictionary(uniqueKeysWithValues: last), show = settings.string(forKey: "show").flatMap(Show.init) ?? .salt
-        self.init(show, in: settings.string(forKey: "subject").flatMap(Subject.init).flatMap { saved[$0] == show ? $0 : nil }, last: saved)
+        self.init(show, in: settings.string(forKey: "subject").flatMap(Subject.init).flatMap { saved[$0] == show ? $0 : nil }, last: saved, unconfirmed: Unconfirmed(in: settings))
     }
     func save(in settings: UserDefaults) {
         settings.set(show.rawValue, forKey: "show")
