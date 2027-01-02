@@ -6,6 +6,12 @@ cd "$(dirname "$0")/.."
 rm -rf dist
 mkdir -p dist/js dist/shaders dist/core dist/resources
 cp index.html dist/
+# DATA_BASE=https://host/data/ says where the data are when they are not beside the page, as on GitHub Pages.
+if [ -n "${DATA_BASE:-}" ]; then
+  [[ $DATA_BASE =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?/$ ]] || { echo "DATA_BASE must be an https address that ends with /" >&2; exit 1; }
+  sed 's|<meta name="data-base" content="data/">|<meta name="data-base" content="'"$DATA_BASE"'">|' index.html > dist/index.html
+  grep -qF "<meta name=\"data-base\" content=\"$DATA_BASE\">" dist/index.html || { echo "index.html has no data-base line to change" >&2; exit 1; }
+fi
 cp js/*.js dist/js/
 cp shaders/*.wgsl dist/shaders/
 cp core/core.js core/core.wasm dist/core/
