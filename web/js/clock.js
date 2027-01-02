@@ -40,16 +40,16 @@ export class Clock {
   get mix() { return this.position - this.index; }
   get longitude() { return -150 - 360 * (this.turned % 1); }
 
-  /** To a field. The globe stays where it is, and a loop that was stopped stays so. */
-  seek(position) { this.position = Math.min(Math.max(Math.round(position), 0), Math.max(this.slots.length - 1, 0)); }
-  toFirstDay() { this.seek(0); }
+  /** To a field by its position. The globe stays where it is, and a loop that was stopped stays so. */
+  go(position) { this.position = Math.min(Math.max(Math.round(position), 0), Math.max(this.slots.length - 1, 0)); }
+  toFirstDay() { this.go(0); }
   /** The last 24 hours. */
-  toNewestDay() { this.seek(this.slots.length - 1 - 8); }
+  toNewestDay() { this.go(this.slots.length - 1 - 8); }
 
   /** Stops on the nearest field, so that a still globe is exactly the field its date names, never a blend of two. */
   stop() {
     this.paused = true;
-    this.seek(this.position);
+    this.go(this.position);
   }
 
   /** Moves on and says what to draw: fields a and b and the blend between them, always at full strength, and the field nearest in time, which the date is of.

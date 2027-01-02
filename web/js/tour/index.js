@@ -1,13 +1,45 @@
-// The tour as the page runs it: its button, its words, and the camera while it is on. Where it goes is in ../tour.js.
+// The tour as the page runs it: its button, its words, and the camera while it is on. Where it goes is in ../tour.js, and what it says in words.js.
+import { slots as slotsOf } from "../fields.js";
+import { NARROW } from "../layout.js";
+import { FIRST, readCities } from "../places/cities.js";
+import { bytesOf, size } from "../playback/speed.js";
 import { PACE, Tour } from "../tour.js";
+import { CARD, before, card, controls, line, why } from "./words.js";
 
-const STAY = 5000;   // milliseconds for which the words and controls are there after the last touch
-let isOn = false, isAwake = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, day, hours, layerName;
+const STAY = 5000, READING = 30_000;   // milliseconds for which the words and controls are there after the last touch, and while "Why here?" is open
+let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null;
 
-const WORDS = `<p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
-<p id="tour-line"><span id="tour-layer"></span>, over each day’s strongest region · A NASA model (GEOS-FP, NASA Goddard), not a measurement · Not made or endorsed by NASA</p>`;
+const WORDS = `<div id="tour-card" class="glass" data-glass="panel" role="status"></div>
+<p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
+<p id="tour-place"></p>
+<p id="tour-line"><span id="tour-layer"></span> · A NASA model (GEOS-FP, NASA Goddard), not a measurement · Not made or endorsed by NASA</p>`;
+const PANEL = `<section id="tour-panel" class="glass" data-glass="panel" aria-label="Tour" hidden>
+<div id="tour-at"></div><div id="tour-why" hidden></div>
+<div id="tour-buttons"><button id="tour-next" type="button"></button><button id="tour-ask" type="button" aria-expanded="false" aria-controls="tour-why"></button></div></section>`;
+
+const put = (element, words) => { if (element.textContent !== words) element.textContent = words; };
+/** A paragraph, or a span, for each. They stay the same elements while the words are the same. */
+function fill(element, tag, all) {
+  while (element.children.length > all.length) element.lastChild.remove();
+  while (element.children.length < all.length) element.append(document.createElement(tag));
+  all.forEach((words, i) => put(element.children[i], words));
+}
 
 const where = (page) => way?.view(page.clock.position, { radius: page.disc.radius, width: page.size.width, height: page.size.height }, page.camera.isCalm);
+/** Three days have only two places or three. On a phone ten are enough to fetch, unless more are chosen. */
+const daysOf = (page) => (innerWidth < NARROW ? Math.max(page.options.get("days"), 10) : 30);
+function invitation(page) {
+  if (isOn) return "Back to the whole globe";
+  const fields = slotsOf(page.index?.fields ?? [], daysOf(page)), bytes = bytesOf(fields);
+  return before(fields.length || daysOf(page) * 8) + (bytes ? ` Fetches about ${size(bytes)} on the way.` : "");
+}
+/** The public list, never a person's own. The first of them until the rest are read. */
+async function readNames() {
+  if (cities) return;
+  cities = FIRST;
+  const reply = await fetch(new URL("resources/cities.txt", document.baseURI)).catch(() => null);
+  if (reply?.ok) cities = readCities(await reply.text()).most;
+}
 
 /** From here on. It sets out once the first place is known. */
 function setOut(page) {
@@ -21,55 +53,100 @@ function wake(page) {
   isAwake = true;
   document.body.classList.remove("tour");
   clearTimeout(timer);
-  timer = setTimeout(sleep, STAY, page);
+  timer = setTimeout(sleep, isAsking ? READING : STAY, page);
+  show(page);
 }
 function sleep(page) {
   clearTimeout(timer);
   // Not while someone reads the menu.
   if (isOn && page.menu.isOpen) return void (timer = setTimeout(sleep, STAY, page));
   isAwake = false;
+  ask(page, false);
   document.body.classList.toggle("tour", isOn);
+  show(page);
 }
+/** The panel over the controls, which gives way to the menu. */
+function show(page) { parts.panel.hidden = !isOn || !isAwake || page.menu.isOpen; }
+function ask(page, isIt) {
+  isAsking = isIt;
+  parts.why.hidden = !isIt;
+  parts.ask.setAttribute("aria-expanded", isIt);
+  page.redraw();
+}
+function sayCard(page, isIt) {
+  clearTimeout(cardTimer);
+  cardTimer = 0;
+  parts.card.classList.toggle("on", isIt);
+  fill(parts.card, "p", isIt ? card(page.layer ?? page.options.get("layer"), matchMedia("(pointer: coarse)").matches) : []);
+}
+
 function start(page) {
   if (isOn) return;
   page.isTour = isOn = true;
   page.clock.pace = PACE;
+  document.body.classList.add("touring");
+  readNames();
   sleep(page);
-  // Three days have only two places or three.
-  const isLonger = page.options.get("days") !== 30, isShown = !!page.layer;
+  sayCard(page, !page.options.get("only-date"));
+  const days = daysOf(page), isLonger = page.options.get("days") !== days, isShown = !!page.layer;
   // Asked for by the address, before there is a layer, it begins with that.
   if (isShown && page.clock.paused) page.pause(false);
-  if (isLonger) page.options.set("days", 30, false);
+  if (isLonger) page.options.set("days", days, false);
   else if (isShown) setOut(page);
   page.refresh();
   page.redraw();
 }
-/** Back to the page as it was. Someone who takes hold of the globe keeps the view. */
+/** Back to the page as it was, at the speed that was chosen. Someone who takes hold of the globe keeps the view. */
 function end(page, keepsView) {
   if (!isOn) return;
   page.isTour = isOn = false;
   way = null;
   if (page.reel) page.reel.tour = null;
-  page.clock.pace = page.pace;
+  page.clock.pace = null;
+  document.body.classList.remove("touring");
+  sayCard(page, false);
   sleep(page);
   if (!keepsView) page.seeWhole();
   page.refresh();
   page.redraw();
 }
 
+/** What the tour does now, in words. */
+function say(page) {
+  const now = way?.now;
+  if (!now) return void (fill(parts.place, "span", []), fill(parts.at, "p", [page.status]));
+  const about = { slots: page.clock.slots, layer: page.layer, cities, isGliding: now.isGliding || (page.camera.isFlying && !now.stays) }, all = line(now, about);
+  fill(parts.place, "span", all);
+  fill(parts.at, "p", [all.slice(0, 2).join(" · "), ...all.slice(2)]);
+  if (isAsking) fill(parts.why, "p", why(now, about));
+  const names = controls(now);
+  put(parts.next, names.next);
+  put(parts.ask, names.why);
+  // The card stays so long from when there is something to see.
+  if (!cardTimer && now.place && parts.card.classList.contains("on")) cardTimer = setTimeout(() => { sayCard(page, false); page.redraw(); }, CARD * 1000);
+}
+
 export default {
   id: "tour",
   options: [
     { id: "tour", group: "Playback", order: 20, kind: "action", closes: true, name: (page) => (page.isTour ? "End tour" : "Tour"), key: "t", bar: { order: 4 },
-      words: "Goes by itself to each day’s strongest region", run: (page) => (isOn ? end(page) : start(page)) },
+      words: invitation, run: (page) => (isOn ? end(page) : start(page)) },
+    { id: "only-date", group: "Playback", order: 21, kind: "switch", name: "Only the Date", words: "On tour, leaves out where it is and the color scale", default: false },
   ],
   mount(page) {
     page.slots.tour.insertAdjacentHTML("beforeend", WORDS);
-    [day, hours, layerName] = ["tour-day", "tour-hours", "tour-layer"].map((id) => document.getElementById(id));
+    page.slots.sheet.insertAdjacentHTML("beforeend", PANEL);
+    const ids = { card: "card", day: "day", hours: "hours", place: "place", layer: "layer", panel: "panel", at: "at", why: "why", next: "next", ask: "ask" };
+    parts = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, document.getElementById(`tour-${id}`)]));
+    parts.next.onclick = () => { const now = way?.now; if (now) page.seek(page.clock.slots[now.nextDay].time); };
+    parts.ask.onclick = () => { ask(page, !isAsking); wake(page); };
+    const match = () => document.body.classList.toggle("only-date", page.options.get("only-date"));
+    page.options.on("only-date", (isIt) => { match(); if (isIt) sayCard(page, false); });
+    match();
     if (page.asked.has("tour")) start(page);
   },
   layer(page, name, index) {
-    layerName.textContent = page.layers[name].name;
+    put(parts.layer, page.layers[name].name);
     if (!index) way = null;
     else if (isOn) setOut(page);
   },
@@ -85,10 +162,13 @@ export default {
   },
   isStill: () => isOn,
   frame(page, { label }) {
+    if (!isOn) return;
     // The day and the hours, each on a line of its own where there is no room for both.
     const [first, second = ""] = (label || page.status).split("  ");
-    if (day.textContent !== first) day.textContent = first;
-    if (hours.textContent !== second) hours.textContent = second;
+    put(parts.day, first);
+    put(parts.hours, second);
+    show(page);
+    say(page);
   },
   /** In the tour the first touch only brings the words back. */
   touch(page) {

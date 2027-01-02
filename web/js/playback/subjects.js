@@ -69,3 +69,11 @@ export class Choice {
 }
 /** What comes after one in a list, once round. */
 const follow = (all, one) => { const i = all.indexOf(one); return [...all.slice(i + 1), ...all.slice(0, i)]; };
+
+/** What the page opens with: what the address asks for, and for the rest what was kept. asked has the address's layer, subject and show, which may be anything. */
+export function opening({ asked = {}, saved, offer }) {
+  const kept = Choice.from(saved, offer), layer = kept.offer.includes(asked.layer) ? asked.layer : null, show = asked.show === "turns" ? "turns" : layer;
+  const subject = Object.hasOwn(SUBJECTS, asked.subject) && kept.subjects.includes(asked.subject) ? asked.subject : undefined;
+  const choice = show ? new Choice(show, { subject, last: kept.last, offer }) : subject ? kept.in(subject) : kept;
+  return { choice, layer: choice.layer(layer) };
+}

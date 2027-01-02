@@ -25,7 +25,7 @@ const page = {
   clock, camera, asked, layers: LAYERS, names: [], layer: null, index: null, reel: null, core: null, globe: null,
   slots: Object.fromEntries([...document.querySelectorAll("[data-slot]")].map((slot) => [slot.dataset.slot, slot])),
   size: { width: 0, height: 0, ratio: 1 }, disc: { radius: 0, x: 0, y: 0 }, sight: null, moment: null,
-  pace: SECONDS_PER_FIELD, isTour: false, isHome: true, status: "",
+  pace: SECONDS_PER_FIELD, pixelRatio: () => devicePixelRatio, isTour: false, isHome: true, status: "",
   get look() { return globe.look; },
   get colors() { return globe.colors; },
   get isNarrow() { return page.size.width < NARROW; },
@@ -93,7 +93,7 @@ function boxes() {
 }
 
 function place() {
-  const box = canvas.getBoundingClientRect(), [width, height] = [box.width, box.height].map((side) => Math.round(side * devicePixelRatio));
+  const box = canvas.getBoundingClientRect(), [width, height] = [box.width, box.height].map((side) => Math.round(side * page.pixelRatio()));
   if (width !== canvas.width || height !== canvas.height || !globe.lines) globe.resize(width, height);
   const isNarrow = box.width < NARROW, held = (isNarrow ? [$("head"), $("foot")] : [...document.querySelectorAll(".clear")]).map((block) => block.getBoundingClientRect());
   const key = [box.width, box.height, ...held.flatMap((r) => [r.left, r.top, r.right, r.bottom])].join();
@@ -122,8 +122,9 @@ function aim(elapsed) {
 const put = (id, words) => { if ($(id).textContent !== words) $(id).textContent = words; };
 function draw(now) {
   frame = 0;
+  if (parts.first("skips", page, now)) return redraw();
   const since = last ? (now - last) / 1000 : 0, elapsed = since > 0.25 ? 1 / 60 : Math.max(since, 0), { reel } = page;
-  clock.turning = camera.isCalm || parts.first("isStill", page) ? 0 : camera.turning;
+  clock.turning = parts.first("isStill", page) ? 0 : camera.turning;
   const moment = clock.advance(elapsed), { pair } = moment;
   last = now;
   clearTimeout(alarm);
