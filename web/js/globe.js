@@ -1,8 +1,12 @@
 import { COLUMNS, ROWS } from "./fields.js";
 import { landMap, mapPoints } from "./map.js";
 import { RAMP_SIZE, ramp } from "./layers.js";
+import { Looks } from "./look/looks.js";
+import { colored } from "./look/palettes.js";
+import { firstLook } from "./look/start.js";
+import { DEFAULTS, LOOKS, showsLights } from "./look/style.js";
 
-const BORDER = [0.70, 0.85, 1.00, 0.28], BORDER_WIDTH = 0.6, COAST_WIDTH = 1.1;   // straight-alpha sRGB, and CSS pixels
+const COAST_WIDTH = 1.1;   // CSS pixels
 const RADIANS = Math.PI / 180;
 
 async function read(path) {
@@ -13,13 +17,29 @@ async function read(path) {
 
 /** Draws the app's globe on a canvas with WebGPU. */
 export class Globe {
-  look = { theme: "night", palette: "layer", globe: "lights", borderWidth: BORDER_WIDTH };
+  look = firstLook();   // { theme, palette, globe, borderWidth, hasSun }, as last made ready. The tables are in js/look/style.js
   colors = null;   // the ramp in use, as ramp() gives it
   #post = null;
+  #wanted = this.look;
+  #base = null;   // the layer as layers.js has it
 
   /** Resolves when the new look is what the next frame is drawn with. What it needs is made first, and until then the old look stays.
-   *  Only the borders' width does something so far. */
-  async setLook(look) { this.look = { ...this.look, ...look }; }
+   *  If that fails it rejects, and the old look stays for good. One that was overtaken by another choice resolves and changes nothing. */
+  async setLook(look) {
+    const wanted = (this.#wanted = { ...this.#wanted, ...look });
+    try {
+      await Promise.all([this.looks.ready(wanted), showsLights(wanted) && this.#loadLights()]);
+    } catch (error) {
+      if (this.#wanted !== wanted) return;
+      this.#wanted = this.look;
+      throw error;
+    }
+    if (this.#wanted !== wanted) return;
+    this.look = wanted;
+    if (this.#base) this.setLayer(this.#base);
+    // The city lights are most of the memory, so they go while nothing shows them.
+    if (!showsLights(wanted)) { this.earth?.destroy(); this.earth = null; }
+  }
 
   /** A last pass between the globe and the screen, or null: { prepare({ width, height, ratio }), isActive, target, draw(encoder, view) }. Before each frame
    *  it is told the canvas's size in pixels. If it is active then, the globe is drawn into its texture `target`, of that size and the canvas's format,
@@ -43,10 +63,10 @@ export class Globe {
   async load() {
     const { device } = this;
     const text = (name) => read(`shaders/${name}.wgsl`).then((r) => r.text());
-    const [common, globe, borders, mips, rings, lines, picture] = await Promise.all([
+    const [common, globe, borders, mips, rings, lines] = await Promise.all([
       text("common"), text("globe"), text("borders"), text("mips"),
       read("resources/land-50m.bin").then((r) => r.arrayBuffer()), read("resources/borders-50m.bin").then((r) => r.arrayBuffer()),
-      read("resources/black-marble-2016.jpg").then((r) => r.blob()),
+      showsLights(this.look) && this.#readLights(),
     ]);
     const module = (code) => device.createShaderModule({ code });
     this.globeCode = module(common + globe);
@@ -69,6 +89,9 @@ export class Globe {
       fragment: { module: this.globeCode, constants, targets: [{ format: this.format }] },
     })));
 
+    this.looks = new Looks({ device, format: this.format, bindings: this.bindings, code: async () => common + globe + await text("look") });
+    const isReady = this.looks.ready(this.look).then(() => true, () => false);
+
     const around = { addressModeU: "repeat", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" };
     this.plain = device.createSampler(around);
     this.wide = device.createSampler({ ...around, maxAnisotropy: 8 });
@@ -89,14 +112,30 @@ export class Globe {
     // As the app: one texel of city lights per pixel at the middle of the widest globe is enough, and the land map is half that.
     const widest = Math.max(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) * devicePixelRatio;
     const width = Math.min(Math.max(Math.floor(widest * Math.PI), 4096), 8192) & ~3, land = [width / 2, width / 4];
-    const image = await createImageBitmap(picture, { resizeWidth: width, resizeHeight: width / 2, resizeQuality: "high" });
-    this.earth = this.makeTexture("rgba8unorm-srgb", width, width / 2, true);
-    device.queue.copyExternalImageToTexture({ source: image }, { texture: this.earth }, [width, width / 2]);
-    image.close();
-    this.halve(this.earth);
+    this.lightsWidth = width;
+    if (showsLights(this.look)) await this.#loadLights();
     this.land = this.makeTexture("r8unorm", ...land, true);
     device.queue.writeTexture({ texture: this.land }, landMap(mapPoints(rings), ...land), { bytesPerRow: land[0] }, land);
     this.halve(this.land);
+    // A look that this browser refuses must not keep the page shut.
+    if (!(await isReady)) {
+      this.look = this.#wanted = DEFAULTS;
+      await this.#loadLights();
+    }
+  }
+
+  /** The picture of the city lights, read once at a time. */
+  #readLights() { return (this.picture ??= read("resources/black-marble-2016.jpg").then((r) => r.blob()).catch((error) => { this.picture = null; throw error; })); }
+  #loadLights() {
+    return (this.loading ??= this.earth ? null : (async () => {
+      const width = this.lightsWidth, image = await createImageBitmap(await this.#readLights(), { resizeWidth: width, resizeHeight: width / 2, resizeQuality: "high" });
+      const earth = this.makeTexture("rgba8unorm-srgb", width, width / 2, true);
+      this.device.queue.copyExternalImageToTexture({ source: image }, { texture: earth }, [width, width / 2]);
+      image.close();
+      this.halve(earth);
+      if (showsLights(this.#wanted)) this.earth = earth;
+      else earth.destroy();
+    })().finally(() => { this.loading = this.picture = null; }));
   }
 
   makeTexture(format, width, height, hasMips = false) {
@@ -135,7 +174,8 @@ export class Globe {
   }
 
   setLayer(layer) {
-    this.layer = layer;
+    this.#base = layer;
+    this.layer = layer = colored(LOOKS[this.look.theme].isDay, this.look.palette, layer);
     this.colors = ramp(layer);
     this.device.queue.writeBuffer(this.ramp, 0, this.colors);
   }
@@ -147,20 +187,20 @@ export class Globe {
   }
 
   /** Textures a and b may be null, and then there is only the globe. Without motion nothing moves between them. center and radius are in pixels of the canvas,
-   *  distance and reach as in camera.js, and zoom is 1 for the whole globe. sun is where it is overhead, { longitude, latitude }, or null, and is not drawn yet. */
+   *  distance and reach as in camera.js, and zoom is 1 for the whole globe. sun is where it is overhead, { longitude, latitude }, or null. */
   draw({ sun = null, opacity = 1, a, b, motion, before, after, between, longitude, latitude, center, radius, distance, reach, zoom, pixelRatio }) {
-    const { device, layer, canvas } = this, hasField = a && b, isClose = +(zoom > 1), drawnCoast = Math.min(Math.max(zoom - 1, 0), 1);
+    const { device, layer, canvas } = this, hasField = a && b, isClose = +(zoom > 1), { page, border } = LOOKS[this.look.theme], drawnCoast = Math.min(Math.max(zoom - 1, 0), 1);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array([
       ...center, radius, longitude * RADIANS,
       latitude * RADIANS, between, hasField ? 1 : 0, 0,
       ...layer.beyond, layer.beyondRate,
-      ...BORDER,
+      ...border,
       canvas.width, canvas.height, this.look.borderWidth * pixelRatio, layer.top,
       layer.bottom, distance, reach, zoom, drawnCoast, COAST_WIDTH * pixelRatio,
     ]));
-    const encoder = device.createCommandEncoder(), onto = (texture) => ({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
+    const encoder = device.createCommandEncoder(), onto = (texture) => ({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", storeOp: "store", clearValue: [...page, 1] }] });
     const lines = encoder.beginRenderPass({ colorAttachments: [{ ...onto(this.lines).colorAttachments[0], clearValue: [0, 0, 0, 0] }] });
-    for (const { looks, segments } of isClose ? [this.borders, this.coasts] : [this.borders]) {
+    for (const { looks, segments } of [this.look.borderWidth > 0 && this.borders, isClose && this.coasts].filter(Boolean)) {
       lines.setPipeline(looks[isClose].pipeline);
       lines.setBindGroup(0, looks[isClose].group);
       lines.draw(4, segments);
@@ -168,7 +208,7 @@ export class Globe {
     lines.end();
 
     const view = (texture) => texture.createView();
-    const views = [this.earth, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map(view), moves = [motion, before, after].map((t) => view(t ?? this.still));
+    const views = [this.earth ?? this.still, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map(view), moves = [motion, before, after].map((t) => view(t ?? this.still));
     const resources = [{ buffer: this.uniforms }, ...views, { buffer: this.ramp }, this.wide, this.plain, ...moves];
     const screen = this.context.getCurrentTexture();
     // While the canvas itself fades the glass would fade with it, so then the page's own panes are there.
@@ -176,11 +216,16 @@ export class Globe {
     const post = opacity === 1 && this.#post?.isActive ? this.#post : null;
     this.isPosted = !!post;
     const pass = encoder.beginRenderPass(onto(post ? post.target : screen));
-    // The globe and its glow. Nothing else of the page is drawn.
+    const other = this.looks.pipeline(this.look, sun, isClose, layer.scale);
+    // The globe and its glow. Nothing else of the page is drawn, unless another look does, whose page is not black.
     const glow = radius * 1.25, [x, y] = center.map((c) => Math.max(Math.floor(c - glow), 0));
     const [right, bottom] = [Math.min(Math.ceil(center[0] + glow), canvas.width), Math.min(Math.ceil(center[1] + glow), canvas.height)];
-    pass.setScissorRect(x, y, Math.max(right - x, 0), Math.max(bottom - y, 0));
-    pass.setPipeline(this.pipelines[isClose * 3 + layer.scale]);
+    if (!other) pass.setScissorRect(x, y, Math.max(right - x, 0), Math.max(bottom - y, 0));
+    else {
+      this.looks.write(this.look, sun, longitude);
+      pass.setBindGroup(1, this.looks.group);
+    }
+    pass.setPipeline(other ?? this.pipelines[isClose * 3 + layer.scale]);
     pass.setBindGroup(0, device.createBindGroup({ layout: this.bindings, entries: resources.map((resource, binding) => ({ binding, resource })) }));
     pass.draw(3);
     pass.end();

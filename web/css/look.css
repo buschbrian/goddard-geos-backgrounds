@@ -1,1 +1,28 @@
-/* Themes: set --page, --ink, --tint and --light of page.css for each. */
+/* Themes: js/look/start.js sets the variables of page.css, and the class day for a light page. */
+.present { display: block; }
+[data-slot=tour] .present { font-size: clamp(13px, 1.1vw, 22px); line-height: 1.4; }
+
+/* A sample of the colors beside each palette's name, as in the app's menu. */
+[data-of=colors] .row::after { content: ""; flex: none; width: 48px; height: 12px; margin-left: 12px; border-radius: 3px; background: var(--sample); }
+[data-of=colors] .row:nth-child(1) { --sample: var(--sample-1); }
+[data-of=colors] .row:nth-child(2) { --sample: var(--sample-2); }
+[data-of=colors] .row:nth-child(3) { --sample: var(--sample-3); }
+[data-of=colors] .row:nth-child(4) { --sample: var(--sample-4); }
+[data-of=colors] .row:nth-child(5) { --sample: var(--sample-5); }
+
+/* Glass on a light page: clear and pale, with dark words. The light on its rim is still white. */
+.day .glass { color: rgb(var(--ink)); }
+.day body:not(.lens) .glass {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.12) 45%, rgb(255 255 255 / 0.30)), rgb(var(--tint) / 0.56);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7) brightness(1.08); backdrop-filter: blur(18px) saturate(1.7) brightness(1.08);
+}
+.day body:not(.lens) .glass, .day body:not(.lens) #bar button { box-shadow: 0 12px 36px rgb(var(--ink) / 0.18), 0 1px 4px rgb(var(--ink) / 0.16), inset 0 0 14px rgb(255 255 255 / 0.4); }
+.day .lens .glass, .day .lens #bar button { box-shadow: 0 12px 36px rgb(var(--ink) / 0.16), 0 1px 4px rgb(var(--ink) / 0.14); }
+.day .glass::before { background: linear-gradient(135deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.55) 30%, rgb(var(--ink) / 0.14) 60%, rgb(var(--ink) / 0.20) 80%, rgb(255 255 255 / 0.75)); }
+.day #bar button:hover, .day #bar button[aria-expanded=true] { background-color: rgb(255 255 255 / 0.72); }
+.day .row:focus-visible { background: rgb(var(--ink) / 0.10); }
+@media (hover: hover) { .day .row:hover { background: rgb(var(--ink) / 0.10); } .day .row[aria-disabled]:hover { background: none; } }
+.day .row:active { background: rgb(var(--ink) / 0.16); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .day body:not(.lens) .glass { background: rgb(250 248 243 / 0.97); } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .day body .glass, .day body:not(.lens) .glass { background: rgb(250 248 243); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-contrast: more) { .day body:not(.lens) .glass { box-shadow: 0 0 0 1px rgb(var(--ink) / 0.8); } }
