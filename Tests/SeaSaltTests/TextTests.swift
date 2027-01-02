@@ -32,12 +32,14 @@ private struct Seen: CustomStringConvertible {
     func walk(_ layer: CALayer) -> [Seen] {
         guard !layer.isHidden, layer.opacity > 0 else { return [] }
         if let t = layer as? CATextLayer {
-            guard let text = t.string as? String, !text.isEmpty else { return [] }
+            guard let whole = t.string as? String, !whole.isEmpty else { return [] }
+            // A name kept on one line reads the same.
+            let text = whole.replacing("\u{a0}", with: " ")
             guard drawn, let ink = marks(t) else { return [Seen(text: text, size: t.fontSize, ink: .null, baseline: 0, color: t.foregroundColor!)] }
             // An H stands on the baseline. The words may have tails below it.
             t.string = "H"
             let foot = marks(t)!.minY
-            t.string = text
+            t.string = whole
             return [Seen(text: text, size: t.fontSize, ink: root.convert(ink, from: t), baseline: root.convert(CGPoint(x: 0, y: foot), from: t).y, color: t.foregroundColor!,
                          foot: root.convert(CGPoint(x: 0, y: foot), from: t).y - ((t as? TextLine)?.rise ?? 0))]
         }
@@ -614,7 +616,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                 }
                 #expect(text.lowercased().ranges(of: "measurement").count == 1 && text.lowercased().ranges(of: "30 days").count == 1 && !text.lowercased().contains("forecast"), "\(show) \(size)")
                 let isNew = [.clouds, .ozone, .carbonMonoxide].contains(show)
-                #expect(all.count { $0.text == Species.uncheckedName } == (isNew ? 1 : 0) && all.count { $0.text == Species.uncheckedScale } == (isNew ? 1 : 0), "\(show) \(size)")
+                #expect(all.count { $0.text == Species.uncheckedName } == (isNew ? 1 : 0) && all.count { $0.text == Species.uncheckedScale || $0.text.hasSuffix(", scale estimated, unchecked") } == (isNew ? 1 : 0), "\(show) \(size)")
                 if isNew {
                     #expect(!text.replacing(Species.honesty, with: "").lowercased().contains(#/measure|observed|observation of|CLDTOT|TO3|COCL/#.ignoresCase()), "\(show) \(size)")
                     #expect(all.count { $0.text == show.species[0].span } == 1 && all.contains { $0.text.hasSuffix("UTC") && $0.text.contains("–") == (show != .ozone) }, "\(show) \(size): \(text)")
@@ -649,7 +651,22 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                         let all = screen(engine, layout, size: size, look: Style(theme: theme), drawn: true, events: reports), what = "\(show) \(size) without \(hidden), swapped \(swapped)"
                         func count(_ words: String) -> Int { all.count { $0.text == words } }
                         #expect(count(Species.uncheckedName) == (isNew ? count(show.species[0].name) : 0) && count(show.species[0].name) == (layout.data == nil || hidden.contains(.dataset) ? 0 : 1), "\(what)")
-                        #expect(count(Species.uncheckedScale) == (isNew ? count(show.species[0].legend.measure) : 0) && count(show.species[0].legend.measure) == (hidden.contains(.legend) ? 0 : 1), "\(what)")
+                        // Beside the globe with Dataset Details, and on other screens, in the one line under the colors.
+                        let doubts = all.filter { $0.text == Species.uncheckedScale || $0.text.contains("scale estimated") }, measure = all.first { $0.text == show.species[0].legend.measure }
+                        let title = measure?.baseline ?? 0, isBeside = layout.flanks != nil
+                        let isUnder = doubts.allSatisfy { (t: Seen) -> Bool in t.baseline < title - 30 && (isBeside || t.text.hasSuffix(", unchecked")) }
+                        #expect(isUnder, "\(what): \(doubts)")
+                        if layout.flanks != nil {
+                            // The label of a number is nearer to it than to the one above, also on two lines.
+                            let numbers = all.filter { $0.size == Layout.number }.sorted { $0.baseline > $1.baseline }, label = all.first { $0.text.hasPrefix("Share of") }!
+                            #expect(numbers.count == 2 && numbers[0].ink.minY - label.ink.maxY > 20, "\(what): \(numbers) \(label)")
+                            // The note, the key and the heading under it stand apart.
+                            if let key = all.first(where: { $0.text == "Reported:" }), let note = doubts.first, !swapped.contains(.middle) {
+                                let next = all.filter { $0.ink.maxY < key.ink.minY && abs($0.ink.minX - key.ink.minX) < 2 }.max { $0.ink.maxY < $1.ink.maxY }!
+                                #expect(note.ink.minY - key.ink.maxY > 9 && key.ink.minY - next.ink.maxY > 6, "\(what): \(note.ink.minY - key.ink.maxY), \(key.ink.minY - next.ink.maxY) to \(next)")
+                            }
+                        }
+                        #expect(doubts.count == (isNew ? count(show.species[0].legend.measure) : 0) && count(show.species[0].legend.measure) == (hidden.contains(.legend) ? 0 : 1), "\(what)")
                         #expect(all.contains { $0.text.hasPrefix("Linear, ") && $0.text.hasSuffix(", an estimate") } == (isNew && layout.data != nil), "\(what)")
                         let found = problems(all, layout, size: size)
                         #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")

@@ -190,6 +190,8 @@ final class EventsLayer: CALayer {
             // A block of its own over how it is made, as high as its lines and those under it need.
             let isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, first = layers.first ?? .salt
             credit.widest = Layout.side.width
+            // The name of the tracker stays on one line.
+            credit.say((credit.string as? String ?? "").replacingOccurrences(of: "NASA EONET", with: "NASA\u{a0}EONET"))
             credit.put(x: x, baseline: block.minY + LabelsLayer.overSources(look, first, scale: pixelsPerPoint, in: layout) + TextLine.height(first.method, scale: pixelsPerPoint, step: layout.step) + layout.headed + layout.between, edge: isLeft ? .left : .right)
             key.show(wanted.isEmpty ? [] : kinds, arts, x: x, baseline: credit.firstBaseline + layout.headed, isLeft: isLeft, isClose: true, isNarrow: true, in: layout)
             heading.isHidden = true
@@ -200,7 +202,7 @@ final class EventsLayer: CALayer {
         // and with smaller marks where that is no more than two lines of text away, or where it is over the short credit.
         var baseline = keyPlace.baseline, isClose = !showsPanels || !layout.hasFullCredit
         if let side = layout.flanks?.left, showsPanels, layout.hasFullCredit {
-            let foot = baseline - 27, top = side.minY + (layers.count > 1 ? 0 : layers.first?.isChecked == false ? -4 : 12)
+            let foot = baseline - 27, top = side.minY + (layers.count > 1 ? 0 : 12)
             (baseline, isClose) = (min(baseline, (foot + top) / 2), top - foot < 43)
         }
         key.show(wanted.isEmpty ? [] : kinds, arts, x: keyPlace.x, baseline: baseline, isLeft: keyPlace.isLeft, isClose: isClose, in: layout)

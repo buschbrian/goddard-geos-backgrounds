@@ -182,7 +182,7 @@ final class LabelsLayer: CALayer {
     private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String?, isWaiting: Bool, here: Int? }
     private var written: Words?
     private var drawnTo: CGFloat?
-    private var title, scaleNote, scaleDoubt: TextLine!, barNames: [TextLine] = []
+    private var title, scaleNote: TextLine!, barNames: [TextLine] = []
     private let bars = [CAGradientLayer(), CAGradientLayer()]
     private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
@@ -216,14 +216,14 @@ final class LabelsLayer: CALayer {
         forecastNote.string = Species.forecast
         honest = (0..<3).map { _ in text() }
         banner = text(30, .medium)
-        (title, scaleNote, scaleDoubt) = (text(14, .medium), text(), text())
+        (title, scaleNote) = (text(14, .medium), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
         (loadingName, loadingPercent) = (text(14, .medium), text(Layout.number, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
         [dates, key].forEach(addSublayer)
         for t in [date, span, percent, run, first, last, markDate] { dates.addSublayer(t!) }
         for t in [note, forecastNote] + honest { addSublayer(t!) }
-        for t in [title, scaleNote, scaleDoubt] + barNames { key.addSublayer(t!) }
+        for t in [title, scaleNote] + barNames { key.addSublayer(t!) }
         addSublayer(banner)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
@@ -274,7 +274,6 @@ final class LabelsLayer: CALayer {
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.say(first.legend.measure)
-        scaleDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
@@ -373,9 +372,8 @@ final class LabelsLayer: CALayer {
         let titleLine = r.minY + Layout.titleLine + Layout.barRoom(max(species.count, 1))
         let isScaleLeft = layout.isOnLeft(r)
         title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
-        scaleDoubt.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine + Layout.line, edge: isScaleLeft ? .left : .right)
         // Where nothing else can say that faint satellite rain is a minimum, this does.
-        if !species.isEmpty { scaleNote.say(layout.data == nil && !species[0].isModel ? "\(theme.more), faint may be too low" : Species.words(species, theme).note) }
+        if !species.isEmpty { scaleNote.say(layout.data == nil && !species[0].isModel ? "\(theme.more), faint may be too low" : species.count > 1 ? Species.words(species, theme).note : species[0].shortNote(theme, isWide: true)) }
         scaleNote.put(x: isScaleLeft ? r.minX : r.maxX, baseline: r.minY + Layout.noteLine, edge: isScaleLeft ? .left : .right)
         // The first bar is on top. Two bars leave room for their names.
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left

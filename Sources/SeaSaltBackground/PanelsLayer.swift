@@ -206,12 +206,14 @@ final class PanelsLayer: CALayer {
         for column in columns { column.line.frame = sparkline }
 
         let numbersOnLeft = isOnLeft(layout.flanks?.right), side = Layout.side.width
+        for part in large { part.name.widest = side }
+        // A label of two lines keeps its distance from the number over it, which goes up with its own.
+        let lift = isPair ? 0 : large[1].name.rise
         for (i, part) in large.enumerated() {
             let isShown = i < 2 || !isPair, line = isPair && i < 2 ? (label: Layout.pairLines[i][0], number: Layout.pairLines[i][1]) : Layout.sideLines[i]
             (part.name.isHidden, part.number.isHidden) = (!isShown, !isShown)
-            part.name.widest = side
-            part.name.put(at: numbersOnLeft, of: side, baseline: line.label)
-            part.number.put(at: numbersOnLeft, of: side, baseline: line.number)
+            part.name.put(at: numbersOnLeft, of: side, baseline: line.label + (i == 0 ? lift : 0))
+            part.number.put(at: numbersOnLeft, of: side, baseline: line.number + (i == 0 ? lift : 0))
         }
         for (line, part) in zip(Layout.pairLines, under) {
             (part.share.isHidden, part.peak.isHidden) = (!isPair, !isPair)
@@ -232,6 +234,12 @@ final class PanelsLayer: CALayer {
         acrossName.put(x: beside, baseline: foot - 17, edge: edge)
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
         legendDoubt.put(at: isLeft, of: Layout.side.width, baseline: foot - 39)
+        if let first = arranged.first, let layout {
+            // With Dataset Details or a card over the legend there is one line for both.
+            let hasRoom = layout.isStacked && layout.titleWidth < Layout.labelWidth
+            legendNote.say(hasRoom || species > 1 ? Species.words(arranged, theme).note : first.shortNote(theme, isWide: false))
+            legendDoubt.say(hasRoom && !first.isChecked ? Species.uncheckedScale : "")
+        }
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -246,8 +254,6 @@ final class PanelsLayer: CALayer {
         measureName.say(first.legend.measure)
         upName.say(isShared ? "\(species[1].name) ↑" : "")
         acrossName.say(isShared ? "\(first.name) →" : "")
-        legendNote.say(Species.words(species, theme).note)
-        legendDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
