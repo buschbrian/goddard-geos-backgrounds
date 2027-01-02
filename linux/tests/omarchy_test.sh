@@ -33,7 +33,7 @@ cat >"$work/bin/omarchy" <<'S'
 case $2 in enable) touch "$ENABLED" ;; disable) rm -f "$ENABLED" ;; esac
 S
 printf '#!/bin/sh\nexit 1\n' >"$work/bin/systemctl"
-ln -s "$program" "$work/bin/goddard-geos-backgrounds"
+ln -s "$program" "$work/bin/geos-visualization-background"
 chmod +x "$work"/bin/{omarchy-shell,omarchy,systemctl}
 
 # The menu file: whatever a person has in it stays as it was, to the byte.
@@ -42,8 +42,8 @@ entries() { perl -0pe 's/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g' "$1" | jq
 setup() { bash "$source/setup" "$@" >"$work/setup.log" 2>&1; }
 count=$(grep -c '"appearance' "$source/menu.jsonc")
 setup on || fail "on, without a menu file"
-[[ $(entries "$menu" length) == "$count" && -L $HOME/.config/omarchy/plugins/goddard-geos-backgrounds && -e $ENABLED ]] || fail "on, without a menu file"
-setup off && [[ ! -e $menu && ! -e $HOME/.config/omarchy/plugins/goddard-geos-backgrounds && ! -e $ENABLED ]] || fail "off"
+[[ $(entries "$menu" length) == "$count" && -L $HOME/.config/omarchy/plugins/geos-visualization-background && -e $ENABLED ]] || fail "on, without a menu file"
+setup off && [[ ! -e $menu && ! -e $HOME/.config/omarchy/plugins/geos-visualization-background && ! -e $ENABLED ]] || fail "off"
 try() {
   local own
   printf "$2" >"$menu"
@@ -67,7 +67,7 @@ done
 rm -f "$menu"
 setup on && setup on && [[ $(entries "$menu" length) == "$count" ]] && setup off && [[ ! -e $menu ]] || fail "no file before, none after"
 printf '// mine\n' >"$menu"
-setup on && sed -i 's|^  // <<< goddard-geos-backgrounds$|&\n  "z": {"label": "Z"}|' "$menu"
+setup on && sed -i 's|^  // <<< geos-visualization-background$|&\n  "z": {"label": "Z"}|' "$menu"
 setup off && [[ $(entries "$menu" length) == 1 ]] || fail "an entry added after ours must stay"
 for text in '{"a": ' '[]' '{"items": {"a": {"label": "A"}}}' $'\xef\xbb\xbf{\n  "a": {"label": "A"}\n}'; do
   printf '%s' "$text" >"$menu"
@@ -80,14 +80,14 @@ ln -sf "$work/dotfiles/menu" "$menu"
 setup on && [[ -L $menu && $(entries "$work/dotfiles/menu" length) == "$count" ]] || fail "a link must stay a link"
 setup off
 # A section that is not whole, or holds something of a person's own, is not cut out.
-start='  // >>> goddard-geos-backgrounds: added by "goddard-geos-backgrounds omarchy on", taken out by "omarchy off"'
+start='  // >>> geos-visualization-background: added by "geos-visualization-background omarchy on", taken out by "omarchy off"'
 untouched() { cp "$menu" "$work/own"; setup "$1" && cmp "$menu" "$work/own" && grep -q "left alone" "$work/setup.log"; }
 rm -f "$menu"
 printf '{\n%s\n  "a": {"label": "A"}\n}\n' "$start" >"$menu"
 untouched on && untouched off || fail "a damaged section"
 printf '{\n  "a": {"label": "A"}\n}\n' >"$menu"
 setup on
-sed -i 's|^  // <<< goddard-geos-backgrounds$|  "z": {"label": "Z"},\n&|' "$menu"
+sed -i 's|^  // <<< geos-visualization-background$|  "z": {"label": "Z"},\n&|' "$menu"
 untouched off && untouched on || fail "an entry of someone's own inside the section"
 printf '// nothing of ours\n' >"$menu"
 cp "$menu" "$work/own"
@@ -123,12 +123,33 @@ printf '{\n}\n' >"$menu"
 pass "keeps what an editor saves meanwhile, and works one at a time"
 
 # A link of the same name that leads elsewhere is not ours to change.
-plugin=$HOME/.config/omarchy/plugins/goddard-geos-backgrounds
+plugin=$HOME/.config/omarchy/plugins/geos-visualization-background
 ln -sfn "$work/dotfiles" "$plugin"
 if setup on; then fail "on took over another installation's plugin"; fi
 setup off && [[ $(readlink "$plugin") == "$work/dotfiles" ]] || fail "off removed another installation's plugin"
 rm "$plugin"
 pass "leaves another installation's plugin alone"
+
+# Turned on under the program's former name, by a package that is gone now.
+former=$HOME/.config/omarchy/plugins/goddard-geos-backgrounds
+turned_on_before() {
+  printf '{\n  "a": {"label": "A"}\n}\n' >"$menu"
+  cp "$menu" "$work/own"
+  setup on
+  sed -i 's/geos-visualization-background/goddard-geos-backgrounds/g' "$menu"
+  rm "$plugin"
+  ln -s "$work/gone" "$former"
+}
+turned_on_before
+setup on && [[ ! -L $former && -L $plugin && -e $ENABLED && $(entries "$menu" length) == $((count + 1)) ]] && ! grep -q goddard "$menu" && grep -q "^On\." "$work/setup.log" || fail "on did not take the place of the former name"
+setup off && cmp "$menu" "$work/own" || fail "off after the former name"
+turned_on_before
+setup off && [[ ! -L $former ]] && cmp "$menu" "$work/own" || fail "off left what the former name had"
+ln -sfn "$work/dotfiles" "$former"
+setup on && setup off && [[ -L $former ]] || fail "a link of the former name that leads elsewhere was removed"
+rm "$former"
+printf '{\n}\n' >"$menu"
+pass "takes the place of what the former name left"
 
 setup on && NO_SHELL=1 setup off && [[ $(entries "$menu" length) == 0 && ! -e $plugin ]] || fail "off without a running shell"
 pass "turns off without a running shell"
@@ -142,8 +163,8 @@ pass "does nothing without perl"
 if [[ -n ${OMARCHY_SRC:-} ]]; then
   PATH=$OMARCHY_SRC/bin:$PATH OMARCHY_PATH=$OMARCHY_SRC bash "$OMARCHY_SRC/bin/omarchy-plugin-validate" "$source" || fail "Omarchy's validator"
   setup on
-  "$OMARCHY_SRC/shell/services/scan-plugins" "$OMARCHY_SRC/shell/plugins" "$HOME/.config/omarchy/plugins" | grep -q '===thirdparty::.*goddard-geos-backgrounds===' || fail "Omarchy's scanner does not find a linked plugin"
-  OMARCHY_PATH=$OMARCHY_SRC bash "$OMARCHY_SRC/bin/omarchy-plugin-catalog" | jq -e 'any(.[]; .id == "goddard-geos-backgrounds" and .kinds == ["service"])' >/dev/null || fail "Omarchy's catalog"
+  "$OMARCHY_SRC/shell/services/scan-plugins" "$OMARCHY_SRC/shell/plugins" "$HOME/.config/omarchy/plugins" | grep -q '===thirdparty::.*geos-visualization-background===' || fail "Omarchy's scanner does not find a linked plugin"
+  OMARCHY_PATH=$OMARCHY_SRC bash "$OMARCHY_SRC/bin/omarchy-plugin-catalog" | jq -e 'any(.[]; .id == "geos-visualization-background" and .kinds == ["service"])' >/dev/null || fail "Omarchy's catalog"
   if command -v node >/dev/null; then
     node -e '
       const m = require(process.argv[1] + "/shell/plugins/menu/MenuModel.js"), fs = require("fs")
@@ -182,12 +203,12 @@ until_true '[[ $(told) == "background setSuspended true" ]]' 20 || fail "Omarchy
 pass "starts the program and hides Omarchy's background"
 # Someone else's program of the same name, and its watcher, which this must leave alone.
 mkdir "$work/other"
-cp "$(command -v bash)" "$work/other/goddard-geos-backgrounds"
-XDG_RUNTIME_DIR=$work/other "$work/other/goddard-geos-backgrounds" -c 'read -rt 1000 <> <(:)' "goddard-geos-backgrounds watch" &
-bystander() { [[ -n $(XDG_RUNTIME_DIR=$work/other ours -x goddard-geos-ba) ]]; }
+cp "$(command -v bash)" "$work/other/geos-visualization-background"
+XDG_RUNTIME_DIR=$work/other "$work/other/geos-visualization-background" -c 'read -rt 1000 <> <(:)' "geos-visualization-background watch" &
+bystander() { [[ -n $(XDG_RUNTIME_DIR=$work/other ours -x geos-visualizat) ]]; }
 until_true bystander || fail "no bystander"
 # The one that draws, not its watcher, which has the same name.
-for one in $(ours -x goddard-geos-ba); do grep -qz '^watch$' "/proc/$one/cmdline" || kill -9 "$one"; done
+for one in $(ours -x geos-visualizat); do grep -qz '^watch$' "/proc/$one/cmdline" || kill -9 "$one"; done
 until_true '[[ $(told) == "background setSuspended false" ]]' || fail "a crash did not give the background back"
 pass "gives it back after a crash"
 "$program" >"$work/program.log" 2>&1 &
@@ -198,7 +219,7 @@ pass "gives it back after quitting, and notices the next start"
 "$program" >"$work/program.log" 2>&1 &
 until_true '[[ $(told) == "background setSuspended true" ]]' || fail "the next start was not noticed"
 pkill -9 -f "qs -p $work/shell"   # it has a process of its own
-until_true '[[ -z $(ours -f "goddard-geos-backgrounds watch") ]]' || fail "a watcher outlived its shell"
+until_true '[[ -z $(ours -f "geos-visualization-background watch") ]]' || fail "a watcher outlived its shell"
 "$program" status >/dev/null || fail "the program must outlive the shell"
 shell
 until_true '[[ $(told) == "background setSuspended true" ]]' || fail "a new shell did not hide the background"

@@ -6,12 +6,28 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
+#include <sys/stat.h>
 
 static const ModelStep newest = *ModelStep::at(QDateTime::fromString("2026-12-31T13:30:00Z", Qt::ISODate));
+
+/// Config and data folders with nothing in them, until the end of a test. QSettings would also remember what other tests could not save.
+struct Fresh {
+    const QByteArray config = qgetenv("XDG_CONFIG_HOME"), data = qgetenv("XDG_DATA_HOME");
+    QTemporaryDir root;
+    Fresh() {
+        for (const char *name : {"CONFIG", "DATA"}) {
+            QDir(root.path()).mkdir(name);
+            qputenv(("XDG_" + QByteArray(name) + "_HOME").constData(), root.filePath(name).toUtf8());
+        }
+    }
+    ~Fresh() { qputenv("XDG_CONFIG_HOME", config); qputenv("XDG_DATA_HOME", data); }
+};
 
 class AppTest : public QObject {
     Q_OBJECT
@@ -327,7 +343,7 @@ private slots:
         for (auto row = menu.begin(); row != menu.end(); ++row) {
             QVERIFY2(row.key().startsWith("appearance.background.geos"), qPrintable(row.key()));
             QStringList words = row.value().toObject()["action"].toString().split(' ');
-            if (words.takeFirst() != "goddard-geos-backgrounds" || words == QStringList{"quit"}) continue;
+            if (words.takeFirst() != "geos-visualization-background" || words == QStringList{"quit"}) continue;
             if (words[0] == "swap" || words[0] == "panels") QVERIFY(app.run({"panels", "reset"}).ok);
             if (words == QStringList{"next"}) QVERIFY(app.run({"layer", "salt"}).ok);
             if (words.last() == "toggle" && words.first() != "pause") { words.last() = "off"; QVERIFY(app.run(words).ok); words.last() = "toggle"; }
@@ -413,6 +429,102 @@ private slots:
         QVERIFY(!QFile::exists(path));
     }
 
+    static QStringList folders(const QString &name) {
+        return {QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + '/' + name, QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + '/' + name};
+    }
+    static void write(const QString &path, const QByteArray &text) {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile file(path);
+        QVERIFY(file.open(QFile::WriteOnly) && file.write(text) == text.size());
+    }
+
+    void foldersOfTheFormerNameAreTakenOver() {
+        const Fresh fresh;
+        const QStringList former = folders("goddard-geos-backgrounds"), now = folders("geos-visualization-background");
+        QCOMPARE(now[0] + "/settings.conf", Settings::defaultFile());
+        QCOMPARE(now[1] + '/' + species::folderName(Species::Salt), FieldStore::defaultFolder(Species::Salt));
+        write(former[0] + "/settings.conf", "[General]\nshow=dust\ntheme=day\nownCities=\"[{\\\"name\\\":\\\"Null Island\\\",\\\"latitude\\\":0,\\\"longitude\\\":0}]\"\n");
+        write(former[1] + "/kept", "gigabytes");
+        struct stat before, after;
+        QVERIFY(stat(qPrintable(former[1] + "/kept"), &before) == 0);
+        {
+            App app;
+            QVERIFY(app.run({"status"}).ok);
+            Settings settings;
+            QCOMPARE(show::raw(settings.show), "dust");
+            QCOMPARE(themeChoice::raw(settings.theme), "day");
+            QCOMPARE(settings.ownCities.size(), size_t(1));
+            // The very same file, so nothing was copied.
+            QVERIFY(stat(qPrintable(now[1] + "/kept"), &after) == 0 && after.st_ino == before.st_ino);
+            for (const QString &folder : former) QVERIFY2(!QFileInfo::exists(folder), qPrintable(folder));
+            // No copy of the former name starts beside this one.
+            QLockFile other(Control::defaultPath("goddard-geos-backgrounds") + ".lock");
+            other.setStaleLockTime(0);
+            QVERIFY(!other.tryLock(0));
+        }
+        // With both there, the new ones count and the others are left as they are.
+        write(former[0] + "/settings.conf", "[General]\nshow=vapor\n");
+        write(former[1] + "/kept", "other");
+        App again;
+        QVERIFY(Settings().show == Show::Dust);
+        QCOMPARE(QFileInfo(now[1] + "/kept").size(), 9);
+        QCOMPARE(QFileInfo(former[1] + "/kept").size(), 5);
+        QFile left(former[0] + "/settings.conf");
+        QVERIFY(left.open(QFile::ReadOnly) && left.readAll() == "[General]\nshow=vapor\n");
+    }
+
+    void aFolderThatCannotBeRenamedIsNamed() {
+        const Fresh fresh;
+        // So deep that there is room for the former name and not for the longer new one, which stops root too.
+        QString deep = fresh.root.path();
+        while (deep.size() < 3900) deep += '/' + QString(150, 'd');
+        deep += '/' + QString(4068 - deep.size() - 1, 'd');
+        QVERIFY(QDir().mkpath(deep + "/goddard-geos-backgrounds"));
+        qputenv("XDG_DATA_HOME", deep.toUtf8());
+        QString why;
+        try { App app; } catch (const CannotRename &error) { why = error.what(); }
+        QVERIFY2(why.startsWith("Cannot rename " + deep + "/goddard-geos-backgrounds to " + deep + "/geos-visualization-background: ") && why.endsWith("too long"), qPrintable(why));
+        QVERIFY(QFileInfo(deep + "/goddard-geos-backgrounds").isDir());
+    }
+
+    void aCopyOfTheFormerNameIsAskedToQuit() {
+        const QString path = Control::defaultPath("goddard-geos-backgrounds");
+        {
+            // One that does not answer keeps its place, and nothing is moved from under it.
+            const Fresh fresh;
+            QLockFile silent(path + ".lock");
+            silent.setStaleLockTime(0);
+            QVERIFY(silent.tryLock(0));
+            const QString former = folders("goddard-geos-backgrounds")[1];
+            write(former + "/kept", "here");
+            const QString now = folders("geos-visualization-background")[1];
+            const auto patience = qScopeGuard([usual = App::formerPatience] { App::formerPatience = usual; });
+            App::formerPatience = 1000;
+            QString why;
+            // Not AlreadyRunning, which systemd would take for a good end.
+            try { App app; } catch (const AlreadyRunning &) { why = "already running"; } catch (const std::runtime_error &error) { why = error.what(); }
+            QVERIFY2(why.contains("goddard-geos-backgrounds, its former name, still runs") && why.contains("within 1 seconds"), qPrintable(why));
+            QVERIFY(QFileInfo::exists(former + "/kept") && !QFileInfo::exists(now));
+        }
+        // One that started at the same moment has its lock before it listens, and takes a while to go.
+        QStringList heard;
+        QSemaphore ready;
+        std::unique_ptr<QThread> other(QThread::create([&] {
+            QEventLoop loop;
+            Control old([&](const QStringList &words) { heard += words; QTimer::singleShot(700, &loop, &QEventLoop::quit); return Reply{}; }, path);
+            if (!old.claim()) qWarning("no former copy");
+            ready.release();
+            QThread::msleep(700);
+            old.listen();
+            loop.exec();
+        }));
+        other->start();
+        QVERIFY(ready.tryAcquire(1, 10'000));
+        App app;
+        QVERIFY(other->wait(10'000));
+        QCOMPARE(heard, QStringList{"quit"});
+    }
+
     /// A removal that fails says so, and one after another both happen.
     void aRemovalTellsWhatHappened() {
         const QString dust = FieldStore::defaultFolder(Species::Dust), carbon = FieldStore::defaultFolder(Species::Carbon);
@@ -464,8 +576,8 @@ private slots:
         QCOMPARE(ended(), 69);
         desktop.close();
         QCOMPARE(ended(), 1);
-        QFile unit(SOURCE "/packaging/goddard-geos-backgrounds.service.in");
-        QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69\n"));
+        QFile unit(SOURCE "/packaging/geos-visualization-background.service.in");
+        QVERIFY(unit.open(QFile::ReadOnly) && unit.readAll().contains("\nRestartPreventExitStatus=69 " + QByteArray::number(CannotRename::exitCode) + "\n"));
     }
 
     void wordsTooManyAndBarsTooWideAreRefused() {

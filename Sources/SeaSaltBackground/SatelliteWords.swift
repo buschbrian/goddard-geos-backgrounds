@@ -12,7 +12,7 @@ final class SatelliteWords: CALayer {
     var isUnanswered = false { didSet { if isUnanswered != oldValue { written = nil } } }
 
     private let layout: Layout, now: TextLine, lines: [TextLine], positions: TextLine, rule = CALayer()
-    private struct Key: Equatable { let second: Int, day: String?, id: String?, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool }
+    private struct Key: Equatable { let second: Int, day: String?, id: String?, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool, hasKey: Bool }
     private var written: Key?
     /// On a small screen with a forecast, the line about the sunlight of now is where these words would be.
     private var isRaised = false
@@ -50,7 +50,7 @@ final class SatelliteWords: CALayer {
 
     /// Knows is whether any satellite has a position for now. Without one nothing says now, and only what is missing is said.
     func update(_ moment: Engine.Moment, at time: Date, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool, describing id: String?, card: () -> SatelliteCard?) {
-        let key = Key(second: Int(time.timeIntervalSince1970.rounded(.down)), day: moment.day, id: id, knows: knows, isMissing: isMissing, showsPanels: showsPanels, hasEvents: hasEvents)
+        let key = Key(second: Int(time.timeIntervalSince1970.rounded(.down)), day: moment.day, id: id, knows: knows, isMissing: isMissing, showsPanels: showsPanels, hasEvents: hasEvents, hasKey: hasEvents && moment.layers.contains { !$0.events.isEmpty })
         let raised = moment.window?.run != nil && !NowLine.things(moment, theme).isEmpty
         if key != written || raised != isRaised {
             (written, isRaised) = (key, raised)
@@ -79,11 +79,13 @@ final class SatelliteWords: CALayer {
             for (i, line) in ([now] + lines).enumerated() where i < layout.cardRoom { line.put(x: isLeft ? card.minX : card.maxX, baseline: layout.cardLine(i), edge: isLeft ? .left : .right) }
         }
 
-        // Over the short credit, and over that of the events.
+        // Over the short credit, and over that of the events and the key to their marks. There it is level with the heading across the globe.
         positions.isHidden = !knows || showsPanels && layout.hasFullCredit
         let block = layout.sources ?? layout.timeline, isLeft = layout.isOnLeft(block)
-        var foot = (showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 40 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line) + (key.hasEvents ? Layout.line : 0)
-        for line in [positions.isHidden ? nil : positions, isCard ? nil : now].compactMap({ $0 }) {
+        var foot = (showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 40 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line) + (key.hasEvents ? Layout.line : 0) + (key.hasKey ? layout.sources == nil ? Layout.line : Layout.lowerLine(0) - Layout.lowerLine(1) : 0)
+        // So high over the key only the shorter one is clear of the globe on every screen.
+        let over = [positions.isHidden ? nil : positions, isCard ? nil : now].compactMap { $0 }
+        for line in key.hasKey ? over.reversed() : over {
             line.put(x: isLeft ? block.minX : block.maxX, baseline: foot, edge: isLeft ? .left : .right)
             foot += Layout.line
         }

@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// A natural event as NASA's EONET lists it: its source's name, and the places and dates of its reports. A report, not model output.
 struct NaturalEvent: Equatable, Sendable {
@@ -10,6 +11,8 @@ struct NaturalEvent: Equatable, Sendable {
         let time: Double
         /// A point on a globe of radius 1: x at 90°E, y at the North Pole, z at 0°E.
         let place: SIMD3<Double>
+        /// As reported with this fix: a storm's wind in knots, or a fire's area in hectares. Nil when the report gives none.
+        var size: Double? = nil
     }
 
     /// Reports that follow each other. Nothing is known before the first or after the last.
@@ -21,7 +24,7 @@ struct NaturalEvent: Equatable, Sendable {
     let id: String
     let name: String
     let kind: Kind
-    /// Burned area, only to choose between fires. It is not shown.
+    /// The largest burned area reported, to choose between fires.
     let hectares: Double
     let spans: [Span]
     /// Who reported it, as EONET abbreviates them, such as GDACS.
@@ -39,15 +42,104 @@ struct NaturalEvent: Equatable, Sendable {
         return SIMD3(cos(a) * sin(o), sin(a), cos(a) * cos(o))
     }
 
+    /// Knots of sustained wind from which a tropical cyclone is of hurricane strength.
+    static let hurricane = 64.0
+    /// Hectares from which a fire has the middle and the large mark.
+    static let fireSizes = [10_000.0, 50_000]
+    /// How much of a storm's track stays behind it.
+    static let tail = 5 * day
+    /// Reports further apart than this have a gap between them. The centers report a storm every 6 hours, as all 103 steps in EONET's reply of
+    /// December 31, 2026 were, so one missing report leaves a gap, and the line is thin there.
+    static let cadence = 9 * 3_600.0
+
+    private func span(at time: Double) -> Span? { spans.first { $0.start <= time && time <= $0.end } }
+
+    /// What the reports up to that time say of it, and nothing they do not say. Between two reports of a storm the earlier one counts.
+    func mark(at time: Double) -> Mark {
+        switch kind {
+        case .storm:
+            let fixes = span(at: time)?.fixes.filter { $0.time <= time } ?? []
+            return .storm(fixes.last?.size.map { $0 >= Self.hurricane ? .hurricane : .below } ?? .unknown, isSouth: (fixes.last?.place.y ?? 0) < 0)
+        case .fire:
+            // Of all its reports so far, also those from before a day without one.
+            return .fire(spans.flatMap(\.fixes).filter { $0.time <= time }.compactMap(\.size).max().map { area in Self.fireSizes.count { area >= $0 } })
+        }
+    }
+
+    /// The storm's reported places up to that time, the newest first, and how old each is from 0 to 1.
+    func track(at time: Double) -> [(place: SIMD3<Double>, age: Double)] {
+        guard kind == .storm, let span = span(at: time) else { return [] }
+        return span.fixes.filter { $0.time <= time && time - $0.time < Self.tail }.suffix(40).reversed().map { ($0.place, (time - $0.time) / Self.tail) }
+    }
+
+    /// The reported places that are at least this far apart on a globe of radius 1, counted from the first.
+    func beads(apart: Double) -> [SIMD3<Double>] {
+        spans.flatMap(\.fixes).reduce(into: []) { all, fix in if all.allSatisfy({ simd_distance($0, fix.place) >= apart }) { all.append(fix.place) } }
+    }
+
+    /// The track as a line: from each reported place to the next, along the great circle, and from the last to where the storm is shown.
+    /// Never past that time. The path between two reports is not known. Across a gap, which is at most a day long, the storm is shown on the
+    /// same straight path, and that part of the line is apart from the rest.
+    func line(at time: Double, acrossGaps: Bool = false) -> [(from: SIMD3<Double>, to: SIMD3<Double>)] {
+        guard kind == .storm, let i = spans.firstIndex(where: { $0.start <= time && time <= $0.end }), let now = place(at: time)?.point else { return [] }
+        let fixes = spans[i].fixes, oldest = time - Self.tail
+        return zip(fixes, fixes.dropFirst()).flatMap { a, b -> [(from: SIMD3<Double>, to: SIMD3<Double>)] in
+            guard a.time < time, b.time > oldest, (b.time - a.time > Self.cadence) == acrossGaps else { return [] }
+            // The end of the tail moves along the line, so that it never jumps.
+            let from = a.time < oldest ? Self.between(a, b, oldest) : a.place, to = b.time > time ? now : b.place
+            let n = max(Int(ceil(simd_distance(from, to) / 0.05)), 1), all = (0...n).map { i in simd_normalize(simd_mix(from, to, SIMD3(repeating: Double(i) / Double(n)))) }
+            return zip(all, all.dropFirst()).map { ($0, $1) }
+        }
+    }
+    /// On the great circle between two reports.
+    private static func between(_ a: Fix, _ b: Fix, _ time: Double) -> SIMD3<Double> {
+        let t = (time - a.time) / (b.time - a.time)
+        return simd_normalize(a.place * (1 - t) + b.place * t)
+    }
+
+    /// The kind and the name of a title such as "Tropical Cyclone Jenna" or "Wildfire in Ghana". The words are the source's own.
+    var words: (kind: String, name: String) {
+        let kinds = kind == .storm
+            ? ["Post-Tropical Cyclone", "Potential Tropical Cyclone", "Tropical Cyclone", "Subtropical Storm", "Tropical Storm", "Tropical Depression", "Super Typhoon", "Typhoon", "Hurricane", "Cyclone", "Severe Storm"]
+            : ["Prescribed Fire", "Wildfire in", "Wildfire"]
+        for kind in kinds where name.hasPrefix(kind + " ") {
+            return ((kind.hasSuffix(" in") ? String(kind.dropLast(3)) : kind).uppercased(), String(name.dropFirst(kind.count + 1)))
+        }
+        // Without one, EONET's own category.
+        return (kind == .storm ? "SEVERE STORM" : "WILDFIRE", name)
+    }
+
+    /// On one line or two, as even as they can be, and shorter where that is too little: by whole places, then by words.
+    static func fold(_ name: String, to most: CGFloat, width: (String) -> CGFloat) -> [String] {
+        func folded(_ text: String) -> [String]? {
+            if width(text) <= most { return [text] }
+            let cuts = text.indices.filter { text[$0] == " " }.map { [String(text[..<$0]), String(text[text.index(after: $0)...])] }.filter { $0.allSatisfy { width($0) <= most } }
+            // After a comma where it can.
+            return (cuts.filter { $0[0].hasSuffix(",") } + cuts).first { pair in
+                let rivals = cuts.filter { $0[0].hasSuffix(",") == pair[0].hasSuffix(",") }
+                return rivals.allSatisfy { max(width(pair[0]), width(pair[1])) <= max(width($0[0]), width($0[1])) }
+            }
+        }
+        if let whole = folded(name) { return whole }
+        for mark in [",", " "] as [Character] {
+            var rest = name[...]
+            while let cut = rest.lastIndex(of: mark) {
+                rest = rest[..<cut]
+                if let short = folded(rest.trimmingCharacters(in: [" ", ",", "…"]) + "…") { return short }
+            }
+        }
+        var rest = name
+        while !rest.isEmpty, width(rest + "…") > most { rest.removeLast() }
+        return [rest + "…"]
+    }
+
     /// Where the event is reported to be, and how strongly to show it. Nil at any time without a report.
     func place(at time: Double) -> (point: SIMD3<Double>, strength: Double)? {
-        guard let span = spans.first(where: { $0.start <= time && time <= $0.end }) else { return nil }
+        guard let span = span(at: time) else { return nil }
         let strength = min(min(time - span.start, span.end - time) / Self.fade, 1)
         let i = max((span.fixes.firstIndex { $0.time > time } ?? span.fixes.count) - 1, 0), a = span.fixes[i]
         guard kind == .storm, i + 1 < span.fixes.count else { return (a.place, strength) }
-        // On the great circle between the two reports.
-        let b = span.fixes[i + 1], t = (time - a.time) / (b.time - a.time), p = a.place * (1 - t) + b.place * t
-        return (p / (p * p).sum().squareRoot(), strength)
+        return (Self.between(a, span.fixes[i + 1], time), strength)
     }
 
     /// A storm moves along its reports where they are at most a day apart. A fire has a date and a place only,
@@ -56,9 +148,10 @@ struct NaturalEvent: Equatable, Sendable {
         var groups: [[Fix]] = []
         for fix in fixes.sorted(by: { $0.time < $1.time }) {
             let time = kind == .storm ? fix.time : (fix.time / day).rounded(.down) * day
-            let fix = Fix(time: time, place: fix.place)
+            var fix = Fix(time: time, place: fix.place, size: fix.size)
             guard let last = groups.last?.last else { groups.append([fix]); continue }
             if fix.time == last.time {
+                if kind == .fire { fix.size = [last.size, fix.size].compactMap { $0 }.max() }
                 groups[groups.count - 1][groups[groups.count - 1].count - 1] = fix
             } else if fix.time - last.time <= day, kind != .storm || (fix.place * last.place).sum() > 0.9 {
                 // More than 25° in a day is not a storm's movement but a mistake.
@@ -121,9 +214,11 @@ enum EventFeed {
                 guard let g = entry.value, g.type == "Point", g.coordinates.count >= 2, let date = try? Date(g.date, strategy: .iso8601), date <= now else { return nil }
                 let (longitude, latitude) = (g.coordinates[0], g.coordinates[1])
                 guard abs(longitude) <= 180, abs(latitude) <= 90 else { return nil }
-                let perUnit = g.magnitudeUnit == "hectare" ? 1 : g.magnitudeUnit == "acres" ? 0.404686 : 0
-                hectares = max(hectares, (g.magnitudeValue ?? 0) * perUnit)
-                return .init(time: date.timeIntervalSince1970, place: NaturalEvent.point(latitude: latitude, longitude: longitude))
+                // A unit that is not known here is no report of a size.
+                let units = kind == .storm ? ["kts": 1] : ["hectare": 1, "acres": 0.404686]
+                let size = g.magnitudeValue.flatMap { value in g.magnitudeUnit.flatMap { units[$0] }.map { value * $0 } }.flatMap { $0 > 0 ? $0 : nil }
+                if kind == .fire { hectares = max(hectares, size ?? 0) }
+                return .init(time: date.timeIntervalSince1970, place: NaturalEvent.point(latitude: latitude, longitude: longitude), size: size)
             }
             let spans = NaturalEvent.spans(kind, fixes)
             guard !spans.isEmpty, kind != .fire || hectares >= smallestFire else { return nil }

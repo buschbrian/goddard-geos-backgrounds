@@ -1,4 +1,4 @@
-# Goddard GEOS Backgrounds for Linux
+# GEOS Visualization Background for Linux
 
 The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from. Clouds, ozone and carbon monoxide, which can be [switched on](../README.md#not-yet-checked-clouds-ozone-and-carbon-monoxide) in the Mac app, are not offered here.
 
@@ -10,7 +10,7 @@ It is made for [Omarchy](https://omarchy.org) 4 first. It should run on any desk
 
 On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBUILD). In an empty folder:
 
-    curl -LO https://raw.githubusercontent.com/buschbrian/goddard-geos-backgrounds/main/linux/packaging/PKGBUILD
+    curl -LO https://raw.githubusercontent.com/buschbrian/geos-visualization-background/main/linux/packaging/PKGBUILD
     makepkg -si
 
 It uses parts of Qt that change between versions. If the background does not start after a Qt upgrade, build the package again.
@@ -23,15 +23,28 @@ Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, La
 
 The words are set in Inter if it is installed (`inter-font` on Arch), or else in the system's sans-serif.
 
+### From its former name
+
+This program was called `goddard-geos-backgrounds` before. At its first start it renames `~/.config/goddard-geos-backgrounds` and `~/.local/share/goddard-geos-backgrounds` to the new name, so your choices stay and nothing is downloaded again. Where a folder of the new name is already there, that one is used and the other is left as it is. A copy still running under the former name is asked to quit, and none can start while this one runs. If it has not quit after 30 seconds, this program ends with an error, and the systemd unit tries again. If a folder cannot be renamed, the program names both folders and the reason, and the unit does not try again. With the unit that message is in the journal, `journalctl --user -u geos-visualization-background`. Once the folder is put right, start it again with `systemctl --user start geos-visualization-background`.
+
+- **On Omarchy,** run `geos-visualization-background omarchy on` once. It also takes out the plugin and the menu entries of the former name.
+- **With the systemd unit,** run `systemctl --user disable goddard-geos-backgrounds`, before you remove the former package if you can, and turn on the new one [as below](#on-other-desktops).
+- **In your own files,** such as a key binding or a startup file, change the name yourself.
+- **The package** asks to take the place of the former one. After a build of your own, remove the former files yourself: the program `goddard-geos-backgrounds`, `goddard-geos-backgrounds.service`, and the folders of that name under `share`, `share/doc` and `share/licenses`.
+
+### Remove it
+
+Turn the plugin or the unit off, quit the program and remove the package. Then delete `~/.config/geos-visualization-background` and `~/.local/share/geos-visualization-background`, and the two folders of the former name if they are still there.
+
 ## On Omarchy
 
-    goddard-geos-backgrounds omarchy on
+    geos-visualization-background omarchy on
 
-This turns on a small Omarchy plugin and adds a menu under Appearance, Background, Goddard GEOS. The plugin starts the globe and hides Omarchy's own background only while the globe is on screen. If the globe quits or crashes, or you turn the plugin off, your background comes back. Choosing a theme works as before.
+This turns on a small Omarchy plugin and adds a menu under Appearance, Background, GEOS Visualization. The plugin starts the globe and hides Omarchy's own background only while the globe is on screen. If the globe quits or crashes, or you turn the plugin off, your background comes back. Choosing a theme works as before.
 
 The menu entries go into `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between two marked lines. The rest of that file is not changed, and if it cannot be read as a menu it is left alone.
 
-    goddard-geos-backgrounds omarchy off
+    geos-visualization-background omarchy off
 
 takes all of it out again. Do that before you remove the package.
 
@@ -43,15 +56,15 @@ A theme with a video background may cover the globe.
 
 Where the desktop starts `graphical-session.target`:
 
-    systemctl --user enable --now goddard-geos-backgrounds
+    systemctl --user enable --now geos-visualization-background
 
-Otherwise start `goddard-geos-backgrounds` from the desktop's own startup file, such as `exec goddard-geos-backgrounds` in sway's. Stop any other wallpaper program first, because two on the same layer cover each other.
+Otherwise start `geos-visualization-background` from the desktop's own startup file, such as `exec geos-visualization-background` in sway's. Stop any other wallpaper program first, because two on the same layer cover each other.
 
-Hyprland and sway tell the program how much room bars take. On other desktops, tell it yourself, in logical pixels for the top, right, bottom and left: `goddard-geos-backgrounds margins 30 0 0 0`.
+Hyprland and sway tell the program how much room bars take. On other desktops, tell it yourself, in logical pixels for the top, right, bottom and left: `geos-visualization-background margins 30 0 0 0`.
 
 ## Control it
 
-The same program gives commands to the running copy. `goddard-geos-backgrounds help` lists them all.
+The same program gives commands to the running copy. `geos-visualization-background help` lists them all.
 
 | Command | |
 |---|---|
@@ -73,7 +86,7 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `status`, `status --json` | what is on screen. Your cities and where they are are not in it, only in `city list` |
 | `quit` | |
 
-In Hyprland, for example, `bind = SUPER ALT, G, exec, goddard-geos-backgrounds next`.
+In Hyprland, for example, `bind = SUPER ALT, G, exec, geos-visualization-background next`.
 
 A home city is named in gold, or red on the Day theme, every other city gives way to it, and the globe turns to a view that shows it well. `cities own` leaves out all but yours.
 
@@ -85,7 +98,7 @@ Cities are added by their coordinates only, written as `40.76 -111.89`, `40.76°
 
 Large words take their room from the globe. Where a choice would look no different on any screen there is, such as large words where the standard size is already as large as the screen allows, the command says so and changes nothing, and the Omarchy menu leaves the choice out. Without room beside the globe, as on an upright screen, only the top and bottom rows swap.
 
-Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
+Choices are kept in `~/.config/geos-visualization-background/settings.conf`.
 
 ### Day and night
 
@@ -101,7 +114,7 @@ City lights show on the night side only, and the blue air around the globe is br
 
 To draw a still without a desktop, which needs Vulkan, if only in software:
 
-    goddard-geos-backgrounds --snapshot out.png 1920x1080@2 0.5
+    geos-visualization-background --snapshot out.png 1920x1080@2 0.5
 
 The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still), `--daylight` and `--now` among them.
 
@@ -110,7 +123,7 @@ The last number is the point in the loop, from 0 to 1. The options are those of 
 - **A layer** is about 800 MB to download the first time and 400 MB on disk. Sulfate and nitrate is 1.6 GB to download, and carbon 2.4 GB. Nothing is downloaded before you choose the layer. Sea salt is chosen at the start, and `turns` loads them all, about 8 GB.
 - **After that** it is about 27 MB a day for most layers, and about 130 MB a day more for a forecast.
 - It waits on a network that NetworkManager marks as metered, and when less than 1 GB would stay free.
-- The data is in `~/.local/share/goddard-geos-backgrounds`.
+- The data is in `~/.local/share/geos-visualization-background`.
 - It also reads fields that the Mac app has [compressed](../README.md#compressed-fields), but does not write them.
 
 ## Power

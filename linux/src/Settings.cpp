@@ -30,7 +30,7 @@ const std::vector<Tilt> &Settings::tilts() {
 }
 
 QString Settings::defaultFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/goddard-geos-backgrounds/settings.conf";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/geos-visualization-background/settings.conf";
 }
 
 Settings::Settings(const QString &path) : path(path) {

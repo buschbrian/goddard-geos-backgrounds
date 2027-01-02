@@ -211,15 +211,18 @@ private func wrapped(_ degrees: Double) -> Double { degrees.remainder(dividingBy
         names.place(layout)
         var moment = w.last
         moment.longitude = home.longitude
-        for (view, hasStorm) in [(nil, true), (Flight.View(place: home), false), (nil, true)] as [(Flight.View?, Bool)] {
+        for view in [nil, Flight.View(place: home), nil] as [Flight.View?] {
             moment.view = view
             for _ in 0..<240 {
                 w.step()
                 names.update(moment, at: w.time, kept: places.kept(for: view))
                 places.update(longitude: moment.longitude, view: view, events: names.shown, at: w.time)
             }
-            #expect(names.shown.contains { $0.opacity > 0.9 } == hasStorm)
-            if view != nil { #expect(places.shown.first { $0.name == "Millcreek" }?.opacity == 1) }
+            // The storm stays where it is, and its name goes to another side.
+            let storm = try #require(names.shown.first { $0.markOpacity > 0.9 })
+            guard view != nil else { continue }
+            let city = try #require(places.shown.first { $0.name == "Millcreek" })
+            #expect(city.opacity == 1 && (storm.opacity == 0 || !storm.box.intersects(city.box)))
         }
     }
 }

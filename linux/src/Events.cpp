@@ -192,7 +192,7 @@ EventStore::EventStore(QString file, Fetch fetch, QObject *parent)
 EventStore::~EventStore() { if (d->task) d->task->end(); }
 
 QString EventStore::defaultFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/goddard-geos-backgrounds/events.json"_s;
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/geos-visualization-background/events.json"_s;
 }
 const std::vector<NaturalEvent> &EventStore::events() const { return d->events; }
 

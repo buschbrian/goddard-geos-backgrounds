@@ -1,5 +1,5 @@
 #pragma once
-// What a person has chosen, kept in $XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf. Same names and standards as the Mac app's.
+// What a person has chosen, kept in $XDG_CONFIG_HOME/geos-visualization-background/settings.conf. Same names and standards as the Mac app's.
 #include "Arrangement.h"
 #include "Daylight.h"
 #include "Look.h"
