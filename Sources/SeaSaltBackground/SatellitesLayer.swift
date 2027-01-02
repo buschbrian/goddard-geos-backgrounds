@@ -125,7 +125,7 @@ final class SatellitesLayer: CALayer {
     /// Nil hides them.
     func setTracks(_ all: [SatelliteTrack]?) {
         (isHidden, trails.isHidden) = (all == nil, all == nil)
-        tracks = Dictionary(uniqueKeysWithValues: (all ?? []).map { ($0.id, $0) })
+        tracks = Dictionary((all ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         stands = nil
     }
 

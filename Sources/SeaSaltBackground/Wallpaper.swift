@@ -215,9 +215,9 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     /// Nil hides them. Before the center's first answer, nothing is said about positions that are missing.
-    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool) {
+    func setSatellites(_ tracks: [SatelliteTrack]?, hasAnswer: Bool, isUnanswered: Bool) {
         satellites.setTracks(tracks)
-        saysMissing = hasAnswer
+        (saysMissing, words.isUnanswered) = (hasAnswer, isUnanswered)
         matchSatelliteTimer()
         draw()
     }

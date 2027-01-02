@@ -7,6 +7,9 @@ import AppKit
 final class SatelliteWords: CALayer {
     /// For the short credit. The card has the same source.
     static let credit = "Satellites: NASA SSCWeb", missing = "Satellite positions not available: NASA sent none"
+    /// When the request failed, so nothing is known of what NASA has.
+    static let unanswered = "Satellite positions not available"
+    var isUnanswered = false { didSet { if isUnanswered != oldValue { written = nil } } }
 
     private let layout: Layout, now: TextLine, lines: [TextLine], positions: TextLine, rule = CALayer()
     private struct Key: Equatable { let second: Int, day: String?, id: String?, knows: Bool, isMissing: Bool, showsPanels: Bool, hasEvents: Bool }
@@ -60,7 +63,7 @@ final class SatelliteWords: CALayer {
         isCard = !isHidden && showsPanels && layout.showsAny && layout.card != nil
         guard !isHidden else { return taken = [] }
 
-        now.say(knows ? Self.now(time, day: moment.day) : Self.missing)
+        now.say(knows ? Self.now(time, day: moment.day) : isUnanswered ? Self.unanswered : Self.missing)
         let about = isCard && knows ? card()?.lines(name: lines[0], text: lines[1], width: Layout.labelWidth, most: layout.cardRoom - 1) ?? [] : []
         for (i, line) in lines.enumerated() {
             line.isHidden = i >= about.count
