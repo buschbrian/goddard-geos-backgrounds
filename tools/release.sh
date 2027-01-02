@@ -29,6 +29,9 @@ ${BUILD_APP:-./make-app.sh}
 [[ $(plist CFBundleShortVersionString "$app/Contents/Info.plist") == $version ]] || fail "The built app does not say $version"
 [[ $(plist CFBundleIdentifier "$app/Contents/Info.plist") == $(plist CFBundleIdentifier Resources/Info.plist) ]] || fail "The built app has another identifier"
 codesign --verify --deep --strict "$app" || fail "The built app's signature does not hold"
+[[ $(lipo -archs "$app/Contents/MacOS/$(plist CFBundleExecutable "$app/Contents/Info.plist")") == arm64 ]] || fail "The built app is not for Apple silicon alone"
+# What is published must not name a folder of the Mac that built it.
+if named=$(LC_ALL=C grep -r -a -l "/Users/" "$app"); then fail "These files of the built app name a folder of this Mac:"$'\n'"$named"; fi
 
 mkdir -p $out
 # Without the Mac's extra attributes, which another unzipper would lay into the bundle and break its signature.

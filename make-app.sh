@@ -21,5 +21,7 @@ for size in 16 32 128 256 512; do
   sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+# Without the debugging entries, which name the folders of the Mac that built it.
+strip -S "$app/Contents/MacOS/SeaSaltBackground"
 codesign --force --sign - "$app"
 echo "Built $PWD/$app"

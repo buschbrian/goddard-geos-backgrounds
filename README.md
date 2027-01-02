@@ -35,8 +35,7 @@ In an empty folder:
 
     curl -LO https://github.com/buschbrian/geos-visualization-background/releases/download/v0.1.0/PKGBUILD
     curl -LO https://github.com/buschbrian/geos-visualization-background/releases/download/v0.1.0/SHA256SUMS
-    sha256sum -c --ignore-missing SHA256SUMS
-    makepkg -si
+    sha256sum -c --ignore-missing SHA256SUMS && makepkg -si
 
 This builds the program on your machine and installs it as a package. You need the `base-devel` group. Then, on Omarchy, run `geos-visualization-background omarchy on`. [The Linux README](linux/README.md) says how to start it on other desktops and how to control it.
 
