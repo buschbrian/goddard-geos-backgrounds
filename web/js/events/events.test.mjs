@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LAYERS, ramp } from "../layers.js";
+import { rowsOf } from "../menu.js";
+import { Options } from "../options.js";
 import { CLEARANCE, KEY, contrast, inkOf, key, lineInk, okLab, overOcean, parts, reach } from "./marks.js";
+import part, { asOf } from "./index.js";
 import { MOST, Names, WIDEST } from "./names.js";
 import { CADENCE, DAY, FADE, FIRE_SIZES, HURRICANE, KINDS_OF, Report, TAIL, credit, distance, fold, has, kindsOf, point, read, sorted } from "./reports.js";
 
@@ -311,6 +314,35 @@ test("closer in, a name stays on the screen, and what is off it takes no place",
     }
   }
   assert.ok(named > 20, `${named}`);
+});
+
+test("what covers the globe hides a mark and sends a name elsewhere, and a name settles", () => {
+  const events = [passing("A", () => [0, 0])], names = new Names(TYPE), menu = { left: 560, top: 540, right: 700, bottom: 578 };
+  const show = (covers, clock) => { names.update({ events, layers: ["rain"], time: MIDDLE, view: { ...view(0), covers } }, clock); return names.shown[0]; };
+  show([], 0);
+  for (let i = 1; names.isSettling; ++i) { assert.ok(i < 100); show([], i / 60); }
+  const before = show([], 3);
+  assert.ok(before.opacity === 1 && overlaps(before.box, menu), JSON.stringify([before.opacity, before.box]));
+  // It fades before it moves, and then stands clear of it.
+  show([menu], 3.02);
+  assert.ok(names.isSettling);
+  for (let i = 0; names.isSettling; ++i) { assert.ok(i < 200); show([menu], 3.04 + i / 60); }
+  const after = show([menu], 8);
+  assert.ok(after.opacity === 1 && !overlaps(after.box, menu) && after.markOpacity === 1);
+  assert.equal(show([{ left: 580, top: 500, right: 700, bottom: 700 }], 8.1), undefined, "nothing of an event is under a pane");
+});
+
+test("the switch is on by itself, and cannot be turned off in the Events subject", () => {
+  const made = (address) => { const page = { layer: null, clock: { slots: [] } }; page.options = new Options({ address, page }); page.options.declare([...part.options, { id: "subject", kind: "data", accepts: (x) => x === "events" || x === "weather" }]); return page; };
+  const row = (page) => { const { name, isChecked, isEnabled, hint } = rowsOf("On the Globe", page)[0]; return [name, isChecked, isEnabled, hint]; };
+  assert.deepEqual(row(made("http://x/")), ["Storms and Wildfires", true, true, "V"]);
+  const off = made("http://x/?events=0");
+  assert.deepEqual(row(off), ["Storms and Wildfires", false, true, "V"]);
+  off.options.set("subject", "weather", false);
+  assert.equal(row(off)[1], false);
+  off.options.set("subject", "events", false);
+  assert.deepEqual(row(off), ["Storms and Wildfires", true, false, "V"]);
+  assert.equal(asOf(at("2027-01-02T04:02:13Z")), "Events as of 2 Jan 2027, 04:02 UTC");
 });
 
 const SOURCE = new URL("../../../Sources/SeaSaltBackground/", import.meta.url);

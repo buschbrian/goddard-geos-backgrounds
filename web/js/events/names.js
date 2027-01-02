@@ -47,14 +47,14 @@ function leader(box, { anchor, mark }) {
 /** The globe as it is seen in one frame.
  *  disc: its middle and radius, { x, y, radius }. see(place): { x, y, facing }, where facing is 1 in the middle of the globe and 0 at its edge, or
  *  null on the far side. radius: that of the whole globe, enlarged as much as the ground in the middle of the view is. latitude: of that middle.
- *  screen: a box outside which nothing can be seen, for a globe that is larger than the screen. */
+ *  screen: a box outside which nothing can be seen, for a globe that is larger than the screen. covers: boxes that hide the globe, such as a menu. */
 class View {
-  constructor({ disc, see, latitude, radius = disc.radius, screen = null }) { Object.assign(this, { disc, see, latitude, radius, screen }); }
+  constructor({ disc, see, latitude, radius = disc.radius, screen = null, covers = [] }) { Object.assign(this, { disc, see, latitude, radius, screen, covers }); }
 
-  /** From a place to the nearest edge of the screen. */
-  within({ left, top, right = left, bottom = top }) {
+  /** From a box to the nearest edge of the screen, or of what covers it. */
+  within(box) {
     const s = this.screen;
-    return s ? Math.min(left - s.left, top - s.top, s.right - right, s.bottom - bottom) : Infinity;
+    return Math.min(s ? Math.min(box.left - s.left, box.top - s.top, s.right - box.right, s.bottom - box.bottom) : Infinity, gap(box, this.covers));
   }
   /** From the edge of the globe, or of the screen, to the nearest corner. */
   inside(box) {
@@ -128,7 +128,8 @@ class View {
       const isOut = Math.abs(middle - disc.x) > Math.max(room, 0) + 1e-6;
       least = isOut ? -1 : Math.min(least, top - screen.top - RIM, screen.bottom - RIM - top - height);
     }
-    return { box: boxed(middle - width / 2, top), left: Math.min(least, width / 2 - Math.abs(middle - x)) };
+    const box = boxed(middle - width / 2, top);
+    return { box, left: Math.min(least, gap(box, this.covers) - RIM, width / 2 - Math.abs(middle - x)) };
   }
 }
 
@@ -149,6 +150,9 @@ export class Names {
 
   /** The events that the layers on screen can have, those to choose first at the front. */
   get wanted() { return this.#wanted; }
+
+  /** Whether the next frame differs though neither the globe nor the time moves: a name comes, goes or is about to move. */
+  get isSettling() { return this.strength > 0 && this.#held.some((label) => label.isLeaving || label.moves || label.alpha < 1 || (label.choice && label.said < 1)); }
 
   /** What one frame shows. frame: { events, layers, time, secondsPerDay, strength, view, isMoving, kept }
    *  events: in the app's order. layers: their names. time: of the data, in milliseconds. strength: of the field, 0 where there is none, for a name never

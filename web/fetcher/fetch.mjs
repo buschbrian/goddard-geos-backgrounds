@@ -2,8 +2,9 @@
 import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Bucket } from "./bucket.mjs";
+import { Bucket, readBytes } from "./bucket.mjs";
 import { FIELD, isValid, unpack } from "./core.mjs";
+import { FILE, ask, fromApp, refresh, write } from "./events.mjs";
 import { LAYERS, STEP, nameOf, oldestFor, timeOf } from "./layers.mjs";
 import { Failure, Nasa, NotYet, Server } from "./nasa.mjs";
 
@@ -113,16 +114,17 @@ export async function fromFolder(folder, bucket, { now, say }) {
   return refused;
 }
 
-const USAGE = `node web/fetcher/fetch.mjs --out FOLDER --server ADDRESS --bucket PLACE [--new] [--cap 24] [--pause 2] [--minutes 40]
-node web/fetcher/fetch.mjs --out FOLDER --from FOLDER [--bucket PLACE [--new]]`;
+const USAGE = `node web/fetcher/fetch.mjs --out FOLDER --server ADDRESS --bucket PLACE [--new] [--cap 24] [--pause 2] [--minutes 40] [--events ADDRESS]
+node web/fetcher/fetch.mjs --out FOLDER --from FOLDER [--bucket PLACE [--new]] [--events-from FILE]`;
 
 async function main() {
   const { values } = parseArgs({ options: {
     out: { type: "string" }, server: { type: "string" }, bucket: { type: "string" }, from: { type: "string" }, new: { type: "boolean", default: false },
     cap: { type: "string", default: "24" }, pause: { type: "string", default: "2" }, minutes: { type: "string", default: "40" },
+    events: { type: "string" }, "events-from": { type: "string" },
   } });
   const [cap, pause, minutes] = [values.cap, values.pause, values.minutes].map((text) => (/^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN));
-  if (!values.out || !values.server === !values.from || (values.server && !values.bucket) || (values.server && !/^https?:\/\//.test(values.server))
+  if (!values.out || !values.server === !values.from || (values.server && !values.bucket) || [values.server, values.events].some((address) => address && !/^https?:\/\//.test(address)) || (values.events && !values.server) || (values["events-from"] && !values.from)
     || !(Number.isInteger(cap) && cap > 0) || !(pause >= 0) || !(minutes > 0)) throw new Error(`Usage:\n${USAGE}`);
   const now = Date.now(), say = (words) => console.log(words);
   const bucket = await Bucket.open(values.bucket, values.out, { isNew: values.new, now });
@@ -134,6 +136,12 @@ async function main() {
     const server = new Server(values.server, { pause, until: performance.now() + minutes * 60_000 });
     isWhole = await fromNASA(server, bucket, { cap, now, say });
     say(`${server.requests} requests`);
+  }
+  if (values["events-from"]) say(`events: ${(await fromApp(values["events-from"], values.out)).length} kept`);
+  if (values.events) {
+    // Whatever becomes of it, the fields are published.
+    const old = await readBytes(values.bucket, FILE).catch(() => null), list = await refresh(() => ask(values.events), old && new TextDecoder().decode(old), { now, say });
+    if (list) await write(values.out, list);
   }
   const { isChanged, gone } = await bucket.finish();
   say(isChanged ? `Written to ${values.out}${gone.length ? `, with ${gone.length} files to delete` : ""}` : "Nothing new");

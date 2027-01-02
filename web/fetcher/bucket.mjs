@@ -11,7 +11,7 @@ const indexOf = (name) => `${ROOT}/${name}/index.json`, placesOf = (name) => `${
 const seconds = (time) => new Date(time).toISOString().replace(/\.\d+Z$/, "Z");
 
 /** A file of the bucket, or null if it is not there. Anything else that goes wrong is an error: a bucket that cannot be read is not an empty one. */
-async function readBytes(bucket, path) {
+export async function readBytes(bucket, path) {
   if (/^https?:\/\//.test(bucket)) {
     const reply = await fetch(`${bucket.replace(/\/*$/, "/")}${path}`, { headers: { "User-Agent": AGENT }, redirect: "error", signal: AbortSignal.timeout(30_000) });
     if (reply.status === 404) return null;
