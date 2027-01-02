@@ -23,7 +23,7 @@ export function rowsOf(group, page) {
         rows.push({ key: `${option.id} ${value}`, type: "radio", option, value, name, words, hint: key?.toUpperCase(), isChecked: value === now, isEnabled: isEnabled && !isOff, set: heading });
       }
     } else {
-      rows.push({ key: option.id, type: option.kind, option, name: read(option.name, page), words: read(option.words, page), hint, isChecked: option.kind === "switch" && page.options.get(option.id), isEnabled });
+      rows.push({ key: option.id, type: option.kind, option, name: read(option.name, page), words: read(option.words, page), hint, isChecked: option.kind === "switch" && (option.isChecked?.(page) ?? page.options.get(option.id)), isEnabled });
     }
   }
   return rows;

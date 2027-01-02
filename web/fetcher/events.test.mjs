@@ -1,17 +1,20 @@
 // node --test web/fetcher, after web/tools/build-core.sh. Made-up replies only, and no server but one on this computer.
 // The cases of EventsTests.swift and MapClassTests.swift that are about a reply.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { read } from "../js/events/reports.js";
+import { FIELD } from "./core.mjs";
 import { AGE, FILE, LARGEST, LONGEST_NAME, SMALLEST_FIRE, ask, decode, fileOf, fromApp, refresh, write } from "./events.mjs";
+import { STEP, nameOf } from "./layers.mjs";
+import { standIn } from "./standin.mjs";
 
 const NOW = Date.parse("2026-12-31T20:00:00Z"), DAY = "2026-12-20T19:00:00Z", bytes = (text) => Buffer.from(text);
 /** One entry as EONET sends it. Reports are a date, a longitude and a latitude. */
@@ -102,10 +105,44 @@ test("the first fill is from the reply that the app keeps, with the time the app
   assert.equal(spawnSync(process.execPath, [script]).status, 1);
 });
 
+test("a run of the program takes the list with the fields, and neither stops the other", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "events-")), newest = Math.floor((Date.now() - 8 * 3_600_000) / STEP) * STEP - STEP / 2, nasa = await standIn({ newest });
+  let status = 200;
+  const list = createServer((_, response) => response.writeHead(status).end(reply(storm, fire("A")))).listen(0, "127.0.0.1");
+  t.after(async () => { await nasa.close(); list.closeAllConnections(); list.close(); await rm(folder, { recursive: true, force: true }); });
+  await once(list, "listening");
+  async function program(name, ...args) {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("fetch.mjs", import.meta.url)), "--out", join(folder, name), ...args], { stdio: "ignore" }), [code] = await once(child, "close");
+    return { code, files: await readdir(join(folder, name, "data/v1")).catch(() => []) };
+  }
+  const common = ["--server", nasa.address, "--bucket", join(folder, "none"), "--new", "--cap", "1", "--pause", "0", "--events", `http://127.0.0.1:${list.address().port}/events?days=33`];
+  const whole = await program("whole", ...common);
+  assert.deepEqual([whole.code, whole.files.includes("events.json"), whole.files.includes("index.json")], [0, true, true]);
+  const again = await program("again", ...common.with(3, join(folder, "whole")));
+  assert.deepEqual([again.code, again.files.includes("events.json")], [0, false], "the list in the bucket is young");
+  status = 503;
+  const alone = await program("fields", ...common);
+  assert.deepEqual([alone.code, alone.files.includes("events.json"), alone.files.includes("index.json")], [0, false, true]);
+  status = 200;
+  nasa.fault = () => ({ status: 503 });
+  assert.deepEqual(await program("events", ...common), { code: 75, files: ["events.json"] });
+
+  // The first fill, without any network.
+  const app = join(folder, "app"), file = join(app, "events.json");
+  await mkdir(join(app, "fields"), { recursive: true });
+  await writeFile(join(app, "fields", `${nameOf(newest)}.f16`), Buffer.alloc(FIELD));
+  await writeFile(file, reply(storm));
+  const asked = nasa.asked.length, first = await program("first", "--from", app, "--events-from", file);
+  assert.deepEqual([first.code, first.files.sort(), nasa.asked.length], [0, ["events.json", "index.json", "salt"], asked]);
+  for (const wrong of [["--from", app, "--events", "http://127.0.0.1:1/x"], [...common.slice(0, 5), "--events-from", file], [...common.slice(0, 5), "--events", "file:///x"]]) assert.equal((await program("wrong", ...wrong)).code, 1);
+});
+
 const SOURCE = new URL("../../Sources/SeaSaltBackground/", import.meta.url);
 test("the rules are those of the app's source", { skip: !existsSync(new URL("MapClass.swift", SOURCE)) && "The app's source here is older than its symbols" }, async () => {
   const source = await readFile(new URL("Events.swift", SOURCE), "utf8");
   for (const line of ["static let largest = 4_000_000", "static let smallestFire = 5_000.0", "static let longestName = 60", "private static let age = 6 * 3_600.0", "reply.events.prefix(5_000)", "item.geometry.prefix(1_000)",
     '["hectare": 1, "acres": 0.404686]', '["severeStorms": NaturalEvent.Kind.storm, "wildfires": .fire]', "/[A-Za-z0-9_]{1,12}/", '("&#039;", "\'"), ("&#39;", "\'"), ("&quot;", "\\""), ("&amp;", "&")']) assert.ok(source.includes(line), line);
+  const address = /static let address = "([^"]+)"/.exec(source)[1];
+  assert.ok((await readFile(new URL("publish.sh", import.meta.url), "utf8")).includes(`--events "${address}"`), address);
   assert.deepEqual([LARGEST, SMALLEST_FIRE, LONGEST_NAME, AGE], [4_000_000, 5_000, 60, 6 * 3_600_000]);
 });

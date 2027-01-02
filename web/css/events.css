@@ -1,1 +1,12 @@
-/* Storms and wildfires. */
+/* Storms and wildfires: what the marks mean, who reported them, and when that was. */
+[data-slot=sources] .events { margin-bottom: 10px; }
+.events .key { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.events .mark { display: inline-flex; align-items: center; gap: 5px; }
+.events svg { display: block; flex: none; }
+.events.short .as-of { display: none; }
+/* In the tour all of it is one line under the tour's own. */
+[data-slot=tour] .events { display: flex; flex-wrap: wrap; align-items: center; column-gap: 18px; margin-top: 4px; }
+@media (max-width: 599.98px) {
+  [data-slot=sources] .events { margin-bottom: 4px; }
+  .as-of { display: none; }
+}
