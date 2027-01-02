@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - run: node --version
       - name: Test the page
-        run: node --test $(find web/js -name '*.test.mjs')
+        run: node --test $(find web/js web/cloudflare -name '*.test.mjs')
 
   # With the app's own core, built as in fields.yml.
   core:
@@ -53,7 +53,7 @@ jobs:
           em++ --version | grep -F " $EMSCRIPTEN"
           web/tools/build-core.sh
       - name: Test the page with the core
-        run: node --test $(find web/js -name '*.test.mjs')
+        run: node --test $(find web/js web/cloudflare -name '*.test.mjs')
       - name: Test the fetcher
         run: node --test $(find web/fetcher -name '*.test.mjs')
       - name: Put the site together
