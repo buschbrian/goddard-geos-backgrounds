@@ -17,6 +17,7 @@ const shows = (page, panel) => page.options.get("data-panels") && page.options.g
 const hasHome = (page) => !!page.homeSeries;
 const homeName = (page) => page.homeSeries?.name ?? "Home City";
 
+const COLUMN = 256;   // points: the width of the tour's column in a small window
 let page = null, own = null, latest = null, views = [], sheet = [], days = null, homeLine = null, now = null, wanted = NaN, wasPaused = null, wasTour = false, newest = null, colors = "";
 
 /** What the views are given. */
@@ -27,7 +28,7 @@ function read(moment) {
   return {
     name, theme, palette, look: LOOKS[theme], layer: colored(LOOKS[theme].isDay, palette, page.layers[name]), hasLights: chosen?.theme ? showsLights({ globe: "lights", ...chosen }) : true,
     days, home, line: home ? homeLine.line : days, count: page.index?.fields?.length, slots: page.clock.slots,
-    field: moment?.field, time: moment?.slot?.time, at: moment?.at, label: moment?.label,
+    field: moment?.field, time: moment?.slot?.time, at: moment?.at, label: moment?.label, isTour: page.isTour,
   };
 }
 function paint() {
@@ -82,6 +83,9 @@ function arrange() {
   let text = TEXT[page.options.get("text-size")];
   const scale = () => body.style.setProperty("--text", text);
   scale();
+  for (const element of own.panels) element.style.width = "";
+  body.classList.remove("small-tour");
+  page.column = 0;
 
   if (isNarrow) {
     for (const element of [...own.panels, $("tour-panel")]) element?.removeAttribute("style");
@@ -153,15 +157,36 @@ function arrange() {
     body.style.setProperty("--column", `${column / text}px`);
     if (isTour) {
       const around = Object.entries(boxes).map(([, box]) => (box.x + box.width / 2 < size.width / 2 && box !== boxes.timeline && box !== boxes.credit ? { ...box, width: Math.max(box.width, column) } : box)).map(({ x, y, width, height }) => ({ x: x - 12, y: y - 8, width: width + 24, height: height + 16 }));
-      const at = seat(size, [...around, ...taken], boxes.sources ?? boxes.credit), { style } = $("tour-panel");
+      const at = seat(size, [...around, ...taken]) ?? small(off, away, text), { style } = $("tour-panel");
       [style.left, style.bottom, style.width] = [at.x, size.height - at.bottom, at.width].map((length) => `${length}px`);
-      body.style.setProperty("--said", `${boxOf($("bar")).width}px`);
     }
   }
   update();
   own.legend.update(now, own.isFlat);
   uncover();
   if (sheet.join() !== before) page.refresh();
+}
+
+/** The tour where its panel has no room between the others: what it needs in one column at the left, and the globe in the rest. Gives the panel's place. */
+function small(off, away, text) {
+  const { slots, size } = page, head = $("head"), { body } = document, width = COLUMN * text;
+  body.classList.add("small-tour");
+  body.classList.remove("without-dataset");
+  body.style.setProperty("--column", `${COLUMN}px`);
+  for (const element of own.dataset) away(element, false);
+  away(own.details.element, true);
+  own.legend.update(now, (own.isFlat = true));
+  let top = 20;
+  for (const element of own.panels) {
+    const isShown = element === head || (element === slots.date && !off.includes("date")) || (element === slots.legend && !off.includes("legend"));
+    if (element !== head) away(element, !isShown);
+    if (!isShown) continue;
+    element.classList.remove("right", "bare");
+    Object.assign(element.style, { left: `${24 / text}px`, right: "auto", top: `${top / text}px`, width: `${COLUMN}px` });
+    top += element.getBoundingClientRect().height + 24;
+  }
+  page.column = 24 + width + 12;
+  return { x: 12, bottom: size.height - 12, width: width + 24 };
 }
 
 /** Panels under the menu go while it is there: its glass may be drawn with the globe, and then it cannot blur the page's words. */
@@ -224,7 +249,7 @@ const options = [
     ...LAID, id: `panel-${panel}`, order: 30 + i, kind: "switch", name, default: panel !== "details", enabled: (page) => page.options.get("data-panels"),
     isHidden: (page) => page.isNarrow && !["legend", "timeline"].includes(panel), words: panel === "sources" ? "Off leaves a short credit" : undefined,
   })),
-  { ...LAID, id: "chart-line", order: 50, kind: "one", name: "Chart Shows", values: (page) => [{ value: "global", name: "Global Mean" }, ...(hasHome(page) ? [{ value: "home", name: homeName(page) }] : [])], default: "global", isHidden: (page) => !hasHome(page), isPrivate: true },
+  { ...LAID, id: "chart-line", order: 50, kind: "one", name: "Chart Shows", values: (page) => [{ value: "global", name: "Global Mean" }, ...(hasHome(page) ? [{ value: "home", name: homeName(page) }] : [])], default: (page) => (hasHome(page) ? "home" : "global"), isHidden: (page) => !hasHome(page), isPrivate: true },
   ...Object.entries(ROWS).map(([row, name], i) => ({ ...LAID, id: `swap-${row}`, order: 60 + i, kind: "switch", heading: "Swap Left and Right", name, default: false, isHidden: (page) => page.isNarrow })),
   { ...LAID, id: "text-size", order: 70, kind: "one", name: "Text Size", values: [["small", "Small"], ["standard", "Standard"], ["large", "Large"]].map(([value, name]) => ({ value, name })), default: "standard" },
   { ...LAID, id: "globe-size", order: 80, kind: "one", name: "Globe Size", values: [["small", "Small"], ["medium", "Medium"], ["full", "Full"]].map(([value, name]) => ({ value, name })), default: "full" },

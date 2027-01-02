@@ -6,7 +6,7 @@ import { bytesOf, size } from "../playback/speed.js";
 import { PACE, Tour } from "../tour.js";
 import { CARD, before, card, controls, line, why } from "./words.js";
 
-const STAY = 5000, READING = 30_000;   // milliseconds for which the words and controls are there after the last touch, and while "Why here?" is open
+const STAY = 8000, READING = 30_000;   // milliseconds for which the words and controls are there after the last touch, and while "Why here?" is open
 let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null, isCardDue = false, isFromAddress = false;
 
 // The date in large and what stands under it are for Only the Date. Otherwise the page keeps its panels, and the tour has one of its own among them.
@@ -14,7 +14,7 @@ const WORDS = `<p id="tour-date"><span id="tour-day"></span><span id="tour-hours
 <p id="tour-place"></p>
 <p id="tour-line"><span id="tour-layer"></span> · A NASA model (GEOS-FP, NASA Goddard), not a measurement · Not made or endorsed by NASA</p>`;
 const PANEL = `<section id="tour-panel" class="glass" data-glass="panel" aria-label="Tour" hidden>
-<div id="tour-card" role="status"></div><div id="tour-at"></div><div id="tour-why" hidden></div>
+<div id="tour-card" role="status"></div><div id="tour-at"></div><div id="tour-why" hidden></div><p id="tour-credit"></p>
 <div id="tour-buttons"><button id="tour-next" type="button"></button><button id="tour-ask" type="button" aria-expanded="false" aria-controls="tour-why"></button></div></section>`;
 
 const put = (element, words) => { if (element.textContent !== words) element.textContent = words; };
@@ -25,9 +25,9 @@ function fill(element, tag, all) {
   all.forEach((words, i) => put(element.children[i], words));
 }
 
-/** On a phone the globe keeps between the words above and below it, as it does outside the tour. */
-function room({ disc: { radius, y }, size: { width, height }, isNarrow }) {
-  if (!isNarrow) return { radius, width, height };
+/** Beside the tour's column in a small window the place is in the middle of what the column leaves. On a phone the globe keeps between the words above and below it, as it does outside the tour. */
+function room({ disc: { radius, y }, size: { width, height }, isNarrow, column = 0 }) {
+  if (!isNarrow) return { radius, width: width - column, height, aside: column / 2 / width };
   const [top, bottom] = [document.getElementById("head").getBoundingClientRect().bottom, document.getElementById("foot").getBoundingClientRect().top];
   return { radius, width, height, most: Math.max((bottom - top) / 2, radius * 1.04), lift: 0.5 - y / height };
 }
@@ -64,8 +64,8 @@ function wake(page) {
 }
 function sleep(page) {
   clearTimeout(timer);
-  // Not while someone reads the menu.
-  if (isOn && page.menu.isOpen) return void (timer = setTimeout(sleep, STAY, page));
+  // Not while someone reads the menu, or the mouse rests on a button.
+  if (isOn && (page.menu.isOpen || (matchMedia("(hover: hover)").matches && document.querySelector("#tour-panel:hover, #bar:hover")))) return void (timer = setTimeout(sleep, STAY, page));
   isAwake = false;
   ask(page, false);
   document.body.classList.toggle("tour", isOn);
@@ -144,7 +144,7 @@ export default {
   mount(page) {
     page.slots.tour.insertAdjacentHTML("beforeend", WORDS);
     page.slots.sheet.insertAdjacentHTML("beforeend", PANEL);
-    const ids = { card: "card", day: "day", hours: "hours", place: "place", layer: "layer", panel: "panel", at: "at", why: "why", next: "next", ask: "ask" };
+    const ids = { card: "card", day: "day", hours: "hours", place: "place", layer: "layer", panel: "panel", at: "at", why: "why", next: "next", ask: "ask", credit: "credit" };
     parts = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, document.getElementById(`tour-${id}`)]));
     parts.next.onclick = () => { const now = way?.now; if (now) page.seek(page.clock.slots[now.nextDay].time); };
     parts.ask.onclick = () => { ask(page, !isAsking); wake(page); };
@@ -178,6 +178,7 @@ export default {
     put(parts.day, first);
     put(parts.hours, second);
     show(page);
+    put(parts.credit, ["GEOS-FP, NASA Goddard", "Not made or endorsed by NASA", page.events?.credit].filter(Boolean).join(" · "));
     say(page);
   },
   /** In the tour the first touch only brings the words back. */

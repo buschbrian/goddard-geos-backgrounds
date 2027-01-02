@@ -113,7 +113,7 @@ function aim(elapsed) {
   const stop = parts.first("view", page);
   if (stop && !camera.isFlying) camera.stand(stop, clock.longitude);
   else camera.advance(elapsed, clock.longitude, floor());
-  const { width, height, ratio } = page.size, { longitude, latitude, lift, opacity } = page.view(), { radius, x, y, distance, reach } = disc(camera.height, page.disc, width, height, lift);
+  const { width, height, ratio } = page.size, { longitude, latitude, lift, aside, opacity } = page.view(), { radius, x, y, distance, reach } = disc(camera.height, page.disc, width, height, lift, aside);
   canvas.style.opacity = opacity;
   document.body.classList.toggle("close", !camera.isWhole);
   const isHome = camera.isWhole && camera.latitude === camera.usual;

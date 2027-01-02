@@ -274,14 +274,13 @@ test("on any screen no panel is on the globe, on another or off the screen, none
   assert.deepEqual(low.boxes.timeline, { x: 24, y: 426, width: 246, height: 34 });
 });
 
-test("the tour's panel stands between the panels, or takes the credit's place alone", () => {
+test("the tour's panel stands between the panels, and says where it cannot", () => {
   for (const [width, height] of [[1440, 900], [1920, 1080], [2560, 1440]]) {
-    const { boxes } = place({ width, height }, disc(width, height), sizes("dust"), { taken: controls(width, height) }), at = seat({ width, height }, [...Object.values(boxes), ...controls(width, height)], boxes.sources);
+    const { boxes } = place({ width, height }, disc(width, height), sizes("dust"), { taken: controls(width, height) }), at = seat({ width, height }, [...Object.values(boxes), ...controls(width, height)]);
     assert.ok(at.width >= 360 && at.width <= 560, `${width}`);
     for (const box of [...Object.values(boxes), ...controls(width, height)]) assert.ok(at.x >= box.x + box.width || at.x + at.width <= box.x || box.y + box.height <= at.bottom - 190, `${width}: ${JSON.stringify([at, box])}`);
   }
-  const credit = { x: 24, y: 310, width: 490, height: 104 };
-  assert.deepEqual(seat({ width: 720, height: 480 }, [credit, { x: 282, y: 426, width: 414, height: 34 }], credit), { x: 12, bottom: 414, width: 514 });
+  assert.equal(seat({ width: 720, height: 480 }, [{ x: 24, y: 310, width: 490, height: 104 }, { x: 282, y: 426, width: 414, height: 34 }]), null);
 });
 
 test("what can be chosen: each panel, the sides, the sizes and the way back", () => {
@@ -296,6 +295,8 @@ test("what can be chosen: each panel, the sides, the sizes and the way back", ()
   assert.deepEqual([option("put-back").enabled(fake), panels.place(fake, { radius: 100, x: 1, y: 2 }).radius], [false, 100]);
   // The home's line is offered only where a part of the page has one, and the address never tells of it.
   assert.ok(option("chart-line").isHidden({}) && !option("chart-line").isHidden({ homeSeries: { name: "A", fields: [] } }) && option("chart-line").isPrivate);
+  // As in the app, the chart shows the home as soon as there is one.
+  assert.deepEqual([{}, { homeSeries: { name: "A", fields: [] } }].map((page) => option("chart-line").default(page)), ["global", "home"]);
 });
 
 test("the names of panels, rows and sizes are the app's", () => {

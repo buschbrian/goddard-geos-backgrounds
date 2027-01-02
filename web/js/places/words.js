@@ -25,7 +25,7 @@ export const nothing = (text, count) => (/\p{N}/u.test(text)
 /** now and better are views: the one that is on, and the one that shows the city. */
 export function confirm(city, isHome, now, better) {
   const advice = now === better ? "" : isHome ? `\nThe view changes to ${better.name}, so that it shows.` : `\nIt hardly shows in the view ${now.name}. ${better.name}, under Appearance, shows it.`;
-  return { title: "Add this city?", words: `${city.name ? `${[city.name, city.where].filter(Boolean).join(", ")}\n` : ""}${position(city)}${advice}`, label: "Name on the globe:" };
+  return { title: isHome ? "Make this your home city?" : "Add this city?", words: `${city.name ? `${[city.name, city.where].filter(Boolean).join(", ")}\n` : ""}${position(city)}${advice}`, label: "Name on the globe:" };
 }
 /** What goes on the globe: the name as it was typed, or the coordinates without one. */
 export const named = (typed, at) => [...typed.trim()].slice(0, 40).join("") || position(at);

@@ -19,7 +19,7 @@ test("the whole globe is drawn exactly where the page puts it", () => {
   const camera = new Camera(), clock = new Clock();
   clock.turned = 0.3;
   camera.advance(1 / 60, clock.longitude, 1);
-  assert.deepEqual(camera.view(clock.longitude), { longitude: clock.longitude, latitude: LATITUDE, height: WHOLE, lift: 0, opacity: 1 });
+  assert.deepEqual(camera.view(clock.longitude), { longitude: clock.longitude, latitude: LATITUDE, height: WHOLE, lift: 0, aside: 0, opacity: 1 });
   assert.equal(camera.turning, 1);
 });
 

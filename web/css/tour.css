@@ -13,10 +13,9 @@
 .tour #bar, .tour.only-date :is(#head, .panel), body:not(.tour) [data-slot=tour], .tour:not(.only-date, .said-below) [data-slot=tour] { opacity: 0; visibility: hidden !important; }
 .tour, .tour #globe { cursor: none; }
 .tour.only-date #tour-place { display: none; }
-/* Where the tour's panel lies over the credit, the same is said where the controls are after a touch. */
-body:not(.only-date) [data-slot=tour] { inset: auto var(--edge) 20px auto; max-width: min(420px, var(--said, 420px)); padding: 0; background: none; text-align: right; }
+/* On a phone the tour's panel lies over the credit, and the same is said where the controls are after a touch. */
 body:not(.only-date) :is(#tour-date, #tour-place, [data-slot=tour] .key) { display: none; }
-body:not(.only-date) [data-slot=tour] > * { width: auto; margin: 0; justify-content: flex-end; font-size: 11px; line-height: 15px; color: var(--dim); }
+body:not(.only-date) [data-slot=tour] > * { width: auto; margin: 0; justify-content: flex-start; font-size: 11px; line-height: 15px; color: var(--dim); }
 
 /* The tour's panel. js/panels/index.js gives it its one place, and it grows upward from there. Its buttons come after a touch. */
 #tour-panel { position: absolute; box-sizing: border-box; padding: 11px 16px; border-radius: 14px; max-height: calc(100% - 20px - var(--bar) - 10px - 20px); overflow: auto; animation: glass-in 0.16s ease-out; transform-origin: 50% 100%; }
@@ -24,6 +23,7 @@ body:not(.only-date) [data-slot=tour] > * { width: auto; margin: 0; justify-cont
 #tour-card p + p { margin-top: 5px; }
 #tour-card p:first-child { font-weight: 600; }
 #tour-panel p { text-wrap: pretty; }
+#tour-credit { display: none; margin-top: 6px; font-size: 11px; line-height: 15px; color: rgb(var(--light) / 0.82); }
 #tour-at p:first-child { font-weight: 600; }
 #tour-why { margin-top: 8px; }
 #tour-why p + p { margin-top: 6px; }
@@ -40,7 +40,16 @@ body:not(.only-date) [data-slot=tour] > * { width: auto; margin: 0; justify-cont
   #tour-place span { display: block; }
   #tour-place span::after { content: none !important; }
   #tour-panel { left: 8px; right: 8px; bottom: calc(14px + env(safe-area-inset-bottom) + var(--bar) + 4px); width: auto; max-height: 60%; padding: 8px 12px; line-height: 17px; border-radius: 18px; }
-  body:not(.only-date) [data-slot=tour] { inset: auto var(--edge) calc(10px + env(safe-area-inset-bottom)); max-width: none; text-align: left; }
-  body:not(.only-date) [data-slot=tour] > * { justify-content: flex-start; }
+  body:not(.only-date) [data-slot=tour] { inset: auto var(--edge) calc(10px + env(safe-area-inset-bottom)); padding: 0; background: none; }
 }
 @media (prefers-reduced-motion: reduce) { #tour-panel { animation: none; } }
+/* In a small window: one column of what the tour needs, and the globe beside it. */
+@media (min-width: 600px) {
+  .small-tour :is(h1, #head .on-wide:not(:last-of-type), #kind, .legend .note) { display: none !important; }
+  .small-tour .scale { font-size: 11px; }
+  .small-tour #tour-panel { padding: 8px 12px; }
+  .small-tour #tour-credit { display: block; }
+  .small-tour #tour-buttons { margin-top: 8px; }
+  /* Both are in Options too, and with them the controls would reach over the column. */
+  .small-tour #bar .picks { display: none; }
+}

@@ -31,7 +31,7 @@ button { font: inherit; }
 
 /* The menu. It comes in from the right edge and never reaches the date at the left. */
 #menu, .list { position: absolute; z-index: 2; display: flex; flex-direction: column; overflow: hidden; user-select: none; -webkit-user-select: none; }
-#menu { right: var(--edge); bottom: calc(20px + var(--bar) + 10px); width: min(300px, 100vw - 350px); max-height: calc(100% - 20px - var(--bar) - 10px - 20px); animation: glass-in 0.16s ease-out; transform-origin: 100% 100%; }
+#menu { right: var(--edge); bottom: calc(20px + var(--bar) + 10px); width: min(320px, 100vw - 350px); max-height: calc(100% - 20px - var(--bar) - 10px - 20px); animation: glass-in 0.16s ease-out; transform-origin: 100% 100%; }
 @keyframes glass-in { from { opacity: 0; transform: scale(0.96); } }
 .head { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 5px 5px 0; }
 .head h2 { flex: 1; margin: 0 0 0 11px; font-size: 13px; line-height: 18px; font-weight: 600; }
@@ -41,6 +41,7 @@ button { font: inherit; }
 .head .back::before { content: ""; position: absolute; left: 11px; top: 50%; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: translateY(-50%) rotate(45deg); }
 .head .shut { color: rgb(var(--light) / 0.85); }
 .body { flex: 1; min-height: 0; padding: 0 5px 5px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(var(--light) / 0.3) transparent; }
+.body.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 64px), transparent); mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }
 .list { min-width: 170px; padding: 5px; overflow: auto; }
 
 /* 14 points of corner, less the 5 around the rows. */

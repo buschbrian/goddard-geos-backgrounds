@@ -110,10 +110,13 @@ export function chartView({ seek, hold }) {
     dot.hidden = !marker;
     if (marker) Object.assign(dot.style, { left: `${(marker.x / WIDE) * 100}%`, top: `${marker.y}px` });
   });
-  const slideTo = onChange((_line, _start, _end, at) => {
+  const slideTo = onChange((_line, _start, _end, at, isTour) => {
     const all = timeline(now.days, { width: WIDE * 2, slots: now.slots, time: at }), share = (x) => `${(x / WIDE / 2) * 100}%`;
     put(first, all.first);
     put(last, all.last);
+    // The tour has days of its own, which nobody chose, so there the line only says how far along the 30 it is.
+    playing.hidden = isTour;
+    if (isTour && all.fill) all.fill = { x: 0, width: all.knob };
     knob.hidden = all.knob === null;
     for (const [one, box] of [[playing, all.playing], [fill, all.fill]]) Object.assign(one.style, { left: share(box?.x ?? 0), width: share(box?.width ?? 0) });
     if (all.knob !== null) knob.style.left = share(all.knob);
@@ -156,7 +159,7 @@ export function chartView({ seek, hold }) {
       now = next;
       const { line, days, slots, time, at, label, home } = next, start = slots[0]?.time, end = slots.at(-1)?.time;
       draw([line.id, next.name, home?.name, home?.words], start, end, time);
-      slideTo(days.id, start, end, slots.length ? Math.round((at - days.oldest) / STEP * 10) / 10 * STEP + days.oldest : NaN);
+      slideTo(days.id, start, end, slots.length ? Math.round((at - days.oldest) / STEP * 10) / 10 * STEP + days.oldest : NaN, !!next.isTour);
       if (slots.length) say(days.id, time, label);
     },
   };

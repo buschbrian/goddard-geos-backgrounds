@@ -364,5 +364,6 @@ test("the words are the app's", () => {
   assert.equal(confirm(MILLCREEK, true, south, north).words, "Millcreek\n40.69° N, 111.88° W\nThe view changes to From the North, so that it shows.");
   assert.equal(confirm(place("", 40.69, -111.88), false, south, north).words, "40.69° N, 111.88° W\nIt hardly shows in the view From the South. From the North, under Appearance, shows it.");
   assert.ok(!confirm(MILLCREEK, true, north, north).words.includes("view"));
+  assert.deepEqual([true, false].map((isHome) => confirm(MILLCREEK, isHome, north, north).title), ["Make this your home city?", "Add this city?"]);
   assert.deepEqual([named("  ", MILLCREEK), named("x".repeat(50), MILLCREEK).length], ["40.69° N, 111.88° W", 40]);
 });

@@ -66,7 +66,7 @@ The globe stops turning while someone steers it. Two seconds after the last touc
 - Country borders. With them off, a closer view still has its coast lines.
 - Storms and wildfires, where they can explain something in the field: storms over sea salt, water vapor and rain, fires over carbon aerosols, and both over all aerosols. The Events subject always has them on.
 - Day and Night: Off, At the Time Shown, or Now.
-- Your own cities and a home, by a name, by latitude and longitude, or with the browser's own location. The home's value stands under its name, and its 30-day line in the menu and, if chosen under Chart Shows, in the chart.
+- Your own cities and a home, by a name, by latitude and longitude, or with the browser's own location. The home's value stands under its name, and its 30-day line in the menu and in the chart, unless Chart Shows says the global mean.
 - Fly Home, or Fly Here to any of your cities. The globe goes there in 4 seconds, stays 20 and comes back. Back to the Globe, Escape, or choosing the same city again brings it back early. A drag ends the visit where it is.
 
 **Panels and Sizes.** Around the globe stand the dataset, the date, the color scale, the three global numbers, the 30-day chart over its timeline, How It Is Made and the sources. Dataset Details is off until it is turned on. Each can be turned on or off, and left and right swapped. There are three sizes of text and of the globe, and Put Everything Back. The globe never moves for a panel: one that has no room beside it is in the menu instead, and so are all but the color scale and the timeline on a phone. Press or drag on the chart or the timeline, or use the arrow keys, Page Up, Page Down, Home and End on its knob, to go to a time. A day outside the days that are playing first brings in 10 or 30.
@@ -122,11 +122,11 @@ It stops where one step of the model's grid, 0.25° from row to row, is 8 points
 
 ## The tour
 
-The tour goes to where the layer is strongest, for a page left running as a background. The controls go, and every panel keeps the place it has outside the tour. One more panel, at the foot between the others, has the day of the loop, the place, and why it is there. A card there says at the start what the tour does, once the first place is on screen. Where there is no room between the others, as on a phone or a low window, it takes the place of the sources, and a short credit stands where the controls were. Only the Date leaves the globe, the date in large and that credit. City names and events follow their own switches.
+The tour goes to where the layer is strongest, for a page left running as a background. The controls go, and every panel keeps the place it has outside the tour. One more panel, at the foot between the others, has the day of the loop, the place, and why it is there. A card there says at the start what the tour does, once the first place is on screen. In a small window, where there is no room between the others, the layer, the date, the color scale and this panel stand in one column at the left, with a short credit, and the globe beside them. The layer and the days are then chosen under Options. On a phone it takes the place of the sources, and the credit stands where the controls were. Only the Date leaves the globe, the date in large and that credit. City names and events follow their own switches.
 
 The reason names the fields that chose the place, because they are four fields and not the whole day. A city is named if it is within 1,000 km, from the page's public list and never a home.
 
-A key, a click, a touch or a move of the mouse brings the controls back for five seconds, and the tour's panel then has Next day and "Why here?", which gives the averages. Steering the globe ends the tour.
+A key, a click, a touch or a move of the mouse brings the controls back for eight seconds, and longer under a resting mouse, and the tour's panel then has Next day and "Why here?", which gives the averages. Steering the globe ends the tour.
 
 Its rule: **each day, in UTC, the tour goes to the place whose average over the 1,500 km around it, in the day's first four fields, is greatest, and it stays where it is while the average there is at least nine tenths of that.**
 
@@ -181,7 +181,7 @@ Time runs at 3 seconds a field, a third of the usual speed, because closer in ev
 
 ### What `page` offers
 
-- **To read:** `options`, `clock`, `camera`, `reel`, `core`, `globe`, `layers`, `names` (the layers that are there), `layer`, `index` (the layer's list: all 30 days, whatever is playing), `slots`, `size` and `disc` (the page and the whole globe, in points), `sight`, `moment`, `look`, `colors`, `pace`, `isTour`, `isHome` (the whole globe is shown), `isNarrow` (a phone), `status`, `asked` (the address's words), `glass.regions()`.
+- **To read:** `options`, `clock`, `camera`, `reel`, `core`, `globe`, `layers`, `names` (the layers that are there), `layer`, `index` (the layer's list: all 30 days, whatever is playing), `slots`, `size` and `disc` (the page and the whole globe, in points), `sight`, `moment`, `look`, `colors`, `pace`, `isTour`, `isHome` (the whole globe is shown), `isNarrow` (a phone), `column` (points at the left that the tour's column takes in a small window, or 0), `status`, `asked` (the address's words), `glass.regions()`.
 - **To do:** `choose(layer)`, `reload()` (reads the list again, keeps the time), `seek(time)`, `pause(isPaused)`, `fly(view or function, seconds)`, `seeWhole()`, `whole()` (as the button: ends the tour too), `setLook(look)`, `say(words)`, `refresh()` (the menu and controls), `link()`.
 - **Data:** `address("events.json")` gives a file's address. `await values([cellOf(latitude, longitude), …])` gives `{ time, values }` of the field nearest in time, or null while it is not here. `cellOf` is in `js/cells.js`. A file that is missing must leave the page working.
 

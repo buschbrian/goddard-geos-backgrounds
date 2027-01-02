@@ -71,5 +71,7 @@ p:empty, [data-slot]:empty { display: none; }
   #bar { left: var(--edge); right: var(--edge); bottom: calc(14px + env(safe-area-inset-bottom)); }
   h1 { font-size: 12px; }
 }
+/* As tall with events as without, so that the timeline over it is clear of the tour's buttons. */
+@media (max-width: 599.98px) and (min-height: 700px) { [data-slot=sources] { min-height: 76px; } }
 /* So low that the words alone nearly fill it. */
 @media (max-width: 599.98px) and (max-height: 479.98px) { [data-slot=legend]:empty { display: none; } }

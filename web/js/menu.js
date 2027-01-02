@@ -86,6 +86,8 @@ export class Menu {
     this.shut = make("button", "shut", "Done");
     for (const button of [this.back, this.shut]) button.type = "button";
     this.body = make("div", "body");
+    for (const name of ["scroll", "click"]) this.body.addEventListener(name, () => this.#cue());
+    addEventListener("resize", () => this.#cue());
     head.append(this.back, this.title, this.shut);
     element.append(head, this.body);
     this.back.setAttribute("aria-label", "Back to all options");
@@ -171,7 +173,10 @@ export class Menu {
         if (row.type === "radio" || row.type === "switch") attribute(element, "aria-checked", !!row.isChecked);
       }
     }
+    this.#cue();
   }
+  /** The last rows fade while there are more below them. */
+  #cue() { this.body.classList.toggle("more", this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight > 4); }
   #build(rows, keys) {
     const held = [...this.#rows].find(([, element]) => element === document.activeElement)?.[0];
     this.#keys = keys;

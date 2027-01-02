@@ -24,10 +24,10 @@ export const lowest = (radius, width, tall) =>
   Math.min(heightFor(CELL, POINTS_PER_CELL, radius), heightOf(0.52 * Math.hypot(width, tall), radius));
 
 /** The disc as it is drawn from a height: its radius and its middle, which goes from beside the words to the middle of the screen,
- *  or above it by a share of the screen's height. */
-export function disc(height, { radius, x, y }, width, tall, lift = 0) {
+ *  or above it by a share of the screen's height, and to the right of it by one of its width. */
+export function disc(height, { radius, x, y }, width, tall, lift = 0, aside = 0) {
   const distance = height + 1, reach = Math.sqrt(distance * distance - 1), share = ease(Math.log2(WHOLE / height));
-  return { distance, reach, radius: radius * (REACH / reach), x: x + share * (width / 2 - x), y: y + share * (tall * (0.5 - lift) - y) };
+  return { distance, reach, radius: radius * (REACH / reach), x: x + share * (width * (0.5 + aside) - x), y: y + share * (tall * (0.5 - lift) - y) };
 }
 
 /** Degrees between two views as the globe turns, the short way round. */
@@ -41,7 +41,7 @@ export function between(a, b, t, isCut = false) {
   const height = Math.exp(Math.log(a.height) * (1 - e) + Math.log(b.height) * e + rise * Math.sin(Math.PI * e) ** 2);
   return {
     longitude: a.longitude + e * around(b.longitude - a.longitude), latitude: a.latitude + e * (b.latitude - a.latitude),
-    height: t <= 0 ? a.height : t >= 1 ? b.height : Math.min(height, WHOLE), lift: (a.lift ?? 0) + e * ((b.lift ?? 0) - (a.lift ?? 0)), opacity: 1,
+    height: t <= 0 ? a.height : t >= 1 ? b.height : Math.min(height, WHOLE), lift: (a.lift ?? 0) + e * ((b.lift ?? 0) - (a.lift ?? 0)), aside: (a.aside ?? 0) + e * ((b.aside ?? 0) - (a.aside ?? 0)), opacity: 1,
   };
 }
 
@@ -59,6 +59,7 @@ export class Camera {
   usual = LATITUDE;    // that of the whole globe as the page shows it
   height = WHOLE;
   lift = 0;
+  aside = 0;
   opacity = 1;
   isCalm = false;      // for Reduce Motion: nothing glides
   isHeld = false;      // a finger or a button is down
@@ -71,10 +72,10 @@ export class Camera {
   get isMoving() { return !!(this.#goal || this.#flight); }
   /** How much of its usual turning the globe does. Closer in it is slower, and so crosses the screen as fast as the whole globe does. */
   get turning() { return this.isHeld || this.isMoving ? 0 : ease((this.#rested - REST) / GATHER) * (this.height / WHOLE); }
-  view(turned) { return { longitude: turned + this.east, latitude: this.latitude, height: this.height, lift: this.lift, opacity: this.opacity }; }
+  view(turned) { return { longitude: turned + this.east, latitude: this.latitude, height: this.height, lift: this.lift, aside: this.aside, opacity: this.opacity }; }
   /** Stands at a view, with the globe turned this far by itself. */
   stand(view, turned) {
-    Object.assign(this, { east: around(view.longitude - turned), latitude: view.latitude, height: view.height, lift: view.lift ?? 0, opacity: view.opacity });
+    Object.assign(this, { east: around(view.longitude - turned), latitude: view.latitude, height: view.height, lift: view.lift ?? 0, aside: view.aside ?? 0, opacity: view.opacity });
   }
 
   /** Turns by degrees, and comes closer by a factor. At once for what is dragged. */
