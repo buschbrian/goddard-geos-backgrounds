@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goddard GEOS Backgrounds</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #000; }
+  body { position: relative; overflow: hidden; color: rgb(230 242 255 / 0.9); font: 13px/18px Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  header, footer { position: absolute; inset-inline: 24px; }
+  header { top: 20px; right: auto; pointer-events: none; }
+  footer { bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: end; }
+  h1 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 600; }
+  p { margin: 0; }
+  /* As large as its words ever are, so that the globe keeps its place beside them. */
+  header .clear { width: 280px; min-height: 104px; }
+  #date { white-space: pre-wrap; }
+  p:empty { display: none; }
+  #controls { display: flex; gap: 8px; }
+  select, button { font: inherit; padding: 6px 10px; }
+  button { min-width: 64px; }
+</style>
+</head>
+<body>
+<canvas id="globe" role="img" aria-label="A dark globe with city lights. The layer named on this page is drawn over it in color."></canvas>
+<header>
+  <div class="clear">
+  <div id="words" hidden>
+    <h1 id="name"></h1>
+    <p id="unit"></p>
+    <p id="date"></p>
+    <p id="kind"></p>
+  </div>
+  <p id="status" role="status" hidden></p>
+  </div>
+</header>
+<footer>
+  <div class="clear">
+    <p>A NASA model, not a measurement</p>
+    <p>Model: GEOS-FP, NASA Goddard · Lights: NASA Black Marble · Map: Natural Earth</p>
+    <p>This page is not made or endorsed by NASA.</p>
+  </div>
+  <div id="controls" class="clear" hidden>
+    <select id="layer" aria-label="Layer"></select>
+    <button id="pause" type="button">Pause</button>
+  </div>
+</footer>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
