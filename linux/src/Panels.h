@@ -91,6 +91,7 @@ private:
     bool hasMarker[2] = {};
     std::optional<FieldWindow> window;
     QRectF timeline, chartArea;
+    bool isNoted = false;
     struct Written;
     std::shared_ptr<const Written> written;
     struct Numbers;

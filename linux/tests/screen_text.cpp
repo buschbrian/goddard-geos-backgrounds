@@ -374,6 +374,40 @@ private slots:
         QVERIFY(exactly(all, "Forecast, experimental") && says(all, "GEOS-FP: NASA Goddard · "));
     }
 
+    /// Whatever is hidden or still loading, and however small the screen.
+    void aForecastIsAlwaysCalledExperimental() {
+        QTemporaryDir folder;
+        QStringList failures;
+        Engine whole(stores(Show::Salt, folder.filePath("whole"), 0, FieldWindow::count, true), Show::Salt, true);
+        Engine part(stores(Show::Salt, folder.filePath("part"), 204, FieldWindow::count, true), Show::Salt, true);
+        bool hadSmall = false;
+        for (Engine *engine : {&whole, &part}) {
+            for (const QSizeF &size : {screens[0], screens[3], QSizeF(1080, 1920), QSizeF(900, 1440), QSizeF(1024, 640), QSizeF(640, 480)}) {
+                for (const std::set<Panel> &hidden : {std::set<Panel>{}, {Panel::Timeline}, {Panel::Date}, {Panel::Legend}, {Panel::Timeline, Panel::Date}, {Panel::Timeline, Panel::Legend}, {Panel::Timeline, Panel::Date, Panel::Method, Panel::Legend}}) {
+                    for (const bool showsPanels : {true, false}) {
+                        for (const Screen &screen : layouts(size, {hidden, {}})) {
+                            engine->seek(0.95);
+                            ScreenState s = state(*engine, screen);
+                            QVERIFY(s.moment.run && s.moment.loaded.has_value() == (engine == &part));
+                            s.showsPanels = showsPanels;
+                            hadSmall |= !screen.layout.statistics;
+                            Panels panels;
+                            update(panels, s);
+                            const auto all = seen(panels);
+                            const QString what = QStringLiteral("%1 %2, %3 hidden, panels %4").arg(engine == &part ? "part" : "whole", screen.name).arg(hidden.size()).arg(showsPanels);
+                            const auto any = [&](const char *word) { return std::any_of(all.begin(), all.end(), [&](const Seen &t) { return t.text.contains(word); }); };
+                            if (!any("xperimental") || !any("Forecast")) failures << what;
+                            // The narrowest had no room for all of it before either.
+                            if (size.width() > 640) for (const QString &p : problems(all, screen)) failures << what + ": " + p;
+                        }
+                    }
+                }
+            }
+        }
+        QVERIFY(hadSmall);
+        QVERIFY2(failures.isEmpty(), qPrintable(QString::number(failures.size()) + "\n" + failures.mid(0, 30).join("\n")));
+    }
+
     /// Also once the first fields are on screen and more are on their way.
     void aFirstLoadSaysHowFarItIsWithoutTheTimeline() {
         QTemporaryDir folder;
@@ -475,6 +509,9 @@ private slots:
                     if (says(all, words) != (other != gone)) failures << show::raw(show) + " without " + panel::raw(gone) + ": " + words;
                 // The word is there whenever the date panel does not say it.
                 if (exactly(all, "Forecast, experimental") != (gone == Panel::Date)) failures << show::raw(show) + " without " + panel::raw(gone) + ": the word";
+                // Without the note at the timeline, it is said beside the date.
+                if (std::any_of(all.begin(), all.end(), [](const Seen &t) { return t.text.endsWith(" UTC, experimental"); }) != (gone == Panel::Timeline))
+                    failures << show::raw(show) + " without " + panel::raw(gone) + ": experimental beside the date";
             }
             // Without room beside the globe the mean and the share stand with the maximum, and each still goes with its own panel.
             const std::vector<std::pair<Panel, QString>> rows_{{Panel::Date, "Maximum"}, {Panel::Date, "Where"}, {Panel::Numbers, "Global mean"},

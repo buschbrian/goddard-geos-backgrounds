@@ -213,7 +213,7 @@ Reply App::run(const QStringList &words) {
         return {};
     };
     const auto choose = [&](Show show) {
-        return done([&] { settings.show = show; engine.setShow(show); updater.checkNow(); });
+        return done([&] { settings.show = show; engine.setShow(show); updater.choiceChanged(); });
     };
 
     // A word too many may be a mistake in what matters, so nothing is done.
@@ -473,7 +473,7 @@ QString App::words() {
     if (const auto summary = Freshness::summary(fresh)) lines << summary->title + ". " + summary->times;
     if (engine.includesForecast() && window) {
         const auto layers = engine.layers();
-        lines << "Forecast: " + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()
+        lines << (window->run ? "Forecast, experimental: " : "Forecast: ") + (!std::ranges::all_of(layers, species::hasForecast) ? "none for " + species::name(layers.front()).toLower()
             : window->run ? plain("to " + window->last().label() + ", run started " + window->run->label())
             : engine.nextRun() ? QString("starts when the loop restarts") : engine.forecastStatus.value_or("No forecast to show yet"));
     }

@@ -1,14 +1,17 @@
 #include "NASAFeed.h"
 #include "FieldStore.h"
 #include <QHttp1Configuration>
+#include <QLocale>
 #include <QNetworkAccessManager>
 #include <QNetworkInformation>
 #include <QNetworkReply>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTimeZone>
 #include <QTimer>
 #include <QtEndian>
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -52,11 +55,11 @@ Task<Catalog> NASAFeed::catalog(Species species) const {
         for (const QString &part : species::variable(species).split(u',')) if (!page.contains(u' ' + part + u" {"_s)) return false;
         return true;
     };
-    const QString page = QString::fromUtf8(co_await get(base(species) + u".das"_s, 25));
+    const QString page = QString::fromUtf8(co_await ask(base(species) + u".das"_s, 25, longestPage));
     Catalog catalog = Catalog::read(page, species::timeOffset(species));
     if (has(page)) co_return catalog;
     // On December 31, 2026 brown carbon came to the analysis series and went again the same day.
-    const QString other = QString::fromUtf8(co_await get(combined(species) + u".das"_s, 25));
+    const QString other = QString::fromUtf8(co_await ask(combined(species) + u".das"_s, 25, longestPage));
     if (!has(other)) throw FeedError(FeedError::BadReply, u"NASA's server does not have every part of "_s + species::name(species));
     catalog.combined = Catalog::read(other, species::timeOffset(species)).first;
     co_return catalog;
@@ -66,14 +69,20 @@ Task<std::optional<std::pair<ForecastRun, Catalog>>> NASAFeed::run(Species speci
     for (int daysAgo = 0; daysAgo <= 3; ++daysAgo) {
         // The latest run that can still meet the analysis starts up to two fields after it. The computer's clock has no part in this.
         const ForecastRun run = ForecastRun::dayOf(newest.advanced(2 - 8 * daysAgo));
-        const QString page = QString::fromUtf8(co_await get(address(run, species) + u".das"_s, 25));
+        QString page;
+        // NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog.
+        try { page = QString::fromUtf8(co_await ask(address(run, species) + u".das"_s, 25, longestPage)); } catch (const FeedError &e) { if (e.kind != FeedError::Missing) throw; }
         std::optional<Catalog> catalog;
-        // A run that is not there answers with an error page, which is not a catalog.
         try { catalog = Catalog::read(page); } catch (const FeedError &) {}
         if (catalog && catalog->covers(run, newest)) co_return std::pair(run, *catalog);
     }
     co_return std::nullopt;
 }
+
+/// One part of a whole field in a reply: its length twice, its values, and its time, latitudes and longitudes in the same form.
+static constexpr qsizetype wholePart = 8 + qsizetype(SALT_CELLS) * 4 + 16 + 16 + (SALT_ROWS + SALT_COLUMNS) * 8;
+/// More than the words before the values, or than one row.
+static constexpr qint64 spare = 100'000;
 
 /// The equator.
 static constexpr int equator = 360;
@@ -86,9 +95,8 @@ static QByteArray values(const QString &variable, const QByteArray &reply, int r
     qsizetype place = 0;
     for (auto all = part.globalMatch(QString::fromUtf8(reply.first(start))); all.hasNext(); ++place) {
         if (all.next().captured(1) != variable) continue;
-        // Each part is its length twice, its values, and its time, latitudes and longitudes in the same form.
-        constexpr qsizetype whole = 8 + qsizetype(SALT_CELLS) * 4 + 16 + 16 + (SALT_ROWS + SALT_COLUMNS) * 8, size = SALT_COLUMNS * 4;
-        const qsizetype at = start + place * whole + 8 + row * size;
+        constexpr qsizetype size = SALT_COLUMNS * 4;
+        const qsizetype at = start + place * wholePart + 8 + row * size;
         return at + size <= reply.size() ? reply.sliced(at, size) : QByteArray();
     }
     return {};
@@ -113,18 +121,71 @@ static QByteArray oneRow(const QString &variable, const ModelStep &step, const Q
 /// The server wants its brackets percent-encoded.
 static QString encoded(const QString &query) { return QString::fromLatin1(QUrl::toPercentEncoding(query, ",:")); }
 
+void Pace::failed(double asked) {
+    ++failures;
+    const double at = now();
+    // What was under way when the wait began is part of the same trouble.
+    if (at >= until && (asked > 0 || failures >= patience)) until = at + std::min(shortest * (1 << std::min(rests++, 4)), longest);
+    until = std::max(until, at + std::min(asked, longestAsked));
+}
+
+Task<QByteArray> NASAFeed::ask(QString address, int timeout, qint64 largest) const {
+    const auto pace = this->pace;
+    while (!pace->isResting() && pace->running >= atOnce) {
+        Gate turn;
+        pace->waiting.push_back(turn);
+        co_await turn;
+    }
+    if (pace->isResting()) throw NetworkError(NetworkError::NoAnswer, u"Waiting before the server is asked again"_s);
+    ++pace->running;
+    // Also when nobody waits for the reply any more.
+    const auto after = qScopeGuard([pace] {
+        --pace->running;
+        for (const Gate &turn : std::exchange(pace->waiting, {})) turn.open();
+    });
+    std::exception_ptr error;
+    try { co_return co_await get(address, timeout, largest); } catch (const BusyError &e) {
+        // At once, and for as long as it asks.
+        pace->failed(std::max(e.wait, 1.0));
+        error = std::current_exception();
+    } catch (const FeedError &e) {
+        // A run that is not there yet is no failure.
+        if (e.kind != FeedError::Missing || address.contains(u".dods?")) pace->failed();
+        error = std::current_exception();
+    } catch (const NetworkError &e) {
+        // Without a network the server was not asked.
+        if (e.kind == NetworkError::NoAnswer) pace->failed();
+        error = std::current_exception();
+    }
+    std::rethrow_exception(error);
+}
+
 Task<QByteArray> NASAFeed::field(ModelStep step, Species species, Catalog catalog, std::optional<QString> address) const {
     const QString query = NASAFeed::query(step, species, catalog, address);
+    const qint64 largest = qint64(species::variable(species).count(u',') + 1) * wholePart + spare;
+    const auto checked = [=, pace = pace](QByteArray reply) -> Task<QByteArray> {
+        std::exception_ptr error;
+        try {
+            const QByteArray field = co_await inBackground([=] { return decode(reply, species, step); });
+            pace->arrived();
+            co_return field;
+        } catch (const FeedError &e) {
+            // A server in trouble may send an error page as if all were well.
+            if (e.kind == FeedError::BadField) pace->arrived(); else pace->failed();
+            error = std::current_exception();
+        }
+        std::rethrow_exception(error);
+    };
     if (address || !catalog.combined) {
-        const QByteArray reply = co_await get(query, 90);
-        co_return co_await inBackground([=] { return decode(reply, species, step); });
+        const QByteArray reply = co_await ask(query, 90, largest);
+        co_return co_await checked(reply);
     }
     // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.
     const QString variable = species::variable(species).section(u',', 0, 0);
     const QString row = u"%1[%2:%2][%3:%3][0:%4]"_s.arg(variable).arg(catalog.first.distance(step)).arg(equator).arg(SALT_COLUMNS - 1);
-    Task<QByteArray> strip = get(base(species) + u".dods?"_s + encoded(row), 90);
-    const QByteArray reply = co_await get(query, 90);
-    const QByteArray field = co_await inBackground([=] { return decode(reply, species, step); });
+    Task<QByteArray> strip = ask(base(species) + u".dods?"_s + encoded(row), 90, spare);
+    const QByteArray reply = co_await ask(query, 90, largest);
+    const QByteArray field = co_await checked(reply);
     const QByteArray analysis = co_await strip;
     const QByteArray mine = values(variable, reply, equator), theirs = oneRow(variable, step, analysis);
     if (mine.isEmpty() || mine != theirs) throw FeedError(FeedError::BadReply, step.label() + u" is not the analysis yet in NASA's combined series"_s);
@@ -166,6 +227,15 @@ static NetworkError::Kind kind(QNetworkReply::NetworkError error) {
     }
 }
 
+double NASAFeed::retryAfter(const QByteArray &header, const QDateTime &now) {
+    bool isNumber = false;
+    const double seconds = header.trimmed().toDouble(&isNumber);
+    if (isNumber) return std::isfinite(seconds) ? std::max(seconds, 0.0) : 0;
+    QDateTime date = QLocale::c().toDateTime(QString::fromLatin1(header.trimmed()), u"ddd, dd MMM yyyy HH:mm:ss 'GMT'"_s);
+    date.setTimeZone(QTimeZone::UTC);
+    return date.isValid() ? std::max(double(now.secsTo(date)), 0.0) : 0;
+}
+
 Task<QByteArray> NASAFeed::fetch(QString address, int timeout, qint64 largest) {
     [[maybe_unused]] static const bool isKnown = QNetworkInformation::loadDefaultBackend();
     // The first run is 450 MB or more for each layer, so stay off metered networks, where the system knows of them.
@@ -186,26 +256,32 @@ Task<QByteArray> NASAFeed::fetch(QString address, int timeout, qint64 largest) {
     struct Later { void operator()(QNetworkReply *r) const { r->disconnect(); r->abort(); r->deleteLater(); } };
     const std::unique_ptr<QNetworkReply, Later> reply(manager->get(request));
     bool isTooLong = false;
+    QByteArray body;
+    // The server may give no length, so it is read and counted as it arrives.
+    const auto take = [&, r = reply.get()] {
+        if (!isTooLong) body += r->read(std::min(r->bytesAvailable(), largest + 1 - body.size()));
+        isTooLong = body.size() > largest;
+    };
+    QObject::connect(reply.get(), &QIODevice::readyRead, reply.get(), [&, r = reply.get()] {
+        take();
+        if (isTooLong) r->abort();
+    });
     QObject::connect(reply.get(), &QNetworkReply::finished, reply.get(), [done] { done.open(); });
-    if (largest > 0) {
-        // The server may give no length, so stop as it arrives.
-        QObject::connect(reply.get(), &QNetworkReply::downloadProgress, reply.get(), [&, r = reply.get()](qint64 received, qint64) {
-            if (received > largest) { isTooLong = true; r->abort(); }
-        });
-    }
     QTimer limit;
     limit.setSingleShot(true);
     QObject::connect(&limit, &QTimer::timeout, reply.get(), &QNetworkReply::abort);
     limit.start(longestReply * 1000);
     co_await done;
 
-    if (isTooLong) throw FeedError(FeedError::BadReply, u"The reply is too long"_s);
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    // NASA answers for a run that is not there with an error page, as 200 or 404. Neither passes for a catalog or a field.
-    if (status == 404) co_return reply->readAll();
+    if (status == 404) throw FeedError(FeedError::Missing, u"The server does not have it"_s);
+    if (status == 429 || status == 503) throw BusyError(retryAfter(reply->rawHeader("Retry-After"), QDateTime::currentDateTimeUtc()));
     if (status != 0 && status != 200) throw FeedError(FeedError::BadReply, u"The server returned an error"_s);
+    if (isTooLong) throw FeedError(FeedError::BadReply, u"The reply is too long"_s);
     if (reply->error() != QNetworkReply::NoError) throw NetworkError(kind(reply->error()), reply->errorString());
-    co_return reply->readAll();
+    take();
+    if (isTooLong) throw FeedError(FeedError::BadReply, u"The reply is too long"_s);
+    co_return body;
 }
 
 double secondsSinceStart() {

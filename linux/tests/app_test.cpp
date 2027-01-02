@@ -1,6 +1,7 @@
 // The program's own parts: settings, commands, the socket, what the desktop tells, and the words about downloads.
 #include "App.h"
 #include "FieldStore.h"
+#include <QCryptographicHash>
 #include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -524,17 +525,63 @@ private slots:
         const ModelStep step = *ModelStep::at(QDateTime::fromString("2026-12-30T13:30:00Z", Qt::ISODate));
         // One older than any kept, and what a save left behind.
         for (const int i : {-400, -1, 0}) store.save(QByteArray(FieldStore::fileSize, 0), step.advanced(i));
-        QFile old(folder + "/20261215_1330.f16.V2XuRo");
+        QFile old(folder + "/20261215_1330.f16.sb-V2XuRo");
         QVERIFY(old.open(QFile::WriteOnly) && old.write("old") == 3 && old.flush() && old.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFile::FileModificationTime));
         old.close();
-        const auto list = [&] { return QDir(folder).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot); };
+        const auto list = [&] {
+            QStringList all;
+            for (const QFileInfo &one : QDir(folder).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+                QFile file(one.filePath());
+                QCryptographicHash sum(QCryptographicHash::Sha256);
+                all << one.fileName() + (file.open(QFile::ReadOnly) && sum.addData(&file) ? " " + sum.result().toHex() : QString());
+            }
+            return all;
+        };
         const QStringList before = list();
-        started({"--snapshot", home.filePath("still.png"), "64x64@1", "0.5", folder}, QProcessEnvironment::systemEnvironment());
+        const QString picture = home.filePath("changes-nothing.png");
+        QVERIFY(!QFile::exists(picture));
+        // The last moment, which is the field that is here.
+        const auto [code, said] = started({"--snapshot", picture, "64x64@1", "1", folder}, QProcessEnvironment::systemEnvironment());
+        QVERIFY2(code == 0, qPrintable(said));
+        QCOMPARE(QImage(picture, "PNG").size(), QSize(64, 64));
         QCOMPARE(list(), before);
         QCOMPARE(before.size(), 4);
         // The app clears its own folder.
         FieldStore(Species::Salt, folder);
         QVERIFY(!QFile::exists(old.fileName()));
+    }
+
+    /// Its fields would be shown as analyses, without a word that they are a forecast.
+    void aStillRefusesAForecastRunAsTheAnalysis() {
+        const QString folder = home.filePath("runs"), run = folder + "/forecast/20261231_00", picture = home.filePath("run.png");
+        QVERIFY(QDir().mkpath(run) && QFile::link(run, home.filePath("linked")));
+        for (const QString &one : {run, run + "/", run + "/.", home.filePath("linked")}) {
+            const auto [code, said] = started({"--snapshot", picture, "64x64@1", "0.95", one}, QProcessEnvironment::systemEnvironment());
+            QVERIFY2(code == 1 && said.contains("is a forecast run") && !QFile::exists(picture), qPrintable(one + ": " + said));
+        }
+    }
+
+    void theStatusCallsAForecastExperimental() {
+        fill(Species::Salt, FieldWindow::count);
+        const QString runs = FieldStore::defaultFolder(Species::Salt) + "/forecast/" + ForecastRun::dayOf(newest.advanced(1)).name();
+        QVERIFY(QDir().mkpath(runs));
+        for (int i = 1; i <= FieldWindow::forecastCount; ++i) {
+            QFile file(runs + "/" + newest.advanced(i).fileName());
+            QVERIFY(file.open(QFile::WriteOnly) && file.resize(FieldStore::fileSize));
+        }
+        {
+            Settings s;
+            s.show = Show::Salt;
+            s.includeForecast = true;
+            QVERIFY(s.save());
+        }
+        {
+            App app;
+            const QString words = app.run({"status"}).text;
+            QVERIFY2(words.contains("\nForecast, experimental: to 5 Jan 2027"), qPrintable(words));
+            QVERIFY(app.run({"forecast", "off"}).ok);
+        }
+        QVERIFY(QDir(FieldStore::defaultFolder(Species::Salt)).removeRecursively());
     }
 
     void thePackageCanRunItsChecks() {

@@ -103,6 +103,25 @@ setup off
 [[ $(ls "$(dirname "$menu")") == omarchy-menu.jsonc ]] || fail "something was left beside the menu"
 pass "replaces the menu file in one step"
 
+# Saved by an editor while "off" is at work, when all that is there is ours.
+rm -f "$menu"
+setup on
+mkdir "$work/editor"
+printf '#!/bin/bash\n[[ -e %q ]] || { touch %q; printf "%%s" "{\\"mine\\": {\\"label\\": \\"Mine\\"}}" >%q; }\nexec %q "$@"\n' "$work/edited" "$work/edited" "$menu" "$(command -v jq)" >"$work/editor/jq"
+chmod +x "$work/editor/jq"
+if PATH=$work/editor:$PATH setup off; then fail "off did not notice an edit"; fi
+[[ -e $work/edited && $(entries "$menu" '.mine.label') == '"Mine"' ]] && grep -q "changed while" "$work/setup.log" || fail "off lost what an editor had just saved"
+rm -f "$menu"
+# Another copy has the file, and lets go of it.
+if command -v flock >/dev/null; then
+  flock "$source/menu.jsonc" sleep 1 &
+  until_true '! flock -n "$source/menu.jsonc" true' || fail "no other copy"
+  setup on && flock -n "$source/menu.jsonc" true && [[ $(entries "$menu" length) == "$count" ]] || fail "on did not wait for another copy"
+  setup off
+fi
+printf '{\n}\n' >"$menu"
+pass "keeps what an editor saves meanwhile, and works one at a time"
+
 # A link of the same name that leads elsewhere is not ours to change.
 plugin=$HOME/.config/omarchy/plugins/goddard-geos-backgrounds
 ln -sfn "$work/dotfiles" "$plugin"
