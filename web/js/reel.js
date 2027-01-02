@@ -54,7 +54,7 @@ export class Reel {
     for (const slot of indices.map((i) => this.slots[i])) {
       slot.texture?.destroy();
       slot.motion?.destroy();
-      [slot.texture, slot.motion, slot.joined] = [null, null, null];
+      [slot.texture, slot.motion, slot.joined, slot.broad] = [null, null, null, null];
       // One that failed is asked for again when the loop comes round.
       if (!slot.isAbsent) slot.state = "waiting";
     }
@@ -72,6 +72,11 @@ export class Reel {
     else if (bytes) [slot.texture, slot.state] = [this.globe.upload(bytes), "here"];
     else slot.state = "gone";
     if (!this.#isClosed) this.onChange();
+    if (slot.state !== "here") return;
+    const { texture } = slot, means = await this.core.ask("around", { url: slot.url });
+    if (this.#isClosed || !means || slot.texture !== texture) return;
+    slot.broad = new Float32Array(means.buffer);
+    this.onChange();
   }
 
   /** The movement from a field to the next. Never from the last to the first, or across one that is missing. */
@@ -95,6 +100,7 @@ export class Reel {
   }
   /** Whether the loop can go on across this interval: drawn, or held and then bare where a field is missing. */
   passes(i) {
+    if (this.tour?.holds(i)) return false;
     const states = [this.slots[i].state, this.slots[i + 1].state];
     return !states.includes("waiting") && (states.includes("gone") || this.joins(i));
   }

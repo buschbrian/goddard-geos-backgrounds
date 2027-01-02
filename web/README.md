@@ -1,6 +1,6 @@
 # The globe in a browser: a first trial
 
-A page that draws the app's globe with WebGPU from fields compressed as the app compresses them. It asks nothing of any address but the one it is served from, unless it is told where else the data is. It is not online yet: see "Putting it online".
+A page that draws the app's globe with WebGPU from fields compressed as the app compresses them. It asks nothing of any address but the one it is served from, unless it is told where else the data is. How to put it online is under "Putting it online".
 
 ## Open it
 
@@ -26,7 +26,22 @@ Then serve the page to this computer, and open http://127.0.0.1:8791/ in a brows
 
 Add a port after it for another than 8791. Control-C stops it. The page reads the map files through `web/resources`, a link to `Resources`.
 
-To see one time, held still, add it in UTC: `?layer=rain&at=20261230_2230`.
+To see one time, held still, add it in UTC: `?layer=rain&at=20261230_2230`. To start with the tour: `?tour&layer=rain`, or both.
+
+The arithmetic of the view and of the tour is tested without a browser:
+
+    node --test web/js
+
+## Moving around
+
+| | |
+|---|---|
+| Closer and back | wheel, two fingers on a trackpad, pinch, `+` and `-` |
+| Turn the globe | drag, arrow keys |
+| The whole globe | the button that appears, `0` or Home, or Escape |
+| The tour | its button or `T`. Escape ends it |
+
+The globe stops turning while someone steers it. Two seconds after the last touch it turns on from where it was left, and the closer the view, the slower. Pause holds it still. With Reduce Motion it never turns by itself, and a change of view is made at once, or by fading out and in.
 
 For the same picture from the app, copy the app's fields, which only reads its folder:
 
@@ -40,15 +55,33 @@ It takes the newest 24 fields of each layer, which is three days, into `web/data
 
 ## What is there
 
+- A closer view. The app's own closer view enlarges the picture within the same disc. Here the camera, which stands 6 Earth radii from the middle of the Earth, comes down with the same lens, so the horizon flattens and leaves the screen. The whole globe keeps shaders of its own with the app's numbers, so it is drawn as before. Closer, the coasts are lines, as the borders are, because the map of the land would show its steps.
+- A floor under that view. It stops where one step of the model's grid, 0.25° from row to row, is 8 points high on the screen, which makes a cell 10 points wide at the equator. The smallest things the model holds are a few cells across and still have a shape there. At 16 points they were only blurs. On a very large screen it goes on to where the Earth fills the screen, which is 15 points on one of 3840 by 2160. Between the cells' values the colors are only interpolated. The app's smooth curve, which the whole globe keeps, dips below every value beside a very steep edge. Closer, where that would show as black spots, it stays within the four values around.
+- The tour: see below.
 - The app's projection, its view from the south, its usual speed and turn, and its Night colors for the seven model layers. The numbers are copied from `Layers.cpp`, and the shaders are ported from `Shaders.hpp`. Change them there first.
 - City lights, coasts and country borders.
 - Each field exactly as stored at its own time, and between two neighbors the app's own estimate of movement, `salt_motion` from `Sources/SaltCore` compiled to WebAssembly, drawn by a port of `saltDepth`. Movement is never worked out across a missing field or from the end of the loop to its start. Beside a missing or damaged field the nearest one is held for its own hours, and then the globe is bare and the words say there is no field. The loop waits at a field until the next one and the movement to it are ready.
 - Only the fields near the moment on screen: the one just passed, one before it and five after, with the movement between them. That is at most 7 fields and 6 movements, 17 MB of graphics memory, however many days there are. The worker that unpacks them keeps the same 7 fields.
 - The newest 3 days to begin with, and a choice of 10 or 30. Only the fields near the moment are fetched.
 - The global mean, the share of the globe above a level, and the maximum with its place, for the field that the date names. They are the index's own, in the app's words and rounding. Where there is no room beside the globe, under 1200 by 600 points, they are left out.
-- The layer, unit, date and hours, what kind of value it is, the time of the newest field, the credits, a choice of layer, and Pause. With Reduce Motion on, the globe does not turn.
+- The layer, unit, date and hours, what kind of value it is, the time of the newest field, the credits, a choice of layer, and Pause. With Reduce Motion on, the globe does not turn by itself.
 
 Stopped, the globe is exactly the field its date names: Pause goes to the nearest field. While it plays, the date is that of the nearest field, and the frames between two fields are an estimate, which the page says. The color is always at full strength, so unlike the app it does not fade at the ends of the loop. The loop starts again with a cut.
+
+## The tour
+
+The tour hides the words and controls and goes to where the layer is strongest, for a page left running as a background. The date and hours of the field shown stay, with one line that says what it is. A key, a click, a touch or a move of the mouse brings the rest back for five seconds, and steering the globe ends the tour.
+
+Its rule: **each day, in UTC, the tour goes to where the layer's average over the 1,500 km around, in the day's first four fields, is greatest, and it stays where it is while the average there is within a tenth of that.**
+
+- The averages are worked out in the page from the fields themselves (`js/broad.js`), weighted by area, for places 2° by 2.5° apart. The single highest value of a field, which the numbers beside the globe name, plays no part: a few strong cells do not make a strong region.
+- A day's first four fields are always among those kept near the moment on screen, so nothing more is fetched or kept. On a slow connection the loop waits at the start of a day until they are here.
+- The first and last day go with the day beside them if they are not whole. A tour begun in the middle of a day takes the next four fields for its first place. A day without fields changes nothing.
+- The start of the loop takes the greatest average whatever was before, so from there the same fields always give the same path.
+
+The glide to the next place begins with the day, takes the short way round, turns at about 30 degrees a second at most and rises over a long way. While it holds a place, the view sways by 5 degrees to either side and comes closer and goes back, once in about 48 seconds. The Earth's disc is then 0.65 to 0.83 of the screen's shorter side in radius, so that its edge, coasts or lights tell where it is, and the place stands above the middle, clear of the date.
+
+Time runs at 3 seconds a field, a third of the usual speed, because closer in everything crosses the screen faster. The tour takes 30 days, in about 12 minutes, since three have only a few places. With Reduce Motion it holds still, and fades out at one place and in at the next.
 
 ## What is not there yet
 
@@ -57,7 +90,7 @@ Stopped, the globe is exactly the field its date names: Pause goes to the neares
 
 ## Putting it online
 
-Nobody has run these commands yet. What has been tried is the same setup on one computer, with Wrangler's local mode.
+These commands were run once, on 1 January 2027, and the page has answered at its Cloudflare address since. The bucket's first fields came from a folder of the app's own fields, uploaded with `wrangler r2 bulk put`, not from the fetcher.
 
 The page and the data share one Cloudflare address: a Worker with static assets (`wrangler.jsonc`), whose small script (`cloudflare/data.js`) answers `data/v1/*` from an R2 bucket. Cloudflare's own advice for new sites is a Worker rather than Pages. In the bucket each file has its whole path as its name, such as `data/v1/salt/index.json`.
 
