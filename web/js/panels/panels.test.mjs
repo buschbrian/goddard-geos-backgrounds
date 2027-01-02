@@ -3,14 +3,40 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LAYERS, RAMP_SIZE, ramp } from "../layers.js";
-import { numbers } from "../numbers.js";
 import { STEP } from "../fields.js";
 import { FEATURES, about, parts } from "./about.js";
+import panels from "./index.js";
 import { COUNT, chart, dayLabel, heading, series, timeAt, timeline } from "./chart.js";
 import { LEVEL, figures, here, mean, peak, place as where } from "./figures.js";
 import { BAR, NIGHT, color, contrast, gradient, overOcean, position, textColor, ticks } from "./legend.js";
-import { PANELS, ROWS, TEXT, GLOBE, estimate, place, sizes } from "./place.js";
+import { PANELS, ROWS, TEXT, GLOBE, place } from "./place.js";
 import { COMPUTED, HONESTY, MOTION, SOURCES_HEADING, METHOD_HEADING, WORDS, credit, details, lasting, method, note, sources } from "./words.js";
+
+/** A width for where there is no page to measure on. A little more than Inter and the system's faces take. */
+function estimate(text, size) {
+  let ems = 0;
+  for (const c of text) ems += /[iljtfrI.,:;'|()\s]/.test(c) ? 0.34 : /[mwMW—]/.test(c) ? 0.9 : /[A-Z0-9+×]/.test(c) ? 0.68 : 0.57;
+  return ems * size;
+}
+/** How many lines a text takes, broken between words. */
+function lines(text, width, size) {
+  let count = 1, line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && estimate(next, size) > width) { ++count; line = word; } else line = next;
+  }
+  return count;
+}
+/** About what the page measures for each panel. */
+function sizes(name, text = 1) {
+  const LINE = 18, tall = (texts, width, size = 13) => texts.reduce((sum, one) => sum + lines(one, width, size), 0) * LINE, under = tall([note(name)], 224, 12);
+  const all = {
+    dataset: [240, LINE + 34 + 2 * LINE], details: [304, details(name).length * LINE], date: [224, 34 + 2 * LINE], legend: [224, LINE + 8 + BAR.height + 8 + under], flat: [304, LINE + 6 + 46 + LINE],
+    numbers: [224, 3 * LINE + 2 * 44 + 30 + 24], chart: [304, LINE + 6 + 72], timeline: [304, 16 + LINE], method: [224, tall(["H", ...method(name)], 224)],
+    sources: [304, tall(["S", ...sources(), "Newest field: 31 Dec 2026  21:00–24:00 UTC"], 304)], credit: [490, 4 * 17],
+  };
+  return Object.fromEntries(Object.entries(all).map(([panel, [width, height]]) => [panel, { width: width * text, height: height * text }]));
+}
 
 const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
 const swift = (file) => readFileSync(new URL(`../../../Sources/${file}`, import.meta.url), "utf8");
@@ -152,12 +178,9 @@ test("numbers are rounded as the app rounds them", () => {
   assert.equal(where(-5.25, 120), "5.2° S, 120.0° E");
   const field = { mean: 0.12106933, max: 57.65625, maxLatitude: -5.25, maxLongitude: 120, shareAbove: 0.020301763 };
   assert.deepEqual(figures("rain", field), [{ label: "Global mean, mm/h", value: "0.121" }, { label: "Share of globe above 1 mm/h", value: "2.0%" }, { label: "Maximum at 5.2° S, 120.0° E", value: "57.7" }]);
-  for (const entry of [field, undefined, { ...field, max: null }]) for (const name of NAMES) {
-    const shown = numbers(name, LEVEL(name), entry), [a, b, c] = figures(name, entry);
-    assert.deepEqual([a.label, a.value, b.label, b.value, c.label, c.value], [shown["mean-name"], shown.mean, shown["share-name"], shown.share, shown["peak-name"], shown.peak]);
-  }
+  for (const entry of [undefined, { ...field, max: null }]) for (const name of NAMES) assert.deepEqual(figures(name, entry).map(({ value }) => value), ["—", "—", "—"]);
   const level = choices("var shareLevel: Float {"), unit = choices("var shareUnit: String {");
-  for (const name of NAMES) assert.ok(+level[name] === LEVEL(name) && numbers(name, LEVEL(name))["share-name"].endsWith(` ${level[name]}${JSON.parse(unit[name])}`), name);
+  for (const name of NAMES) assert.ok(+level[name] === LEVEL(name) && figures(name)[1].label.endsWith(` ${level[name]}${JSON.parse(unit[name])}`), name);
 });
 
 const NEWEST = Date.UTC(2026, 11, 31, 22, 30), name = (time) => new Date(time).toISOString().replace(/^(\d+)-(\d+)-(\d+)T(\d+):(\d+).*/, "$1$2$3_$4$5");
@@ -207,47 +230,60 @@ test("the timeline stands under the chart's days", () => {
 const disc = (width, height) => ({ radius: Math.min(width - 28, height - 132) / 2, x: width / 2, y: 48 + (height - 132) / 2 });
 const controls = (width, height) => [{ x: width - 24 - 260, y: height - 20 - 34, width: 260, height: 34 }];
 
-test("every panel stands beside the globe at 1440 and 2560 wide, and on a phone only the legend", () => {
+test("every panel stands beside the globe at 1440 and 2560 wide", () => {
   for (const layer of NAMES) {
-    const own = sizes(layer, { count: 240 }), all = Object.keys(PANELS).filter((panel) => panel !== "details");
+    const all = [...Object.keys(PANELS).filter((panel) => panel !== "details")];
     for (const [width, height] of [[1440, 900], [2560, 1440]]) {
-      const { boxes, sheet, isFlat } = place({ width, height }, disc(width, height), own, { taken: controls(width, height) });
+      const { boxes, sheet, isFlat } = place({ width, height }, disc(width, height), sizes(layer), { taken: controls(width, height) });
       assert.deepEqual([Object.keys(boxes).sort(), sheet, isFlat], [all.toSorted(), [], false], `${layer} ${width}`);
       // The left ones start at one edge, and the right ones end at the other.
       for (const panel of ["dataset", "legend", "method", "sources"]) assert.equal(boxes[panel].x, 24);
       for (const panel of ["date", "numbers", "chart", "timeline"]) assert.equal(boxes[panel].x + boxes[panel].width, width - 24);
-      assert.ok(boxes.chart.y + boxes.chart.height < boxes.timeline.y && boxes.method.y + boxes.method.height < boxes.sources.y);
+      // The chart and its timeline are one pane.
+      assert.equal(boxes.timeline.y - boxes.chart.y - boxes.chart.height, 12);
+      assert.ok(boxes.method.y + boxes.method.height < boxes.sources.y);
     }
-    const phone = place({ width: 390, height: 844 }, disc(390, 844), own, { taken: [{ x: 0, y: 744, width: 390, height: 100 }] });
-    assert.deepEqual(Object.keys(phone.boxes), ["legend"]);
-    assert.deepEqual([phone.boxes.legend.x, phone.boxes.legend.width, phone.isFlat], [24, 342, true]);
-    assert.deepEqual(phone.sheet.toSorted(), ["chart", "method", "numbers", "sources", "timeline"]);
   }
 });
 
-test("on any screen no panel is on the globe, on another or off the screen, and none is lost", () => {
-  for (const [width, height] of [[320, 568], [390, 844], [844, 390], [768, 1024], [1024, 768], [1280, 720], [1280, 800], [1440, 900], [1512, 982], [1920, 1080], [2560, 1440], [3440, 1440], [1080, 1920], [1440, 2560]]) {
+test("on any screen no panel is on the globe, on another or off the screen, none is lost, and the credit is always there", () => {
+  for (const [width, height] of [[720, 480], [844, 390], [768, 1024], [1024, 768], [1280, 720], [1280, 800], [1440, 900], [1512, 982], [1920, 1080], [2560, 1440], [3440, 1440], [1080, 1920], [1440, 2560]]) {
     const at = disc(width, height), taken = controls(width, height);
-    for (const text of Object.values(TEXT)) for (const swapped of [[], ["top"], ["middle"], ["bottom"], Object.keys(ROWS)]) for (const hidden of [["details"], [], ["legend", "date"], Object.keys(PANELS)]) {
-      const { boxes, sheet } = place({ width, height }, at, sizes("carbon"), { text, swapped, hidden, taken }), all = Object.entries(boxes), what = `${width} by ${height}, ${text}, ${swapped}, without ${hidden}`;
-      for (const [panel, box] of all) {
+    for (const text of Object.values(TEXT)) for (const swapped of [[], ["top"], ["middle"], ["bottom"], Object.keys(ROWS)]) for (const hidden of [["details"], [], ["legend", "date"], ["sources"], Object.keys(PANELS)]) {
+      const { boxes, sheet } = place({ width, height }, at, sizes("carbon", text), { swapped, hidden, taken }), all = Object.entries(boxes), what = `${width} by ${height}, ${text}, ${swapped}, without ${hidden}`;
+      assert.equal(!!boxes.credit, !boxes.sources, what);
+      for (const [panel, box] of all.filter(([panel]) => panel !== "credit")) {
         assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what}: ${panel}`);
         const x = Math.min(Math.max(at.x, box.x), box.x + box.width), y = Math.min(Math.max(at.y, box.y), box.y + box.height);
         assert.ok(Math.hypot(x - at.x, y - at.y) >= at.radius + 12, `${what}: ${panel} on the globe`);
         for (const [other, b] of [...all.filter(([o]) => o !== panel), ...taken.map((b) => ["controls", b])]) assert.ok(box.x >= b.x + b.width || b.x >= box.x + box.width || box.y >= b.y + b.height || b.y >= box.y + box.height, `${what}: ${panel} on ${other}`);
       }
-      const isPhone = width < 600, wanted = Object.keys(PANELS).filter((panel) => !hidden.includes(panel) && !(isPhone && ["dataset", "date"].includes(panel)));
-      assert.deepEqual([...Object.keys(boxes), ...sheet].toSorted(), wanted.toSorted(), what);
+      assert.deepEqual([...Object.keys(boxes).filter((panel) => panel !== "credit"), ...sheet].toSorted(), Object.keys(PANELS).filter((panel) => !hidden.includes(panel)).toSorted(), what);
     }
   }
   // Each row changes sides alone.
   const swap = place({ width: 1440, height: 900 }, disc(1440, 900), sizes("salt"), { swapped: ["middle"] }).boxes;
   assert.ok(swap.legend.x > 720 && swap.numbers.x === 24 && swap.dataset.x === 24);
-  // Larger words stop where the legend would have to go.
-  const large = place({ width: 1024, height: 768 }, disc(1024, 768), sizes("salt"), { text: 1.2, taken: controls(1024, 768) });
-  assert.ok(large.boxes.legend && large.text === 1);
-  // Without room beside the globe the colors lie flat in the corner, as on the Mac.
-  assert.equal(place({ width: 1080, height: 1920 }, disc(1080, 1920), sizes("salt")).isFlat, true);
+  // Without room beside the globe the colors lie flat in the corner, as on the Mac, and the numbers stand under the date.
+  const tall = place({ width: 1080, height: 1920 }, disc(1080, 1920), sizes("salt"));
+  assert.ok(tall.isFlat && tall.boxes.numbers.y === tall.boxes.date.y + tall.boxes.date.height + 24);
+  // On a low window, where the globe is at the right, the date stands under the dataset and is never lost.
+  const low = place({ width: 720, height: 480 }, { x: 550, y: 168, radius: 152 }, sizes("dust"), { taken: [{ x: 282, y: 426, width: 414, height: 34 }] });
+  assert.ok(low.boxes.date.x === 24 && low.boxes.date.y > low.boxes.dataset.y + low.boxes.dataset.height && low.isFlat && low.boxes.legend, JSON.stringify(low));
+});
+
+test("what can be chosen: each panel, the sides, the sizes and the way back", () => {
+  const ids = panels.options.map(({ id }) => id), option = (id) => panels.options.find((one) => one.id === id);
+  for (const panel of Object.keys(PANELS)) assert.ok(ids.includes(`panel-${panel}`) && option(`panel-${panel}`).default === (panel !== "details"));
+  for (const row of Object.keys(ROWS)) assert.equal(option(`swap-${row}`).default, false);
+  assert.deepEqual([option("text-size").values.map(({ value }) => value), option("globe-size").values.map(({ value }) => value)], [Object.keys(TEXT), Object.keys(GLOBE)]);
+  const chosen = new Map([["globe-size", "small"]]), fake = { options: { get: (id) => (chosen.has(id) ? chosen.get(id) : option(id).default), default: (id) => option(id).default, reset: (all) => all.forEach((id) => chosen.delete(id)) } };
+  assert.deepEqual(panels.place(fake, { radius: 100, x: 1, y: 2 }), { radius: 70, x: 1, y: 2 });
+  assert.equal(option("put-back").enabled(fake), true);
+  option("put-back").run(fake);
+  assert.deepEqual([option("put-back").enabled(fake), panels.place(fake, { radius: 100, x: 1, y: 2 }).radius], [false, 100]);
+  // The home's line is offered only where a part of the page has one, and the address never tells of it.
+  assert.ok(option("chart-line").isHidden({}) && !option("chart-line").isHidden({ homeSeries: { name: "A", fields: [] } }) && option("chart-line").isPrivate);
 });
 
 test("the names of panels, rows and sizes are the app's", () => {
