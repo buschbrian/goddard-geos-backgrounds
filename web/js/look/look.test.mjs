@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { LAYERS, RAMP_SIZE, ramp } from "../layers.js";
 import { colorAt, colored, light, stopsOf, swatch, toLinear, toSRGB } from "./palettes.js";
-import { DEFAULTS, GLOBES, LOOKS, PALETTES, THEMES, TILTS, borderWidth, css, globeName, ground, ink, isPlain, rule, showsLights, themeOf, tiltShowing } from "./style.js";
+import { Options } from "../options.js";
+import { OPTIONS, chosen } from "./start.js";
+import { DEFAULTS, GLOBES, LOOKS, PALETTES, THEMES, TILTS, css, globeName, ground, ink, isPlain, rim, rule, showsLights, themeOf, tiltShowing } from "./style.js";
 
 const source = (path) => readFileSync(new URL(`../../../Sources/${path}`, import.meta.url), "utf8");
 const NAMES = Object.keys(LAYERS), LOOKS_AND_PALETTES = [false, true].flatMap((isDay) => Object.keys(PALETTES).map((palette) => [isDay, palette]));
@@ -31,8 +33,8 @@ test("every look's tables are those of the app's source", () => {
 });
 
 test("the page's first look is the one it has always had, object and all", () => {
-  for (const name of NAMES) assert.equal(colored(LOOKS[DEFAULTS.theme].isDay, DEFAULTS.palette, name), LAYERS[name]);
-  assert.ok(isPlain(DEFAULTS, false) && !isPlain(DEFAULTS, true) && isPlain({ ...DEFAULTS, palette: "neon", borders: false }, false));
+  for (const name of NAMES) assert.equal(colored(LOOKS[DEFAULTS.theme].isDay, DEFAULTS.palette, LAYERS[name]), LAYERS[name]);
+  assert.ok(isPlain(DEFAULTS, false) && !isPlain(DEFAULTS, true) && isPlain({ ...DEFAULTS, palette: "neon", borderWidth: 0 }, false));
   for (const other of [{ theme: "dusk" }, { theme: "day" }, { globe: "dark" }, { globe: "outlines" }]) assert.ok(!isPlain({ ...DEFAULTS, ...other }, false));
 });
 
@@ -61,7 +63,7 @@ test("every color is the core's own", { skip: isBuilt ? false : "web/core is not
 
 test("the ramp on the graphics processor is that curve in linear light", () => {
   for (const [isDay, palette] of LOOKS_AND_PALETTES) for (const name of NAMES) {
-    const layer = colored(isDay, palette, name), made = ramp(layer);
+    const layer = colored(isDay, palette, LAYERS[name]), made = ramp(layer);
     for (let k = 0; k < RAMP_SIZE; ++k) {
       colorAt(layer.stops, k / (RAMP_SIZE - 1)).forEach((v, c) => assert.equal(made[k * 4 + c], Math.fround(c < 3 ? toLinear(v) : v)));
     }
@@ -72,7 +74,7 @@ test("every scale rises in strength: lighter on the dark globe, darker on the pa
   for (const [isDay, palette] of LOOKS_AND_PALETTES) {
     const sea = light(isDay ? LOOKS.day.ocean : [0.017, 0.055, 0.107]);
     for (const name of NAMES) {
-      const { stops, beyond } = colored(isDay, palette, name);
+      const { stops, beyond } = colored(isDay, palette, LAYERS[name]);
       let last = -1;
       for (let i = 0; i <= 100; ++i) {
         const c = colorAt(stops, i / 100), away = (light(c) * c[3] + sea * (1 - c[3]) - sea) * (isDay ? -1 : 1);
@@ -123,13 +125,29 @@ test("the light of ground, air and borders is the renderer's", () => {
   assert.deepEqual(ground({ theme: "night", globe: "outlines" }).page, [0, 0, 0]);
 });
 
+test("what is chosen becomes a look, and words on the glass can be read in every theme", () => {
+  const look = (words) => {
+    const options = new Options({ address: `http://localhost/?${words}`, storage: () => null });
+    options.declare(OPTIONS);
+    return chosen(options);
+  };
+  assert.deepEqual(look(""), DEFAULTS);
+  assert.deepEqual(look("theme=day&colors=neon&globe=outlines&borders=0&daylight=now"), { theme: "day", palette: "neon", globe: "outlines", borderWidth: 0, hasSun: true });
+  assert.deepEqual(look("theme=noon&colors=&globe=x"), DEFAULTS);
+  for (const { isDay, ink, glass: { tint, ceiling } } of Object.values(LOOKS)) {
+    // The arithmetic of glass.wgsl for the darkest and the lightest that can be behind it.
+    const words = light(isDay ? ink : [0.97, 0.985, 1]), [low, high] = [0, 1].map((c) => light([0, 1, 2].map((k) => toSRGB((c / (1 + c / ceiling)) * (1 - tint[3]) + tint[k] * tint[3]))));
+    for (const behind of [low, high]) assert.ok((Math.max(words, behind) + 0.05) / (Math.min(words, behind) + 0.05) >= 4.5);
+  }
+});
+
 test("which view shows a city, and what a choice means", () => {
   // The cases of PlacesTests.theViewShowsHome.
   assert.deepEqual([tiltShowing("south", 40.69), tiltShowing("north", 40.69), tiltShowing("south", -33.9)], ["north", "north", "south"]);
   for (let latitude = -90; latitude <= 90; latitude += 5) for (const tilt of Object.keys(TILTS)) assert.ok(Math.abs(TILTS[tiltShowing(tilt, latitude)].latitude - latitude) <= 35);
   assert.deepEqual([themeOf("device", true), themeOf("device", false), themeOf("dusk", true)], ["day", "night", "dusk"]);
   assert.ok(showsLights(DEFAULTS) && !showsLights({ theme: "day", globe: "lights" }) && !showsLights({ theme: "night", globe: "dark" }));
-  assert.deepEqual([borderWidth({ borders: true }), borderWidth({ borders: false })], [0.6, 0]);
+  assert.equal(rim("day"), css(LOOKS.day.page, 0.8));
   assert.equal(globeName("lights", "day"), "City Lights (Night and Dusk only)");
   assert.equal(globeName("dark", "dusk"), "Dark Land");
   assert.equal(css([0, 0.5, 1]), "rgb(0 127.5 255 / 1)");

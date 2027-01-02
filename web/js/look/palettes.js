@@ -118,12 +118,11 @@ export function stopsOf(isDay, palette, name) {
   return isDay ? backwards(stops) : stops;
 }
 
-/** A layer as layers.js has it, in these colors. Night, By Layer, is that very object.
+/** A layer of layers.js in these colors. Night, By Layer, is that very object.
  *  Past the scale's end the color goes on the same way: lighter on the dark globe, darker on the pale one (encode in Renderer.cpp). */
-export function colored(isDay, palette, name) {
-  const layer = LAYERS[name];
+export function colored(isDay, palette, layer) {
   if (!isDay && palette === "byLayer") return layer;
-  const stops = stopsOf(isDay, palette, name), end = stops[5].slice(0, 3).map(toLinear);
+  const name = Object.keys(LAYERS).find((one) => LAYERS[one].core === layer.core), stops = stopsOf(isDay, palette, name), end = stops[5].slice(0, 3).map(toLinear);
   return { ...layer, stops, beyond: end.map((c) => (isDay ? c * 0.35 : 0.4 * c + 0.6)) };
 }
 
