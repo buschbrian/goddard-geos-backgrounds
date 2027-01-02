@@ -1,13 +1,14 @@
 import { Clock } from "./clock.js";
-import { fileName, isWhole, kind, label, slots, timeOf } from "./fields.js";
+import { kind, label, slots, timeOf } from "./fields.js";
 import { Globe } from "./globe.js";
 import { LAYERS } from "./layers.js";
+import { Core, Reel } from "./reel.js";
 
 const $ = (id) => document.getElementById(id);
 const clock = new Clock(), canvas = $("globe"), asked = new URLSearchParams(location.search);
 // Where to start, for a picture of one time: ?layer=rain&at=20261231_1630
 let when = timeOf(asked.get("at"));
-let globe, loading, frame = 0, last = 0, isDrawn = false;
+let globe, core, reel, chosen, frame = 0, last = 0, isDrawn = false, isBroken = false;
 
 const json = async (path) => {
   const reply = await fetch(path, { cache: "no-cache" });
@@ -47,14 +48,17 @@ function place() {
 
 function draw(now) {
   frame = 0;
-  const moment = clock.advance(last ? (now - last) / 1000 : 0);
+  const moment = clock.advance(last ? (now - last) / 1000 : 0), { pair } = moment;
   last = now;
-  const [i, j, between] = moment.pair ?? [], a = clock.slots[i]?.texture, b = clock.slots[j]?.texture;
-  globe.draw({ a, b, between: between ?? 0, longitude: clock.longitude, ...place() });
+  globe.draw({ ...(pair && reel.textures(pair)), between: pair?.[2] ?? 0, longitude: clock.longitude, ...place() });
   // A date stands only beside its own field. Without one it says so, and while that loads there is none.
-  $("date").textContent = moment.pair ? label(moment.time) : moment.state === "gone" ? `No field for ${label(moment.time)}` : "";
-  $("kind").textContent = moment.pair ? kind(moment.time) : "";
-  if (!isDrawn && a) {
+  $("date").textContent = pair ? label(moment.time) : moment.state === "gone" ? `No field for ${label(moment.time)}` : "";
+  $("kind").textContent = pair ? kind(moment.time) : "";
+  if (reel) {
+    reel.move(clock.index);
+    if (!isBroken) say(moment.waits ? `Loading… ${reel.progress}` : "");
+  }
+  if (!isDrawn && pair) {
     isDrawn = true;
     globe.device.queue.onSubmittedWorkDone().then(() => performance.mark("first-field-drawn"));
   }
@@ -63,43 +67,23 @@ function draw(now) {
 function redraw() { if (globe.layer) frame ||= requestAnimationFrame(draw); }
 
 async function choose(name) {
-  loading?.abort();
-  const { signal } = (loading = new AbortController());
+  chosen = name;
   $("layer").value = name;
   $("name").textContent = LAYERS[name].name;
   $("unit").textContent = LAYERS[name].unit;
   if (Number.isFinite(clock.time)) when = clock.time;
-  for (const slot of clock.slots) slot.texture?.destroy();
-  clock.take([]);
+  reel?.close();
+  reel = null;
+  clock.take([], null);
   $("date").textContent = $("kind").textContent = "";
   say("Loading…");
-  const names = await json(`data/${name}/index.json`);
-  if (signal.aborted) return;
-  const here = slots(names);
+  const here = slots(await json(`data/${name}/index.json`));
+  if (chosen !== name || reel) return;
   globe.setLayer(LAYERS[name]);
-  clock.take(here, when);
+  if (here.length) reel = new Reel(here, { core, globe, layer: LAYERS[name].core, folder: `data/${name}/`, onChange: redraw });
+  clock.take(here, reel, when);
   redraw();
-  if (!here.length) return say("No fields of this layer are here.");
-
-  // What is on screen first, then the rest in the order it will play. Two at a time.
-  const from = clock.index, queue = here.map((_, k) => here[(from + k) % here.length]).filter((slot) => slot.state === "waiting");
-  const count = queue.length;
-  let done = 0;
-  const tell = () => say(done < count ? `Loading… ${here.filter((slot) => slot.state === "here").length} of ${count} fields` : "");
-  tell();
-  const work = async () => {
-    for (let slot; (slot = queue.shift()); ) {
-      const bytes = await fetch(`data/${name}/${fileName(slot.time)}`, { signal }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
-      if (signal.aborted) return;
-      // A field that is missing or damaged is given up, never guessed.
-      if (bytes && isWhole(bytes, LAYERS[name].limit)) [slot.texture, slot.state] = [globe.upload(bytes), "here"];
-      else slot.state = "gone";
-      ++done;
-      tell();
-      if (clock.paused) redraw();
-    }
-  };
-  await Promise.all([work(), work()]);
+  if (!reel) say("No fields of this layer are here.");
 }
 
 function pause(isPaused) {
@@ -117,6 +101,10 @@ async function start() {
   globe.device.lost.then(() => {
     cancelAnimationFrame(frame);
     say("The graphics processor stopped. Load the page again.");
+  });
+  core = new Core(() => {
+    isBroken = true;
+    say("The app's core could not be loaded. The README beside this page says how to build it.");
   });
   const names = (await json("data/index.json")).filter((name) => LAYERS[name]);
   if (!names.length) return say("There is no sample data yet. The README beside this page says how to copy some.");

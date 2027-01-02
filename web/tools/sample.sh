@@ -25,9 +25,9 @@ for layer in "${layers[@]}"; do
   [ "$layer" != salt ] || from="$folder/fields"
   [ -d "$from" ] || fail "No folder $from"
   # Only fields at the top of the folder: a forecast is in a folder inside it, and is never copied.
-  names=$(cd "$from" && ls | grep -E '^[0-9]{8}_[0-9]{4}\.f16z?$' | sort | tail -n "$count" || true)
+  # Plain or compressed (.f16z). Of both at one time, the plain one.
+  names=$(cd "$from" && ls | grep -E '^[0-9]{8}_[0-9]{4}\.f16z?$' | sort -t . -k 1,1 -u | tail -n "$count" || true)
   [ -n "$names" ] || fail "No fields in $from"
-  ! grep -q 'z$' <<<"$names" || fail "Some of the newest fields in $from are compressed (.f16z), which this trial cannot read."
 
   new="$data/.$layer.new"
   rm -rf "$new"
@@ -35,7 +35,8 @@ for layer in "${layers[@]}"; do
   list="" copied=0
   while read -r name; do
     cp "$from/$name" "$new/$name"
-    [ "$(stat -f %z "$new/$name" 2>/dev/null || stat -c %s "$new/$name")" = "$size" ] || { echo "Left out $name: not a whole field" >&2; rm "$new/$name"; continue; }
+    bytes=$(stat -f %z "$new/$name" 2>/dev/null || stat -c %s "$new/$name")
+    case "$name" in *z) [ "$bytes" -gt 17 ] && [ "$bytes" -lt "$size" ] ;; *) [ "$bytes" = "$size" ] ;; esac || { echo "Left out $name: not a whole field" >&2; rm "$new/$name"; continue; }
     list+="${list:+,
 }  \"$name\"" copied=$((copied + 1))
   done <<<"$names"

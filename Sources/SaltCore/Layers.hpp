@@ -4,8 +4,8 @@
 #include <cmath>
 #include <vector>
 
-// A 16-bit float. Clang on Apple silicon and GCC or Clang elsewhere have different names for it.
-#ifdef __APPLE__
+// A 16-bit float. Clang on Apple silicon and for WebAssembly, and GCC or Clang elsewhere, have different names for it.
+#if defined(__APPLE__) || defined(__wasm__)
 using SaltHalf = __fp16;
 #else
 using SaltHalf = _Float16;

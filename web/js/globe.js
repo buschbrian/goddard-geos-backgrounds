@@ -47,6 +47,7 @@ export class Globe {
     this.bindings = device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: both, buffer: {} }, ...[1, 2, 3, 4, 5].map((binding) => ({ binding, visibility: F, texture })),
       { binding: 6, visibility: F, buffer: {} }, { binding: 7, visibility: F, sampler: {} }, { binding: 8, visibility: F, sampler: {} },
+      ...[9, 10, 11].map((binding) => ({ binding, visibility: F, texture })),
     ] });
     // One for each kind of scale, so that no choice of layer waits for a shader.
     this.pipelines = await Promise.all([0, 1, 2].map((SCALE) => device.createRenderPipelineAsync({
@@ -61,6 +62,7 @@ export class Globe {
     this.uniforms = uniform(96);
     this.ramp = uniform(RAMP_SIZE * 16);
     this.empty = this.makeTexture("r16float", 1, 1);   // in place of a field that is not there
+    this.still = this.makeTexture("rg16float", 1, 1);
 
     const points = mapPoints(lines);
     this.segments = points.length / 2 - 1;
@@ -109,6 +111,13 @@ export class Globe {
     return texture;
   }
 
+  /** Movement as salt_motion gives it, east and north, for every other column and row. */
+  uploadMotion(bytes) {
+    const size = [COLUMNS / 2, (ROWS + 1) / 2], texture = this.makeTexture("rg16float", ...size);
+    this.device.queue.writeTexture({ texture }, bytes, { bytesPerRow: size[0] * 4 }, size);
+    return texture;
+  }
+
   setLayer(layer) {
     this.layer = layer;
     this.device.queue.writeBuffer(this.ramp, 0, ramp(layer));
@@ -120,8 +129,8 @@ export class Globe {
     this.lines = this.device.createTexture({ format: "r8unorm", size: [this.canvas.width, this.canvas.height], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
   }
 
-  /** Textures a and b may be null, and then there is only the globe. center and radius are in pixels of the canvas. */
-  draw({ a, b, between, longitude, center, radius, pixelRatio }) {
+  /** Textures a and b may be null, and then there is only the globe. Without motion nothing moves between them. center and radius are in pixels of the canvas. */
+  draw({ a, b, motion, before, after, between, longitude, center, radius, pixelRatio }) {
     const { device, layer, canvas } = this, hasField = a && b;
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array([
       ...center, radius, longitude * RADIANS,
@@ -138,8 +147,9 @@ export class Globe {
     borders.draw(4, this.segments);
     borders.end();
 
-    const views = [this.earth, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map((t) => t.createView());
-    const resources = [{ buffer: this.uniforms }, ...views, { buffer: this.ramp }, this.wide, this.plain];
+    const view = (texture) => texture.createView();
+    const views = [this.earth, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map(view), moves = [motion, before, after].map((t) => view(t ?? this.still));
+    const resources = [{ buffer: this.uniforms }, ...views, { buffer: this.ramp }, this.wide, this.plain, ...moves];
     const pass = encoder.beginRenderPass(onto(this.context.getCurrentTexture()));
     // The globe and its glow. Nothing else of the page is drawn.
     const reach = radius * 1.25, [x, y] = center.map((c) => Math.max(Math.floor(c - reach), 0));

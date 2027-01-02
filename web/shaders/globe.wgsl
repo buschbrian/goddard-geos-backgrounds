@@ -1,5 +1,5 @@
 // The app's globe: Sources/SaltCore/Shaders.hpp, Night theme with city lights, the whole globe, one layer, no sun.
-// What is left out here: the other looks, a closer view, a second layer, and the movement between fields (see saltDepth).
+// What is left out here: the other looks, a closer view and a second layer.
 
 @group(0) @binding(1) var earth: texture_2d<f32>;
 @group(0) @binding(2) var land: texture_2d<f32>;
@@ -10,6 +10,11 @@
 @group(0) @binding(7) var wide: sampler;     // repeats around the globe, with anisotropy
 @group(0) @binding(8) var plain: sampler;    // the same without
 
+// Movement from field A to B, and across the intervals before and after, in grid cells. All zero where one field is held.
+@group(0) @binding(9) var motion: texture_2d<f32>;
+@group(0) @binding(10) var motionBefore: texture_2d<f32>;
+@group(0) @binding(11) var motionAfter: texture_2d<f32>;
+
 override SCALE: i32 = 0;   // 0 square root, 1 linear, 2 logarithmic
 
 const kGrid = vec2f(1152.0, 721.0);
@@ -19,12 +24,15 @@ const kGrid = vec2f(1152.0, 721.0);
 }
 
 // Catmull-Rom passes through every model value; bilinear shows the 17-mile grid as diamonds.
-fn sampleField(field: texture_2d<f32>, cell: vec2f) -> f32 {
+// Contrast above 0 also removes that share of a cubic B-spline blur of the same 4 by 4 values, for blended fields.
+fn sampleField(field: texture_2d<f32>, cell: vec2f, contrast: f32) -> f32 {
   let base = floor(cell - 0.5) + 0.5;
   let f = cell - base;
-  let w0 = f * (f * (f * -0.5 + 1.0) - 0.5);
-  let w1 = f * f * (f * 1.5 - 2.5) + 1.0;
-  let w3 = f * f * (f * 0.5 - 0.5);
+  // Each weight is Catmull-Rom's times (1 + c), less c times the spline's, gathered by powers of f.
+  let c = contrast;
+  let w0 = f * (f * (f * (-0.5 - c / 3.0) + (1.0 + 0.5 * c)) - 0.5) - c / 6.0;
+  let w1 = f * f * (f * (1.5 + c) - (2.5 + 1.5 * c)) + (1.0 + c / 3.0);
+  let w3 = f * f * (f * (0.5 + c / 3.0) - 0.5 * (1.0 + c));
   let w2 = 1.0 - w0 - w1 - w3;
   // Four gathers read the 16 texels themselves.
   // Gather returns (left, below), (right, below), (right, above), (left, above), "below" being the later row.
@@ -53,13 +61,31 @@ fn sampleField(field: texture_2d<f32>, cell: vec2f) -> f32 {
 }
 
 // Averages a few taps where many grid cells fall on one pixel, near the edge and the pole. One tap would shimmer.
-// The app slides both fields along an estimated movement and eases the blend. This is the plain one, linear in time.
 fn saltDepth(cell: vec2f, across: vec2f) -> f32 {
+  // The path leaves and reaches each field at the average speed of the intervals on both sides, so it never turns sharply.
+  let s = u.between;
+  let e = 1.0 - s;
+  let whole = s * s * (3.0 - 2.0 * s);
+  let leave = 0.5 * s * e * e;
+  let reach = -0.5 * s * s * e;
+  // Mostly eased, so growth and decay barely switch rate at a field. Fully eased, they would pulse within each interval.
+  let blend = mix(s, whole, 0.75);
+  // Two fields never line up exactly, so their blend loses fine contrast. This gives back over half of what is lost: nothing at a field, most halfway.
+  let contrast = 0.8 * blend * (1.0 - blend);
+  // Slide both real fields along the estimated path. At 0 and 1 this is exactly NASA's field.
+  // Movement hardly changes over one pixel, so it is read once for all its taps.
+  let at = ((cell - 0.5) * 0.5 + 0.5) / vec2f(576.0, 361.0);
+  let full = textureSampleLevel(motion, plain, at, 0.0).rg;
+  let last = textureSampleLevel(motionBefore, plain, at, 0.0).rg;
+  let next = textureSampleLevel(motionAfter, plain, at, 0.0).rg;
+  let moved = whole * full + leave * (last + full) + reach * (full + next);
+  // Summed from its own small parts. As full - moved, rounding at 1 shifted the lookup by a hair.
+  let remain = e * e * (1.0 + 2.0 * s) * full - leave * (last + full) - reach * (full + next);
   let taps = clamp(i32(ceil(length(across) * 1.5)), 1, 6);
   var sum = 0.0;
   for (var i = 0; i < taps; i++) {
     let c = cell + across * ((f32(i) + 0.5) / f32(taps) - 0.5);
-    sum += mix(sampleField(fieldA, c), sampleField(fieldB, c), u.between);
+    sum += mix(sampleField(fieldA, c - moved, contrast), sampleField(fieldB, c + remain, contrast), blend);
   }
   return sum / f32(taps);
 }
