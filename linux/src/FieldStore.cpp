@@ -69,7 +69,7 @@ FieldStore::FieldStore(Species s, const QString &path, bool isReadOnly) : specie
 FieldStore::~FieldStore() = default;
 
 QString FieldStore::defaultFolder(Species s) {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/goddard-geos-backgrounds/"_s + species::folderName(s);
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/geos-visualization-background/"_s + species::folderName(s);
 }
 
 const QSet<ModelStep> &FieldStore::available() const { return d->available; }

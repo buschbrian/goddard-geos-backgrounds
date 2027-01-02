@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "goddard-geos-backgrounds",
-  "name": "Goddard GEOS Backgrounds",
+  "id": "geos-visualization-background",
+  "name": "GEOS Visualization Background",
   "version": "0.1.0",
-  "author": "Goddard GEOS Backgrounds",
+  "author": "GEOS Visualization Background",
   "description": "NASA GEOS-FP model output moving over the globe, as the desktop background",
   "kinds": ["service"],
   "entryPoints": { "service": "Service.qml" }

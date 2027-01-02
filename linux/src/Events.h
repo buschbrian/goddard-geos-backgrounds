@@ -70,7 +70,7 @@ public:
     using Fetch = std::function<Task<QByteArray>()>;
     explicit EventStore(QString file = defaultFile(), Fetch = eventfeed::fetch, QObject *parent = nullptr);
     ~EventStore() override;
-    /// $XDG_DATA_HOME/goddard-geos-backgrounds/events.json
+    /// $XDG_DATA_HOME/geos-visualization-background/events.json
     static QString defaultFile();
 
     const std::vector<NaturalEvent> &events() const;

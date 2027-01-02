@@ -1,9 +1,9 @@
 #!/bin/bash
-# goddard-geos-backgrounds omarchy on|off
+# geos-visualization-background omarchy on|off
 # Turns the plugin in this folder on or off, and adds its entries to a person's own Omarchy menu file or takes them out again.
 set -euo pipefail
 
-id=goddard-geos-backgrounds
+id=geos-visualization-background
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 plugin=$HOME/.config/omarchy/plugins/$id
 menu=$HOME/.config/omarchy/extensions/omarchy-menu.jsonc
@@ -38,7 +38,7 @@ write_menu() {
   local action=$1 work begins ends before after ours target new how bare=false
   ! command -v flock >/dev/null || flock -w 10 9 || fail "$menu is being edited by another copy. Try again"
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' RETURN
+  trap 'rm -rf "$work"; trap - RETURN' RETURN   # or it would run again when the caller returns
   if [[ -e $menu ]]; then cp "$menu" "$work/read"; else [[ $action == on ]] || return 0; : >"$work/read"; fi
   begins=$(grep -cF "$first" "$work/read" || true)
   ends=$(grep -cxF "$last" "$work/read" || true)
@@ -101,11 +101,25 @@ write_menu() {
 # A link to this folder, or one that leads nowhere any more.
 is_ours() { [[ -L $plugin ]] && [[ ! -e $plugin || $(readlink -f "$plugin") == $(readlink -f "$here") ]]; }
 
+# What "omarchy on" left when the program had another name: that plugin, its link and its menu entries.
+forget_former() {
+  local id=goddard-geos-backgrounds left=false
+  local plugin=$HOME/.config/omarchy/plugins/$id
+  local first="  // >>> $id: added by \"$id omarchy on\", taken out by \"omarchy off\"" last="  // <<< $id"
+  # A link that leads nowhere, or to that program's own files.
+  if [[ -L $plugin && ( ! -e $plugin || -x $plugin/setup ) ]]; then
+    omarchy plugin disable "$id" || true
+    rm -f "$plugin"
+  fi
+  write_menu off
+}
+
 command -v omarchy >/dev/null && command -v jq >/dev/null || fail "Omarchy is not here"
 command -v perl >/dev/null || fail "perl is needed"
 case ${1:-} in
 on)
   [[ ! -e $plugin ]] || is_ours || fail "$plugin is already there, from another way of installing"
+  forget_former
   mkdir -p "$(dirname "$plugin")"
   ln -sfn "$here" "$plugin"
   omarchy-shell shell rescanPlugins >/dev/null
@@ -116,9 +130,10 @@ on)
   done
   omarchy plugin enable "$id"
   write_menu on
-  if $left; then echo "The plugin is enabled, but its menu entries are not there"; else echo "On. Its menu is under Appearance, Background, Goddard GEOS"; fi
+  if $left; then echo "The plugin is enabled, but its menu entries are not there"; else echo "On. Its menu is under Appearance, Background, GEOS Visualization"; fi
   ;;
 off)
+  forget_former
   omarchy plugin disable "$id" || true
   ! is_ours || rm -f "$plugin"
   # No shell runs over ssh or on a console, and the menu entries still have to go.

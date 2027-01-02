@@ -232,13 +232,7 @@ final class LabelsLayer: CALayer {
         let stops = 48
         // Blended in linear light over the globe's own ocean color, as the shader does it.
         for (bar, species) in zip(bars, species) {
-            bar.colors = (0...stops).map { i -> CGColor in
-                let t = Float(i) / Float(stops)
-                var c = [Float](repeating: 0, count: 4)
-                salt_color(colors, species.core, salt_scale_value(species.core, t), &c)
-                let mixed = (0..<3).map { k in CGFloat(toSRGB(toLinear(theme.ocean[k]) * (1 - c[3]) + toLinear(c[k]) * c[3])) }
-                return CGColor(srgbRed: mixed[0], green: mixed[1], blue: mixed[2], alpha: 1)
-            }
+            bar.colors = (0...stops).map { species.overOcean(at: Float($0) / Float(stops), in: colors, on: theme) }
         }
 
         for tick in ticks {

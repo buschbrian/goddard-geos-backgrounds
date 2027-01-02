@@ -20,6 +20,15 @@ spent() { local a; a=$(ticks); pause 2; echo $(($(ticks) - a)); }
 run() { "$program" >"$work/program.log" 2>&1 & pid=$!; }
 
 start_sway || { echo "sway did not start"; exit 1; }
+# So deep that there is room for the former name and not for the new one.
+deep=$work
+while ((${#deep} < 3900)); do deep+=/$(printf 'd%.0s' {1..150}); done
+deep+=/$(head -c $((4068 - ${#deep} - 1)) /dev/zero | tr '\0' d)
+mkdir -p "$deep/goddard-geos-backgrounds"
+code=0
+XDG_DATA_HOME=$deep timeout -s KILL 45 "$program" 2>"$work/deep.log" || code=$?
+[[ $code == 73 ]] && grep -q "Cannot rename $deep/goddard-geos-backgrounds to $deep/geos-visualization-background: " "$work/deep.log" || fail "a folder that cannot be renamed ended it with $code"
+pass "a folder of the former name that cannot be renamed has an exit code of its own"
 # What it asks of the compositor, once, as the log of every message would count as its own work later.
 WAYLAND_DEBUG=client "$program" >"$work/wire.log" 2>&1 & pid=$!
 until_true 'grep -q "zwlr_layer_surface_v1.*ack_configure" "$work/wire.log"' || fail "no layer surface"
@@ -27,7 +36,7 @@ geos quit
 wait "$pid"
 wire() { grep -qE "$1" "$work/wire.log" || { grep -E "layer_s|region" "$work/wire.log" | head -20; fail "$2"; }; }
 # Layer 0 is the background. Every edge is 15, no keyboard is 0, and an input region without a rectangle lets all clicks through.
-wire 'get_layer_surface\(.*, 0, "goddard-geos-backgrounds"\)' "it is not on the background layer"
+wire 'get_layer_surface\(.*, 0, "geos-visualization-background"\)' "it is not on the background layer"
 wire 'set_exclusive_zone\(-1\)' "it makes room for bars"
 wire 'set_anchor\(15\)' "it is not held by every edge"
 wire 'zwlr_layer_surface_v1.*configure\([0-9]+, 1920, 1080\)' "it does not fill the screen"
@@ -97,7 +106,7 @@ until_true '[[ $(tail -n 1 "$work/watch.log") == drawing ]]' || fail "the globe 
 pass "survives having no output at all"
 
 # On an upright screen nothing stands beside the globe to swap.
-conf=$XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf
+conf=$XDG_CONFIG_HOME/geos-visualization-background/settings.conf
 swaymsg -q output HEADLESS-1 resolution 1080x1920 scale 1
 until_true 'grep -q "^unavailable=.*swap-middle" "$conf"' || fail "the menu keeps a swap that changes nothing"
 if geos swap middle 2>"$work/refused.log"; then fail "a swap that changes nothing must be refused"; fi
@@ -169,4 +178,18 @@ pass "a crash and a quit are noticed"
 for one in scale-1 scale-1.5 two sizes day paused-night visit; do [[ -s $pictures/$one.png ]] || fail "no picture $one"; done
 # Nothing was fetched, or it would be here. A folder of fields that was handed in has its own.
 [[ -n ${GEOS_DATA:-} || -z $(find "$work" -name '*.f16' -print -quit) ]] || fail "it downloaded from NASA"
+# A copy of the former name that never answers, in a session of its own. Last, as a program that waits does not answer the compositor either.
+mkdir -m 700 "$work/stuck"
+# Qt takes a lock for left behind unless the process it names has the name beside it, so this one names the shell.
+printf '%s\n%s\n%s\n' $$ "$(basename "$(readlink /proc/$$/exe)")" "$(uname -n)" >"$work/stuck/goddard-geos-backgrounds.sock.lock"
+stuck() { XDG_RUNTIME_DIR=$work/stuck WAYLAND_DISPLAY=$work/run/$WAYLAND_DISPLAY XDG_CONFIG_HOME=$work/stuck/config XDG_DATA_HOME=$work/stuck/data timeout -s KILL 45 "$program"; }
+stuck 2>"$work/stuck.log" & waiting=$!
+until_true '[[ -e $work/stuck/geos-visualization-background.sock.lock ]]' || fail "it does not take its own lock first"
+stuck 2>"$work/stuck-second.log" || fail "a second copy must leave quietly while the first waits for the former one"
+grep -q "already running" "$work/stuck-second.log" || fail "a second copy must say why it leaves while the first waits"
+kill -0 "$waiting" || fail "it does not wait for a copy of the former name"
+code=0
+wait "$waiting" || code=$?
+[[ $code == 1 ]] && grep -q "still runs and did not quit within 30 seconds" "$work/stuck.log" || { cat "$work/stuck.log" >&2; fail "a former copy that stays ended it with $code"; }
+pass "waits 30 seconds for a former copy, then fails"
 if grep -iE "warning|error|critical" "$work/program.log"; then fail "its log has complaints"; fi
