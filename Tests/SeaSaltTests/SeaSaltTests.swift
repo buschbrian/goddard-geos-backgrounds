@@ -2092,3 +2092,39 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     store.markShown()
     #expect(store.available.isEmpty && !FileManager.default.fileExists(atPath: missing.deletingLastPathComponent().path(percentEncoded: false)))
 }
+
+/// The folder of a run has fields that look like any others, so a picture of it would pass a forecast off as the analysis.
+@MainActor @Test func aFolderOfARunIsNotALayer() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), out = folder.appending(path: "out.png"), link = folder.appending(path: "link")
+        try save(run, into: salt, after: step)
+        let runs = salt.folder.appending(path: "forecast/\(run.name)")
+        #expect(FileManager.default.fileExists(atPath: runs.path))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: runs)
+        for path in [runs.path, runs.path + "/", link.path] {
+            for more in [[], ["--forecast"], ["--layer", "together"]] { #expect(throws: SetupError.self, "\(path) \(more)") { try snapshot([out.path, "600x400@1", "0.95", path] + more) } }
+            #expect(throws: SetupError.self, "\(path)") { try snapshot([out.path, "0.95", "0", path], asIcon: true) }
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        try snapshot([out.path, "600x400@1", "0.95", salt.folder.path, "--forecast"])
+        #expect(FileManager.default.fileExists(atPath: out.path))
+    }
+}
+
+/// A number that no picture can have ends as the command's usual error.
+@MainActor @Test func aBadNumberIsRefused() throws {
+    try withFolder { folder in
+        let out = folder.appending(path: "out.png").path, place = folder.appending(path: "none").path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for size in ["0x400@1", "1x1@1", "20x400@1", "600x110@1", "600x0@1", "600x400@0", "20000x400@1", "9000x400@2", "600x99999999999999999999@1", String(repeating: "9", count: 400) + "x400@1", "٦٠٠x400@1"] {
+            #expect(throws: SetupError.self, "\(size)") { try snapshot([out, size, "0.5", place]) }
+        }
+        for phase in ["nan", "inf", "-inf", "-0.1", "1.01", "1e300"] {
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, "600x400@1", phase, place]) }
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, phase, "0", place], asIcon: true) }
+        }
+        for longitude in ["nan", "inf"] { #expect(throws: SetupError.self, "\(longitude)") { try snapshot([out, "0.5", longitude, place], asIcon: true) } }
+        #expect(!FileManager.default.fileExists(atPath: out))
+        for (size, phase) in [("200x200@1", "0"), ("200x400@2", "1"), ("600x400@1", "0.5")] { try snapshot([out, size, phase, place]) }
+    }
+}

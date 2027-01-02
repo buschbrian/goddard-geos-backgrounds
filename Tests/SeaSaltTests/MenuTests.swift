@@ -151,6 +151,18 @@ private func blank(at file: URL) throws {
     }
 }
 
+/// Each folder is added up once for a menu, however many lines give its size.
+@MainActor @Test func aFolderIsAddedUpOnceForAMenu() throws {
+    try withLayers([.salt: 240, .dust: 240]) { stores in
+        let engine = Engine(stores: stores), contents = MenuContents(engine: engine), dust = stores.first { $0.species == .dust }!, size = 240 * FieldStore.fileSize
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size))
+        try Data(count: 1_000).write(to: dust.folder.appending(path: "more"))
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size) && contents.removable.first?.bytes == size)
+        // The next menu looks again.
+        #expect(MenuContents(engine: engine).removable.first?.bytes == size + 1_000)
+    }
+}
+
 /// While it is open the menu keeps its items, so the highlight does not jump, and only the words change.
 @MainActor @Test func anOpenMenuFollowsTheDownload() throws {
     try withLayers([.salt: 240, .rain: 45]) { stores in

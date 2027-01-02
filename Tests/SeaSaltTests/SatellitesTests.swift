@@ -118,6 +118,21 @@ private func view(_ longitude: Double, of city: Place? = nil) -> Engine.Moment {
     #expect(marks.shown.isEmpty)
 }
 
+/// Wallpapers are made again after many a choice, so the marks of an old one must go with it.
+@MainActor @Test func marksGoWithTheirLayer() throws {
+    weak var mark: AnyObject?
+    try autoreleasepool {
+        let marks = layer(try SatelliteFeed.decode(reply(["noaa20", "mms1", "mms2"], from: start, minutes: 20)))
+        update(marks, view(0), now: start + 600)
+        #expect(!marks.shown.isEmpty)
+        let all = try #require(Mirror(reflecting: marks).children.first { $0.label == "present" }?.value as? [AnyObject])
+        mark = all.first
+        #expect(mark != nil)
+    }
+    CATransaction.flush()
+    #expect(mark == nil)
+}
+
 /// 7.1 to 7.5 km a second over the ground's own frame, so 2,130 to 2,260 km in five minutes.
 @MainActor @Test func satellitesMoveAsFastAsTheyDo() throws {
     let tracks = try SatelliteFeed.decode(Data(contentsOf: file)), now = start.timeIntervalSince1970 + 600

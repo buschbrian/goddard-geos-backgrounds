@@ -11,12 +11,12 @@ enum LayerState: Equatable {
 
     /// isLoading is true for the choice on screen and for the layer being downloaded now.
     @MainActor
-    init(_ tracks: [Track], isLoading: Bool) {
+    init(_ tracks: [Track], isLoading: Bool, bytes: (Species) -> Int) {
         let missing = tracks.map { track in track.window.map { track.store.missing(in: $0).count } ?? FieldWindow.count }
         let all = FieldWindow.count * tracks.count, have = all - missing.reduce(0, +)
         let toGo = zip(tracks, missing).map { $0.species.downloadBytes / FieldWindow.count * $1 }.reduce(0, +)
         if missing.allSatisfy({ $0 <= Track.holesAllowed }), let newest = tracks.compactMap(\.window?.newest).min(by: { $0.date < $1.date }) {
-            self = .ready(newest: newest, bytes: tracks.map(\.store.bytesOnDisk).reduce(0, +))
+            self = .ready(newest: newest, bytes: tracks.map { bytes($0.species) }.reduce(0, +))
         } else if isLoading {
             self = tracks.first(where: \.isFilling)?.problem.map(LayerState.stopped) ?? .loading(have: have, of: all, toGo: toGo)
         } else {
@@ -94,7 +94,17 @@ struct MenuContents {
 
     func state(of show: Show) -> LayerState { state(of: engine.choice.species(of: show)) }
     private func state(of species: [Species]) -> LayerState {
-        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false)
+        LayerState(species.map { engine[$0] }, isLoading: species == engine.choice.species || loading.map { species == [$0] } ?? false, bytes: bytes)
+    }
+
+    /// Each layer's folder is added up once, for as long as these contents are used.
+    private final class Sizes { var known: [Species: Int] = [:] }
+    private let sizes = Sizes()
+    private func bytes(_ species: Species) -> Int {
+        if let known = sizes.known[species] { return known }
+        let size = engine[species].store.bytesOnDisk
+        sizes.known[species] = size
+        return size
     }
 
     /// The next choice in the subject whose data is already here, so that a key press never starts a large download.
@@ -114,7 +124,7 @@ struct MenuContents {
     /// Layers with data on disk that nothing on screen uses.
     var removable: [(species: Species, bytes: Int)] {
         Species.allCases.filter { engine.choice.unconfirmed.offers($0) && !engine.choice.species.contains($0) && !engine.layers.contains($0) }
-            .map { ($0, engine[$0].store.bytesOnDisk) }.filter { $0.1 > 0 }
+            .map { ($0, bytes($0)) }.filter { $0.1 > 0 }
     }
 
     /// A status as a short line with the rest under it, in lines of up to 24 characters.
