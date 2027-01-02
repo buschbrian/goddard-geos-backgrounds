@@ -17,7 +17,7 @@ private slots:
     /// A screen that has changed looks as one made for that moment would.
     void aChangedItemIsDrawnAgain() {
         if (!QDir(reference + "/data").exists()) QSKIP("No reference fields");
-        Engine engine({std::make_shared<FieldStore>(Species::Salt, reference + "/data/fields")}, Show::Salt);
+        Engine engine({std::make_shared<FieldStore>(Species::Salt, reference + "/data/fields", true)}, Show::Salt);
         const QSizeF size(1440, 900);
         ScreenState state;
         state.engine = &engine;
@@ -107,7 +107,7 @@ private slots:
         const Show show = *show::named(shown);
         std::vector<std::shared_ptr<FieldStore>> stores;
         for (Species s : show::species(show))
-            stores.push_back(std::make_shared<FieldStore>(s, reference + "/data/" + species::folderName(s)));
+            stores.push_back(std::make_shared<FieldStore>(s, reference + "/data/" + species::folderName(s), true));
         Engine engine(stores, show, forecast);
         engine.seek(phase);
 

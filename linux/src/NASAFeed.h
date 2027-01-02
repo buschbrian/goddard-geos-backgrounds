@@ -5,13 +5,21 @@
 #include "Task.h"
 #include <QByteArray>
 #include <functional>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
 struct FeedError : std::runtime_error {
     /// BadReply: the server did not send a field: a page, an error, or a reply cut short.
     /// BadField: the server sent this field, and it is no good.
-    enum Kind { BadReply, BadField } kind;
+    /// Missing: the server has no such page.
+    enum Kind { BadReply, BadField, Missing } kind;
     FeedError(Kind kind, const QString &what) : std::runtime_error(what.toStdString()), kind(kind) {}
+};
+/// The server asked for fewer requests. Seconds to wait, or 0 if it did not say.
+struct BusyError : FeedError {
+    double wait;
+    explicit BusyError(double wait) : FeedError(BadReply, QStringLiteral("The server is busy")), wait(wait) {}
 };
 struct NetworkError : std::runtime_error {
     enum Kind { Offline, Metered, Insecure, NoAnswer } kind;
@@ -33,15 +41,39 @@ struct Catalog {
     bool covers(const ForecastRun &, const ModelStep &analysis) const;
 };
 
-struct NASAFeed {
-    /// NASA paces each connection. On December 31, 2026 six took twice as many fields a second as three,
-    /// and ten took about half as many again as six, with none refused.
-    static constexpr int atOnce = 10;
-    /// Seconds for one whole reply. Ten carbon fields at once on a slow line.
-    static constexpr int longestReply = 900;
+/// What every layer's requests to NASA's server have in common: how many are under way, and a wait after the server fails.
+struct Pace {
+    /// Failures with no field arriving between them, before all requests wait.
+    static constexpr int patience = 3;
+    /// Seconds. The wait doubles each time, and a longer one that the server asks for is not believed.
+    static constexpr double shortest = 60, longest = 900, longestAsked = 3600;
 
-    /// An address and the seconds to wait for a server that sends nothing. Tests put a server of their own here.
-    std::function<Task<QByteArray>(QString, int)> get = [](QString address, int timeout) { return fetch(address, timeout); };
+    int running = 0;
+    std::vector<Gate> waiting;
+    std::function<double()> now = secondsSinceStart;
+
+    bool isResting() const { return now() < until; }
+    void failed(double asked = 0);
+    /// A field arrived. A wait that has begun goes on.
+    void arrived() { failures = rests = 0; }
+
+private:
+    int failures = 0, rests = 0;
+    double until = 0;
+};
+
+struct NASAFeed {
+    /// Requests under way at one time, whatever they are for. On December 31, 2026 NASA's server gave fields faster the more
+    /// were asked for, up to ten at once. The next day it refused a computer after a burst.
+    static constexpr int atOnce = 4;
+    /// Seconds for one whole reply. Carbon fields side by side on a slow line.
+    static constexpr int longestReply = 900;
+    /// Bytes. NASA's catalog pages are far smaller.
+    static constexpr qint64 longestPage = 2'000'000;
+
+    /// An address, the seconds to wait for a server that sends nothing, and the most bytes to take. Tests put a server of their own here.
+    std::function<Task<QByteArray>(QString, int, qint64)> get = fetch;
+    std::shared_ptr<Pace> pace = std::make_shared<Pace>();
 
     /// The feed must outlive these.
     Task<Catalog> catalog(Species) const;
@@ -57,5 +89,11 @@ struct NASAFeed {
     /// Rejects a field unless its grid, values and own timestamp are all as expected.
     static QByteArray decode(const QByteArray &reply, Species, const ModelStep &expecting);
     /// Never on a metered network. Throws NetworkError or FeedError. Stops a reply longer than `largest` as it arrives.
-    static Task<QByteArray> fetch(QString address, int timeout, qint64 largest = 0);
+    static Task<QByteArray> fetch(QString address, int timeout, qint64 largest);
+    /// Seconds from a Retry-After header, as a number or a date.
+    static double retryAfter(const QByteArray &header, const QDateTime &now);
+
+private:
+    /// Waits for its turn. While the server is left alone it throws at once, and nothing is asked.
+    Task<QByteArray> ask(QString address, int timeout, qint64 largest) const;
 };

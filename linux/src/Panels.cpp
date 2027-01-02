@@ -19,6 +19,7 @@ struct Panels::Written {
     std::optional<QString> status;
     bool isWaiting;
     std::optional<int> here;
+    bool isNoted;
     bool operator==(const Written &) const = default;
 };
 
@@ -27,6 +28,7 @@ struct Panels::Numbers {
     ModelStep step;
     FieldWindow window;
     std::vector<int> revisions;
+    bool isNoted;
     bool operator==(const Numbers &) const = default;
 };
 
@@ -392,8 +394,16 @@ bool Panels::update(const ScreenState &state, const Statistics &statistics) {
     const bool counts = moment.window && !moment.isWaiting;
     // A first load says how far it is, whatever is turned off.
     const bool dates = labels && (layout->shows(Panel::Timeline) || moment.isWaiting || moment.loaded);
+    // The note at the timeline says that a forecast is experimental. Without it, or while it counts a first load, the words beside the date do.
+    isNoted = dates && !moment.loaded;
     // The word Forecast is on screen whenever a forecast is, with or without the date panel that says it.
-    const bool isSaid = labels && (!layout->statistics || layout->shows(Panel::Date));
+    const bool isSaid = labels && (layout->statistics ? layout->shows(Panel::Date) : dates);
+    if (!layout->statistics) {
+        // At the color scale, or if that is there, in place of the timeline.
+        const bool hasScale = labels && layout->shows(Panel::Legend), onLeft = layout->isOnLeft(hasScale ? timeline : layout->scale);
+        const QRectF &r = hasScale ? timeline : layout->scale;
+        put(word, {}, onLeft ? r.left() : r.right(), r.bottom() - (hasScale ? Layout::titleLine : Layout::noteLine), onLeft ? E::Left : E::Right);
+    }
     // The short credit is there whenever the full one is not.
     const std::array<double, Piece::GroupCount> next{labels ? moment.captions : 0, dates ? moment.captions : 0,
                                                      state.showsPanels ? moment.captions : 0, state.showsPanels && counts ? moment.captions : 0,
@@ -614,14 +624,14 @@ void Panels::updatePanels(const Moment &moment, const Statistics &statistics, En
         }
     const FieldID shown = window.shown(moment.phase);
     const ModelStep step = shown.step;
-    const Numbers current{layers, step, window, revisions};
+    const Numbers current{layers, step, window, revisions, isNoted};
     if (numbers && *numbers == current) return;
     numbers = std::make_shared<const Numbers>(current);
 
     const bool isForecast = shown.run.has_value(), isShared = layers.size() > 1;
     const auto label = step.labelParts();
     say(day, (isForecast ? u("Forecast, ") : QString()) + label.first);
-    say(time, label.second);
+    say(time, label.second + (isForecast && !isNoted ? u(", experimental") : QString()));
     say(average, shown.run && layout->flanks ? u("Run started ") + shown.run->label()
                  : u(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours"));
     say(facts[5].second, !window.run ? QString::asprintf("%d fields, %d days", FieldWindow::count, FieldWindow::days)
@@ -840,10 +850,6 @@ void Panels::placeLabels() {
     // Where the date would be.
     if (const auto &r = layout->statistics)
         put(word, o, layout->isOnLeft(*r) ? r->left() : r->right(), r->top() + Layout::upperLine(0), layout->isOnLeft(*r) ? E::Left : E::Right);
-    else {
-        const bool onLeft = layout->isOnLeft(layout->scale);
-        put(word, o, onLeft ? layout->scale.left() : layout->scale.right(), below(layout->scale, Layout::noteLine), onLeft ? E::Left : E::Right);
-    }
 
     // The first bar is on top. Two bars leave room for their names.
     const double left = isShared ? r.left() + 62 : r.left(), width = r.right() - left;
@@ -910,7 +916,7 @@ void Panels::updateLabels(const Moment &moment, const std::optional<QString> &st
         here = sum;
     } else if (!moment.isWaiting) here = std::nullopt;
     else here = 0;
-    const Written words{moment.window, moment.label, moment.run, status, moment.isWaiting, here};
+    const Written words{moment.window, moment.label, moment.run, status, moment.isWaiting, here, isNoted};
     // Whole half-points keep this from redrawing on every frame.
     const double to = std::round(timeline.width() * moment.phase * 2) / 2;
     if (moment.window != window) {
@@ -955,7 +961,7 @@ void Panels::updateLabels(const Moment &moment, const std::optional<QString> &st
         say(date, hasPanels ? QString() : moment.label.value_or(waiting));
         say(span, !hasPanels ? QString() : !moment.label ? waiting : hasLegend || forecast ? QString()
                   : QString::asprintf("%d days", FieldWindow::days) + (moment.window && moment.window->run ? u(", then 5 of forecast") : QString()));
-        say(run, moment.run ? u("Forecast, run started ") + moment.run->label() : QString());
+        say(run, !moment.run ? QString() : isNoted ? u("Forecast, run started ") + moment.run->label() : u("Forecast, experimental"));
         say(markDate, moment.window ? moment.window->newest.dayLabel() : QString());
         say(first, moment.window ? moment.window->oldest().dayLabel() : QString());
         say(last, moment.window ? moment.window->last().dayLabel() : QString());

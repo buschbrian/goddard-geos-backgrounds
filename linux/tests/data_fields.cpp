@@ -164,7 +164,7 @@ private slots:
             FieldStore store(Species::Salt, path);
             for (const int k : {-400, 0}) store.save(flat(0.1f), step.advanced(k));
             for (const int i : {0, 8, 16}) store.forecast(ForecastRun::dayOf(step.advanced(i)))->save(flat(0), step.advanced(i));
-            QFile part(path + u"/20261215_1330.f16.AbCdEf"_s);
+            QFile part(path + u"/20261215_1330.f16.sb-AbCdEf"_s);
             QVERIFY(part.open(QIODevice::WriteOnly) && part.setFileTime(QDateTime::currentDateTime().addSecs(-9000), QFileDevice::FileModificationTime));
         }
         const auto list = [&] {
@@ -183,6 +183,44 @@ private slots:
         store.pruneForecasts(std::vector<ForecastRun>{});
         store.forecast(ForecastRun::dayOf(step.advanced(80)));
         QCOMPARE(list(), before);
+    }
+
+    /// A link in place of the forecasts, of one run or of the mark leads to what belongs to someone else.
+    void nothingIsDeletedOrWrittenThroughALink() {
+        const QTemporaryDir folder;
+        const QString other = folder.filePath(u"other"_s), path = folder.filePath(u"fields"_s);
+        {
+            FieldStore theirs(Species::Salt, other);
+            for (const int i : {0, 8, 16}) theirs.forecast(ForecastRun::dayOf(step.advanced(i)))->save(flat(0), step.advanced(i));
+        }
+        const auto count = [&] {
+            int all = 0;
+            for (QDirIterator i(other, QDir::Files, QDirIterator::Subdirectories); i.hasNext(); i.next()) ++all;
+            return all;
+        };
+        const FieldWindow window{step.advanced(100), {}};
+        {
+            FieldStore store(Species::Salt, path);
+            QVERIFY(QFile::link(other + u"/forecast"_s, path + u"/forecast"_s));
+            store.pruneForecasts(window);
+            store.pruneForecasts(std::vector<ForecastRun>{});
+            QVERIFY(!store.forecast(run) && count() == 3);
+            // A picture only reads.
+            QVERIFY(FieldStore(Species::Salt, path, true).forecast(run));
+        }
+        QVERIFY(QFile::remove(path + u"/forecast"_s) && QDir(path).mkdir(u"forecast"_s));
+        QVERIFY(QFile::link(other + u"/forecast/"_s + run.name(), path + u"/forecast/"_s + run.name()));
+        FieldStore store(Species::Salt, path);
+        store.pruneForecasts(window);
+        QVERIFY(!store.forecast(run) && count() == 3 && QFileInfo(path + u"/forecast/"_s + run.name()).isSymLink());
+
+        QFile words(other + u"/notes"_s);
+        QVERIFY(words.open(QIODevice::WriteOnly) && words.write("mine") == 4);
+        words.close();
+        QVERIFY(QFile::link(words.fileName(), path + u"/last-shown"_s));
+        store.markShown();
+        QVERIFY(words.size() == 4 && store.wasShown() && !QFileInfo(path + u"/last-shown"_s).isSymLink());
+        QCOMPARE(QDir(path).entryList(QDir::Files), QStringList{u"last-shown"_s});
     }
 
     void aSmallValueNeverReadsAsNothing() {
@@ -221,14 +259,14 @@ private slots:
 
     void leftoverPartsOfFilesAreCleared() {
         const QTemporaryDir folder;
-        for (const auto &[name, age] : {std::pair(u"20261215_1330.f16.AbCdEf"_s, 7200), {u"20261215_1330.f16.GhIjKl"_s, 10}, {u"20261215_1330.f16.sb-ad16a09f"_s, 7200}, {u"notes.txt"_s, 7200}, {u"notes.f16.AbCdEf"_s, 7200}, {u"20261215_1330.f16.old-copy"_s, 7200}}) {
+        for (const auto &[name, age] : {std::pair(u"20261215_1330.f16.sb-AbCdEf"_s, 7200), {u"20261215_1330.f16.sb-GhIjKl"_s, 10}, {u"last-shown.sb-AbCdEf"_s, 7200}, {u"20261215_1330.f16.backup"_s, 7200}, {u"20261215_1330.f16.sb-ad16a09f"_s, 7200}, {u"notes.txt"_s, 7200}, {u"notes.f16.AbCdEf"_s, 7200}, {u"20261215_1330.f16.old-copy"_s, 7200}}) {
             QFile file(folder.filePath(name));
             QVERIFY(file.open(QIODevice::WriteOnly) && file.setFileTime(QDateTime::currentDateTime().addSecs(-age), QFileDevice::FileModificationTime));
         }
         FieldStore store(Species::Salt, folder.path());
-        QCOMPARE(QDir(folder.path()).entryList(QDir::Files), (QStringList{u"20261215_1330.f16.GhIjKl"_s, u"20261215_1330.f16.old-copy"_s, u"notes.f16.AbCdEf"_s, u"notes.txt"_s}));
+        QCOMPARE(QDir(folder.path()).entryList(QDir::Files), (QStringList{u"20261215_1330.f16.backup"_s, u"20261215_1330.f16.old-copy"_s, u"20261215_1330.f16.sb-GhIjKl"_s, u"notes.f16.AbCdEf"_s, u"notes.txt"_s}));
         store.save(flat(0.1f), step);
-        QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 5);
+        QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 6);
         QCOMPARE(store.bytesOnDisk(), FieldStore::fileSize);
         // A cut file is not a field.
         QFile cut(folder.filePath(u"20261215_1630.f16"_s));

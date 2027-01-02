@@ -16,10 +16,12 @@ struct Freshness {
     std::optional<QDateTime> next;
     /// One plain sentence without a period.
     QString state;
+    /// The days on screen are whole, and newer ones could not be loaded. Nothing else says so.
+    bool isStopped = false;
     bool operator==(const Freshness &) const = default;
 
     struct Words { QString title, times; };
-    /// The least current of the layers shown, in words. Nothing until all are whole, because the download then says more.
+    /// The least current of the layers shown, in words. Nothing while one is being loaded, because the download then says more.
     static std::optional<Words> summary(const std::vector<Freshness> &, const QTimeZone & = QTimeZone::systemTimeZone());
 };
 
@@ -36,7 +38,9 @@ public:
     void followSystem();
     /// Does nothing if data was checked in the last 10 minutes.
     void checkSoon();
-    /// Call when the choice of layers changes, or the forecast is turned on or off.
+    /// Call when a layer is chosen. A pass under way goes on if the same has to be loaded.
+    void choiceChanged();
+    /// Call when what has to be loaded changes, the forecast is turned on or off, or someone asks.
     void checkNow();
     /// Stops loading a layer that is not on screen, so that it can be removed. Wait for it before Engine::remove.
     Task<void> stop(Species);
