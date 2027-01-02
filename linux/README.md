@@ -8,7 +8,7 @@ It is made for [Omarchy](https://omarchy.org) 4 first. It should run on any desk
 
 ## Install
 
-On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBUILD). In an empty folder:
+On Arch and Omarchy, [the main README](../README.md#linux-arch-and-omarchy) says how to install a released version. To build the newest commit instead, use [packaging/PKGBUILD](packaging/PKGBUILD), whose package is named `geos-visualization-background-git`. In an empty folder:
 
     curl -LO https://raw.githubusercontent.com/buschbrian/geos-visualization-background/main/linux/packaging/PKGBUILD
     makepkg -si

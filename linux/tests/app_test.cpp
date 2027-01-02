@@ -321,6 +321,13 @@ private slots:
         QVERIFY(again.show == Show::SulfateNitrate && again.theme == ThemeChoice::Day && again.secondsPerDay == 2 && again.showPlaces && again.ownCities.size() == 1 && again.includeForecast);
     }
 
+    void theProgramSaysItsVersion() {
+        QProcess program;
+        program.start(PROGRAM, {"--version"});
+        QVERIFY(program.waitForFinished() && program.exitCode() == 0);
+        QCOMPARE(program.readAllStandardOutput(), QByteArray("0.1.0\n"));
+    }
+
     void onlyWhatIsNotInUseIsRemoved() {
         App app;
         QVERIFY(app.run({"layer", "salt"}).ok);
