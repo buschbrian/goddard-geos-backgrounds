@@ -182,7 +182,14 @@ final class Updater {
             for species in group { engine[species].store.markShown() }
             ok = await update(group) && ok
         }
-        for species in layers where engine.includesForecast && species.hasForecast && engine.choice.species.contains(species) { ok = await updateForecast(species) && ok }
+        var trouble: (species: Species, words: String)?
+        for species in layers where engine.includesForecast && species.hasForecast && engine.choice.species.contains(species) {
+            let isWell = await updateForecast(species)
+            if !isWell, trouble == nil, let words = engine.forecastStatus { trouble = (species, words) }
+            ok = isWell && ok
+        }
+        // One that loaded does not hide that another did not.
+        if let trouble, engine.choice.species.contains(trouble.species) { engine.forecastStatus = trouble.words }
         // The others wait until all is well with these, and one that fails is tried again at the next check.
         // Whole ones take a moment. Then the one with the least to go.
         isBehind = true
@@ -266,7 +273,7 @@ final class Updater {
         func say(_ words: String?) { if engine.choice.species.contains(species) { engine.forecastStatus = words } }
         do {
             guard let (run, catalog) = try await feed.run(of: species, after: newest), let fields = store.forecast(run) else {
-                say("No forecast to show yet")
+                say(track.window?.run == nil ? "No forecast to show yet" : "No newer forecast yet")
                 return true
             }
             let window = FieldWindow(newest: newest, run: run), job = Job(species: species, track: track, catalog: catalog, window: window, run: run)

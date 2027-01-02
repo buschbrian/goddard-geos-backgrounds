@@ -140,7 +140,7 @@ struct MenuContents {
     private var forecastWords: String {
         guard engine.includesForecast, let window = engine.window else { return "" }
         if !engine.layers.allSatisfy(\.hasForecast) { return "\nNo forecast for this layer" }
-        if window.run != nil { return "\nForecast to \(window.last.dayLabel)" }
+        if window.run != nil { return "\nForecast, experimental\nto \(window.last.dayLabel)" }
         return engine.nextRun != nil ? "\nForecast next loop" : "\nNo forecast yet"
     }
 
@@ -244,6 +244,9 @@ struct MenuContents {
         let next = next
         let compress = item("Compress Stored Data", #selector(App.toggleCompression), on: compresses, under: compressionWords)
         compress.toolTip = "Stores each field in about half the space, with every value kept exactly. An older version of this app cannot read those files."
+        // The state of the data, and under it why the forecast is not a newer one.
+        let forecast = engine.includesForecast ? engine.forecastStatus : nil
+        let news = Freshness.summary(freshness).map { [item($0.title, under: $0.times + (forecast.map { "\n" + $0 } ?? ""))] } ?? forecast.map { [item($0)] } ?? []
         let removals = removable.map { item("\($0.species.name), \(LayerState.size($0.bytes))…", #selector(App.removeData), tag: Species.allCases.firstIndex(of: $0.species)!) }
         all += [line(),
                 item("5-Day Forecast", #selector(App.toggleForecast), key: "f", on: engine.includesForecast),
@@ -263,7 +266,7 @@ struct MenuContents {
                     item("Smoothest Motion on Battery", lighter.isOn(memory: memory) ? nil : #selector(App.toggleFullRate), on: fullRateOnBattery),
                     heading("Speed")] + Self.speeds.enumerated().map { item($1.name, #selector(App.setSpeed), on: engine.secondsPerDay == $1.seconds, tag: $0) }
                     + group("Lighter", lighter, #selector(App.setLighter)) { $0 == .automatic ? "Automatic (\($0.isOn(memory: memory) ? "on" : "off") for this Mac)" : $0.name }),
-                submenu("Data", (Freshness.summary(freshness).map { [item($0.title, under: $0.times)] } ?? []) + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
+                submenu("Data", news + [item("Check for New Data Now", #selector(App.checkForData), key: "u"),
                                  item("About the Data", #selector(App.about), key: "i"),
                                  compress,
                                  heading("Remove from This Mac")] + (removals.isEmpty ? [item("Nothing to remove")] : removals)),

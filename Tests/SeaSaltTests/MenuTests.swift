@@ -273,6 +273,15 @@ private func blank(at file: URL) throws {
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
         #expect(every(items).contains { $0.title == "Data: Up to date" })
         #expect(every(items).contains { $0.action == #selector(App.checkForData) })
+        // An old forecast that could not be replaced is explained there too, also while the layer has a gap. With the forecast off there is nothing to explain.
+        let failed = "The forecast did not load. Trying again soon"
+        for isOn in [true, false] {
+            let engine = Engine(stores: stores, includesForecast: isOn)
+            engine.forecastStatus = failed
+            let told = every(MenuContents(engine: engine, freshness: [current]).items()).first { $0.title == "Data: Up to date" }?.accessibilityLabel()
+            #expect(told?.hasPrefix("Data: Up to date. Checked at ") == true && told?.hasSuffix(failed) == isOn)
+            #expect(every(MenuContents(engine: engine, freshness: [loading]).items()).contains { $0.title == failed } == isOn)
+        }
     }
 }
 
@@ -348,11 +357,12 @@ private func blank(at file: URL) throws {
             for species in engine.choice.species { engine[species].problem = problem }
             if here == 60 { #expect(!engine.statuses.isEmpty) }
             engine.paused = problem == nil && here == 60
+            engine.forecastStatus = "The forecast did not load. Trying again soon"
             let menu = NSMenu()
             menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")], own: [long]).items()
             #expect(menu.size.width <= 290, "\(show), \(problem ?? "loading"): \(menu.size.width)")
             for inner in menu.items.compactMap(\.submenu) { #expect(inner.size.width <= 320, "\(inner.title): \(inner.size.width)") }
-            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
+            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast, experimental\nto 5 Jan") }
         }
     } }
 }
