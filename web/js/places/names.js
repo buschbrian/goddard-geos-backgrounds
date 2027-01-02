@@ -38,6 +38,8 @@ export class Names {
   #fades;       // how far each name has faded in, whether it has its place, and that place
   #turns;       // only for the home and the city visited, whose names go to another side where the symbol of an event needs the place
   #last;
+  #count = 0;   // of what stood in the way in the last frame
+  isFading = false;   // another frame is needed, though the globe stands still
   #settling = 0;   // seconds after a visit in which names still take their time
 
   /** measure(text, kind) gives a width, which is asked for once for each name. A person's own cities come first, the home before the others. */
@@ -138,14 +140,18 @@ export class Names {
   /** The names that show, the most important first: { place, x, y, box, opacity, dot, name: { x, y }, note }. x and y are those of the dot and of the
    *  middle of the words, opacity is that of the words and dot that of the dot. at is a time in seconds; without one, as in a still, every name is there at once.
    *  Every strength follows from where the globe is, so names fade as they meet and never blink. Home comes first, then events, then cities.
-   *  Only a crowded list needs the time. During a visit names take turns as in a crowded list, and the city visited comes first. */
-  update(look, { visit = null, events = [], at = null } = {}) {
+   *  Only a crowded list needs the time. During a visit names take turns as in a crowded list, and the city visited comes first.
+   *  blocks are boxes that no name may be in, such as the page's own words, which the app's globe never reaches. */
+  update(look, { visit = null, events = [], blocks = [], at = null } = {}) {
     // An event's name, its mark and its track each need their own room, and more than a city does, or its name and a city's read as one.
     const held = events.flatMap((event) => [...(event.opacity > 0 ? [{ box: event.box, strength: event.opacity }] : []), ...event.marks.map((box) => ({ box, strength: event.markOpacity }))])
       .map(({ box, strength }) => ({ box: grown(box, APART), strength }));
     const passed = at === null || this.#last === undefined ? Infinity : at - this.#last, step = passed < 0 || passed > 1 ? 1 : passed / FADE;
     this.#last = at ?? undefined;
-    this.#settling = visit ? 1 : Math.max(this.#settling - passed, 0);
+    // What comes or goes at once, as a menu does, leaves the names their time too.
+    this.#settling = visit || this.#count !== events.length + blocks.length ? 1 : Math.max(this.#settling - passed, 0);
+    this.#count = events.length + blocks.length;
+    this.isFading = false;
     const takesTurns = this.#crowded || !!visit, first = this.#visited(visit), shown = [], fades = this.#fades;
     const order = this.#marks.map((_, n) => (first < 0 ? n : n === 0 ? first : n <= first ? n - 1 : n));
     for (const [n, i] of order.entries()) {
@@ -153,26 +159,29 @@ export class Names {
       if (!anchor) { fades[i] = { value: 0, isOn: false, box: null }; continue; }
       if (this.#turns[i].next) {
         this.#turns[i].value -= step;
+        this.isFading = true;
         if (this.#turns[i].value <= 0) this.#turns[i] = { at: this.#turns[i].next, next: null, value: step < 1 ? 0 : 1 };
       }
       const turn = this.#turns[i], { box, whole, hasNote } = this.#room(mark, anchor, look, visit, turn.at);
       // Names of events make room for it first.
-      if (!turn.next && turn.value < 1 && !events.some((event) => event.opacity > 0 && meet(event.box, whole))) turn.value = Math.min(turn.value + step, 1);
+      if (!turn.next && turn.value < 1 && !events.some((event) => event.opacity > 0 && meet(event.box, whole))) [turn.value, this.isFading] = [Math.min(turn.value + step, 1), true];
       const most = this.#strength(box, anchor.facing, look);
       let strength = most;
       // Events have made room for the home, which is the first of the marks. On a visit they make room for the city visited instead, which is then the first.
       const before = (place.isHome && !visit) || (i === first && n === 0) ? [] : held;
       if (takesTurns) {
         const fade = fades[i], room = grown(whole, fade.isOn ? STAY : COME);
-        fade.isOn = strength > 0 && (!visit?.isMoving || (i === first && visit.showsPlace)) && !before.some((other) => other.strength > 0 && meet(room, other.box));
+        fade.isOn = strength > 0 && (!visit?.isMoving || (i === first && visit.showsPlace)) && !before.some((other) => other.strength > 0 && meet(room, other.box)) && !blocks.some((other) => meet(room, other));
         fade.box = whole;
         // It waits for a name that is leaving the same spot.
         const waits = fade.isOn && step < 1 && fade.value < 1 && fades.some((other, k) => k !== i && other.value > 0 && meet(other.box, whole));
         fade.value = !fade.isOn ? Math.max(fade.value - step, 0) : waits ? fade.value : Math.min(fade.value + step, 1);
         if (fade.isOn) held.push({ box: whole, strength: 1 });
         strength = Math.min(strength, fade.value);
+        if (fade.isOn ? fade.value < 1 && !waits : fade.value > 0) this.isFading = true;
       } else {
         for (const other of before) if (strength > 0) strength = Math.min(strength, Math.max((gap(whole, other.box) - 4) / 5, 1 - other.strength * 10));
+        for (const other of blocks) strength = Math.min(strength, (gap(whole, other) - 4) / 5);
         // Never more than it has near the edge of the globe.
         if (this.#settling > 0) strength = Math.min(Math.max(strength, fades[i].value - step), fades[i].value + step, most);
         fades[i] = { value: Math.max(strength, 0), isOn: strength > 0, box: whole };
@@ -187,6 +196,8 @@ export class Names {
         note: hasNote ? { text: this.note.text, x: middle(this.#measure(this.note.text, "note")), y: box.y + height + KINDS.note.height / 2 } : null,
       });
     }
+    if (at === null) this.#settling = 0;
+    if (this.#settling > 0 && !visit) this.isFading = true;
     return shown;
   }
 }

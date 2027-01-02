@@ -2,10 +2,9 @@
 import { fixed } from "../numbers.js";
 import { place } from "./cities.js";
 
-/** From what this browser kept. Anything that is no city is left out, and only the first home is one. */
-export function readOwn(text) {
-  let saved = null, hasHome = false;
-  try { saved = JSON.parse(text); } catch { /* as if nothing was kept */ }
+/** From the list this browser kept. Anything that is no city is left out, and only the first home is one. */
+export function readOwn(saved) {
+  let hasHome = false;
   return (Array.isArray(saved) ? saved : []).flatMap((one) => {
     const { name, latitude, longitude, home } = one ?? {};
     if (typeof name !== "string" || !name || !(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) || typeof latitude !== "number" || typeof longitude !== "number") return [];
@@ -14,7 +13,7 @@ export function readOwn(text) {
     return [place(name, latitude, longitude, isHome)];
   });
 }
-export const keepOwn = (own) => JSON.stringify(own.map(({ name, latitude, longitude, isHome }) => ({ name, latitude, longitude, home: isHome })));
+export const keepOwn = (own) => own.map(({ name, latitude, longitude, isHome }) => ({ name, latitude, longitude, home: isHome }));
 
 const as = (city, isHome) => place(city.name, city.latitude, city.longitude, isHome);
 /** One more city, in place of another of the same name. A new home takes over from the old one, which stays as a city. */

@@ -13,20 +13,29 @@ export const short = (name) => ([...name].length > 24 ? `${[...name].slice(0, 23
 export const entry = (city) => (city.isHome ? `${short(city.name)} (Home)` : short(city.name));
 export const remove = (city) => `Remove ${short(city.name)}`;
 
+const number = (count) => count.toLocaleString("en-US");
 export const ask = (isHome, count) => ({
   title: isHome ? "Set your home city" : "Add a city",
-  words: `Type a city, such as Nairobi, or a latitude and longitude, such as 40.69, -111.88. The name is looked up in this page's own list of ${count} cities, and nothing is sent.`,
+  words: `Type a city, such as New York, or a latitude and longitude, such as 40.69, -111.88. The name is looked up in this page's own list of ${number(count)} cities, and nothing is sent.`,
 });
 /** For a text that gave neither coordinates nor a city. With a number in it, it was meant as coordinates. */
 export const nothing = (text, count) => (/\p{N}/u.test(text)
   ? { title: `“${text}” could not be read`, words: "Type a latitude and longitude like 40.69, -111.88 or 40.69° N, 111.88° W, or the name of a city. Nothing was sent." }
-  : { title: `No place was found for “${text}”`, words: `Check the spelling, or type its latitude and longitude. The list has only ${count} cities.` });
+  : { title: `No place was found for “${text}”`, words: `Check the spelling, or type its latitude and longitude. The list has ${number(count)} cities.` });
 /** now and better are views: the one that is on, and the one that shows the city. */
 export function confirm(city, isHome, now, better) {
   const advice = now === better ? "" : isHome ? `\nThe view changes to ${better.name}, so that it shows.` : `\nIt hardly shows in the view ${now.name}. ${better.name}, under Appearance, shows it.`;
-  return { title: "Add this city?", words: `${city.name ? `${city.name}\n` : ""}${position(city)}${advice}`, label: "Name on the globe:" };
+  return { title: "Add this city?", words: `${city.name ? `${[city.name, city.where].filter(Boolean).join(", ")}\n` : ""}${position(city)}${advice}`, label: "Name on the globe:" };
 }
 /** What goes on the globe: the name as it was typed, or the coordinates without one. */
 export const named = (typed, at) => [...typed.trim()].slice(0, 40).join("") || position(at);
 
+/** For the browser's own location, which is asked for only with this button. */
+export const LOCATION = {
+  name: "Use My Location", words: "Your browser finds it, and may ask its maker's service to. What it gives stays in this browser.", waits: "Asking your browser…",
+  refused: "The browser was not allowed to give the location. Type a city, or a latitude and longitude.", failed: "The browser could not find the location. Type a city, or a latitude and longitude.",
+};
 export const NO_LINE = "No 30-day line for this spot";
+export const NO_FILE = "The 30-day line could not be loaded";
+/** What the value at home is, as About.swift says it. */
+export const VALUE = "It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.";

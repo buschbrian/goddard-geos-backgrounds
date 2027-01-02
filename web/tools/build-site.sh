@@ -15,4 +15,5 @@ done
 cp shaders/*.wgsl dist/shaders/
 cp core/core.js core/core.wasm dist/core/
 cp resources/black-marble-2016.jpg resources/land-50m.bin resources/borders-50m.bin resources/cities.txt dist/resources/
+cp js/places/world.txt dist/js/places/
 find dist -type f -exec wc -c {} + | sort -k 2
