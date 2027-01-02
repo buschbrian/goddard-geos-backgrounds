@@ -18,8 +18,8 @@ struct Reply {
 class Control : public QObject {
     Q_OBJECT
 public:
-    /// $XDG_RUNTIME_DIR/goddard-geos-backgrounds.sock
-    static QString defaultPath();
+    /// $XDG_RUNTIME_DIR/geos-visualization-background.sock
+    static QString defaultPath(const QString &name = "geos-visualization-background");
 
     explicit Control(std::function<Reply(const QStringList &)> answer, const QString &path = defaultPath(), QObject *parent = nullptr);
     /// Takes the one lock, before anything shared is touched. False if another copy has it. Throws std::runtime_error if it cannot be made.

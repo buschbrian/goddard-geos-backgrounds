@@ -72,7 +72,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             matchDaylight()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Goddard GEOS Backgrounds could not start"
+            alert.messageText = "GEOS Visualization Background could not start"
             alert.informativeText = String(describing: error)
             alert.runModal()
             return NSApp.terminate(nil)
@@ -81,9 +81,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         matchReduceMotion()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "Goddard GEOS Backgrounds")
-        statusItem.button?.setAccessibilityLabel("Goddard GEOS Backgrounds")
-        statusItem.button?.toolTip = "Goddard GEOS Backgrounds"
+        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "GEOS Visualization Background")
+        statusItem.button?.setAccessibilityLabel("GEOS Visualization Background")
+        statusItem.button?.toolTip = "GEOS Visualization Background"
         let menu = NSMenu()
         menu.delegate = self
         NSApp.mainMenu = About.makeKeys()
@@ -106,6 +106,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.matchPower()
                 // The present goes on while the loop is paused.
                 if self?.engine.daylight == .now { self?.redrawIfPaused() }
+                // One that still opens at login may start after this one.
+                FormerName.copies().forEach { $0.terminate() }
             }
         }
         updater = Updater(engine: engine)

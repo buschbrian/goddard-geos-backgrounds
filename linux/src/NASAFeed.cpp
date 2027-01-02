@@ -244,7 +244,7 @@ Task<QByteArray> NASAFeed::fetch(QString address, int timeout, qint64 largest) {
     static QPointer<QNetworkAccessManager> manager;
     if (!manager) manager = new QNetworkAccessManager(qApp);
     QNetworkRequest request{QUrl(address)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, u"GoddardGEOSBackgrounds"_s);
+    request.setHeader(QNetworkRequest::UserAgentHeader, u"GEOSVisualizationBackground"_s);
     request.setTransferTimeout(timeout * 1000);
     // A connection for each field, because that is what NASA paces.
     request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);

@@ -4,8 +4,8 @@
 <dict>
 	<key>CFBundleExecutable</key><string>SeaSaltBackground</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundleIdentifier</key><string>io.github.buschbrian.goddard-geos-backgrounds</string>
-	<key>CFBundleName</key><string>Goddard GEOS Backgrounds</string>
+	<key>CFBundleIdentifier</key><string>io.github.buschbrian.geos-visualization-background</string>
+	<key>CFBundleName</key><string>GEOS Visualization Background</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>1.0</string>
 	<key>CFBundleVersion</key><string>1</string>

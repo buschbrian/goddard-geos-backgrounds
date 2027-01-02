@@ -3,14 +3,19 @@
 #include "LayerState.h"
 #include "Layout.h"
 #include "Track.h"
+#include <QDeadlineTimer>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <algorithm>
+#include <filesystem>
 
-const QString App::help = R"(goddard-geos-backgrounds                      start, if no copy runs
-goddard-geos-backgrounds COMMAND              tell the running copy
+const QString App::help = R"(geos-visualization-background                 start, if no copy runs
+geos-visualization-background COMMAND         tell the running copy
 
   layer NAME        salt, dust, together, carbon, sulfate-nitrate, all-aerosols, vapor, rain, turns
   next              the next layer that is already downloaded
@@ -49,10 +54,10 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   status [--json]   without your cities and where they are, which city list tells
   quit
 
-goddard-geos-backgrounds watch                say "drawing" and "gone" as the globe comes and goes
-goddard-geos-backgrounds omarchy on|off       the Omarchy plugin and its menu entries
-goddard-geos-backgrounds --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [options]
-goddard-geos-backgrounds --version)";
+geos-visualization-background watch           say "drawing" and "gone" as the globe comes and goes
+geos-visualization-background omarchy on|off  the Omarchy plugin and its menu entries
+geos-visualization-background --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [options]
+geos-visualization-background --version)";
 
 static std::vector<std::shared_ptr<FieldStore>> stores() {
     std::vector<std::shared_ptr<FieldStore>> all;
@@ -60,13 +65,50 @@ static std::vector<std::shared_ptr<FieldStore>> stores() {
     return all;
 }
 
-static QString claimed(Control &control) {
+/// What the program was called before. A copy from then may still run, and has left its folders under that name.
+static const QString formerName = "goddard-geos-backgrounds";
+
+/// The settings and the downloaded data under the former name become this program's, once. Renamed and never copied, as they can be gigabytes.
+static void takeOverFolders() {
+    for (const auto place : {QStandardPaths::GenericConfigLocation, QStandardPaths::GenericDataLocation}) {
+        const QString all = QStandardPaths::writableLocation(place) + '/', former = all + formerName, now = all + "geos-visualization-background";
+        if (!QFileInfo(former).isDir() || QFileInfo::exists(now) || QFileInfo(now).isSymLink()) continue;
+        std::error_code error;
+        std::filesystem::rename(former.toStdString(), now.toStdString(), error);
+        // To go on would be to start over with nothing, and never look there again.
+        if (error) throw CannotRename(("Cannot rename " + former + " to " + now + ": ").toStdString() + error.message());
+    }
+}
+
+/// Takes the lock of the former name. A copy from then that holds it is asked to quit, and asked again until it answers, as one that only just started does not listen yet.
+static void outwait(QLockFile &former) {
+    const QDeadlineTimer end(App::formerPatience);
+    const QString path = Control::defaultPath(formerName);
+    bool isLeaving = false;
+    former.setStaleLockTime(0);
+    while (!former.tryLock(int(std::min<qint64>(end.remainingTime(), 250)))) {
+        if (former.error() != QLockFile::LockFailedError) throw std::runtime_error(("Cannot write in " + QFileInfo(path).path()).toStdString());
+        if (end.hasExpired())
+            throw std::runtime_error(QString("%1, its former name, still runs and did not quit within %2 seconds. Quit it with: %1 quit").arg(formerName).arg(App::formerPatience / 1000).toStdString());
+        if (isLeaving) continue;
+        QLocalSocket socket;
+        socket.connectToServer(path);
+        if (!socket.waitForConnected(int(end.remainingTime()))) continue;
+        socket.write("[\"quit\"]\n");
+        isLeaving = socket.waitForReadyRead(int(end.remainingTime())) && socket.read(1) == "0";
+    }
+}
+
+/// The former lock is held too, so that no copy from then starts beside this one.
+static QString claimed(Control &control, QLockFile &former) {
     if (!control.claim()) throw AlreadyRunning();
+    outwait(former);
+    takeOverFolders();
     return Settings::defaultFile();
 }
 
 App::App()
-    : control([this](const QStringList &words) { return run(words); }), settings(claimed(control)),
+    : control([this](const QStringList &words) { return run(words); }), former(Control::defaultPath(formerName) + ".lock"), settings(claimed(control, former)),
       engine(stores(), settings.show, settings.includeForecast), updater(engine) {}
 App::~App() = default;
 

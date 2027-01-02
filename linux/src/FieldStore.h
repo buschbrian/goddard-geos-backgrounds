@@ -19,7 +19,7 @@ public:
     /// Read only is for pictures of someone's own folder: nothing in it is made, changed or deleted.
     FieldStore(Species, const QString &folder, bool isReadOnly = false);
     ~FieldStore();
-    /// $XDG_DATA_HOME/goddard-geos-backgrounds/<folderName>
+    /// $XDG_DATA_HOME/geos-visualization-background/<folderName>
     static QString defaultFolder(Species);
 
     const Species species;
