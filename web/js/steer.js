@@ -4,9 +4,11 @@ const KEYS = {
   ArrowLeft: { x: -KEY_STEP }, ArrowRight: { x: KEY_STEP }, ArrowUp: { y: KEY_STEP }, ArrowDown: { y: -KEY_STEP },
   "+": { closer: KEY_CLOSER }, "=": { closer: KEY_CLOSER }, "-": { closer: 1 / KEY_CLOSER }, _: { closer: 1 / KEY_CLOSER },
 };
-const COMMANDS = { 0: "whole", Home: "whole", t: "tour", T: "tour", Escape: "leave" };
+const COMMANDS = { 0: "whole", Home: "whole", Escape: "leave" };
+/** Where keys are for writing. */
+export const isWriting = (target) => !!target.closest?.("input, textarea, select, [contenteditable]");
 
-/** on: touch() says whether a touch is for the globe, and hold, move, whole, tour and leave do what was asked. stir() hears of the rest. */
+/** on: touch() says whether a touch is for the globe, and hold, move, whole and leave do what was asked. stir() hears of the rest. */
 export function steer(canvas, on) {
   const down = new Map();   // the fingers or the button on the globe, by their place
   const spread = () => {
@@ -59,8 +61,8 @@ export function steer(canvas, on) {
   addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const { key, target } = event, command = COMMANDS[key];
-    if (command === "leave" || (command === "tour" && target.tagName !== "SELECT")) return on[command]();
-    if (!on.touch() || target.tagName === "SELECT") return;
+    if (command === "leave") return on.leave();
+    if (!on.touch() || isWriting(target)) return;
     if (command) on[command]();
     else if (KEYS[key]) on.move(KEYS[key]);
     else return;

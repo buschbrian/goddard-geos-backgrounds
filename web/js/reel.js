@@ -111,6 +111,13 @@ export class Reel {
     return { a: this.slots[i].texture, b: this.slots[j].texture, motion: across, before: (across && this.slots[i - 1]?.motion) ?? across, after: (across && this.slots[j].motion) ?? across };
   }
 
+  /** The stored values of these cells in field i, as a Float32Array. Null unless the field is among those near the moment on screen. */
+  async values(i, cells) {
+    if (this.slots[i]?.state !== "here") return null;
+    const bytes = await this.core.ask("values", { url: this.slots[i].url, cells });
+    return bytes && new Float32Array(bytes.buffer);
+  }
+
   get progress() {
     const near = this.#near.map((i) => this.slots[i]).filter((slot) => slot.state !== "gone");
     return `${near.filter((slot) => slot.state === "here").length} of ${near.length} fields`;

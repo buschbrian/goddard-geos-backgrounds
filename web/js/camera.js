@@ -56,6 +56,7 @@ const FOLLOW = 10;   // a second: how quickly the view follows what was asked of
 export class Camera {
   east = 0;
   latitude = LATITUDE;
+  usual = LATITUDE;    // that of the whole globe as the page shows it
   height = WHOLE;
   lift = 0;
   opacity = 1;

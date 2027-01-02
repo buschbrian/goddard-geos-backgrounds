@@ -7,7 +7,7 @@ const SIDE = 8;
 const WIDE = COLUMNS / SIDE, TALL = (ROWS - 1) / SIDE, RADIANS = Math.PI / 180, REACH = Math.cos(AROUND / 6371);
 const latitude = (row) => (row + 0.5) * (180 / TALL) - 90, longitude = (column) => (column + 0.5) * (360 / WIDE) - 180;
 
-const half = (h) => {
+export const half = (h) => {
   const e = (h >> 10) & 31, m = h & 1023;
   return (h & 32768 ? -1 : 1) * (e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24);
 };

@@ -13,6 +13,21 @@ async function read(path) {
 
 /** Draws the app's globe on a canvas with WebGPU. */
 export class Globe {
+  look = { theme: "night", palette: "layer", globe: "lights", borderWidth: BORDER_WIDTH };
+  colors = null;   // the ramp in use, as ramp() gives it
+  #post = null;
+
+  /** Resolves when the new look is what the next frame is drawn with. What it needs is made first, and until then the old look stays.
+   *  Only the borders' width does something so far. */
+  async setLook(look) { this.look = { ...this.look, ...look }; }
+
+  /** A last pass between the globe and the screen, or null: { prepare({ width, height, ratio }), isActive, target, draw(encoder, view) }. Before each frame
+   *  it is told the canvas's size in pixels. If it is active then, the globe is drawn into its texture `target`, of that size and the canvas's format,
+   *  and its draw() puts that on the view of the canvas. Otherwise the globe is drawn straight to the screen. */
+  setPost(pass) { this.#post = pass; }
+  get hasPost() { return !!this.#post; }
+  isPosted = false;   // whether the last frame went through it
+
   /** Null if this browser has no WebGPU. */
   static async make(canvas) {
     const adapter = await navigator.gpu?.requestAdapter(), device = await adapter?.requestDevice().catch(() => null);
@@ -121,7 +136,8 @@ export class Globe {
 
   setLayer(layer) {
     this.layer = layer;
-    this.device.queue.writeBuffer(this.ramp, 0, ramp(layer));
+    this.colors = ramp(layer);
+    this.device.queue.writeBuffer(this.ramp, 0, this.colors);
   }
 
   resize(width, height) {
@@ -131,15 +147,15 @@ export class Globe {
   }
 
   /** Textures a and b may be null, and then there is only the globe. Without motion nothing moves between them. center and radius are in pixels of the canvas,
-   *  distance and reach as in camera.js, and zoom is 1 for the whole globe. */
-  draw({ a, b, motion, before, after, between, longitude, latitude, center, radius, distance, reach, zoom, pixelRatio }) {
+   *  distance and reach as in camera.js, and zoom is 1 for the whole globe. sun is where it is overhead, { longitude, latitude }, or null, and is not drawn yet. */
+  draw({ sun = null, opacity = 1, a, b, motion, before, after, between, longitude, latitude, center, radius, distance, reach, zoom, pixelRatio }) {
     const { device, layer, canvas } = this, hasField = a && b, isClose = +(zoom > 1), drawnCoast = Math.min(Math.max(zoom - 1, 0), 1);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array([
       ...center, radius, longitude * RADIANS,
       latitude * RADIANS, between, hasField ? 1 : 0, 0,
       ...layer.beyond, layer.beyondRate,
       ...BORDER,
-      canvas.width, canvas.height, BORDER_WIDTH * pixelRatio, layer.top,
+      canvas.width, canvas.height, this.look.borderWidth * pixelRatio, layer.top,
       layer.bottom, distance, reach, zoom, drawnCoast, COAST_WIDTH * pixelRatio,
     ]));
     const encoder = device.createCommandEncoder(), onto = (texture) => ({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
@@ -154,7 +170,12 @@ export class Globe {
     const view = (texture) => texture.createView();
     const views = [this.earth, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map(view), moves = [motion, before, after].map((t) => view(t ?? this.still));
     const resources = [{ buffer: this.uniforms }, ...views, { buffer: this.ramp }, this.wide, this.plain, ...moves];
-    const pass = encoder.beginRenderPass(onto(this.context.getCurrentTexture()));
+    const screen = this.context.getCurrentTexture();
+    // While the canvas itself fades the glass would fade with it, so then the page's own panes are there.
+    if (opacity === 1) this.#post?.prepare({ width: canvas.width, height: canvas.height, ratio: pixelRatio });
+    const post = opacity === 1 && this.#post?.isActive ? this.#post : null;
+    this.isPosted = !!post;
+    const pass = encoder.beginRenderPass(onto(post ? post.target : screen));
     // The globe and its glow. Nothing else of the page is drawn.
     const glow = radius * 1.25, [x, y] = center.map((c) => Math.max(Math.floor(c - glow), 0));
     const [right, bottom] = [Math.min(Math.ceil(center[0] + glow), canvas.width), Math.min(Math.ceil(center[1] + glow), canvas.height)];
@@ -163,6 +184,7 @@ export class Globe {
     pass.setBindGroup(0, device.createBindGroup({ layout: this.bindings, entries: resources.map((resource, binding) => ({ binding, resource })) }));
     pass.draw(3);
     pass.end();
+    post?.draw(encoder, screen.createView());
     device.queue.submit([encoder.finish()]);
   }
 }

@@ -18,11 +18,18 @@ export class Clock {
     this.position = Math.round(Math.min(Math.max(at, 0), last));
     if (slots.length) this.turned ??= this.position / WINDOW;
   }
+  /** Goes to the field nearest to a time. */
+  seek(time) {
+    const { slots } = this;
+    if (slots.length && Number.isFinite(time)) this.position = slots.reduce((best, slot, i) => (Math.abs(slot.time - time) < Math.abs(slots[best].time - time) ? i : best), 0);
+  }
   get time() {
     const a = this.slots[this.index];
     return a ? a.time + this.mix * ((this.slots[this.index + 1]?.time ?? a.time) - a.time) : NaN;
   }
   get index() { return Math.min(Math.floor(this.position), Math.max(this.slots.length - 2, 0)); }
+  /** The slot nearest in time. */
+  get nearest() { return this.mix < 0.5 ? this.index : this.index + 1; }
   get mix() { return this.position - this.index; }
   get longitude() { return -150 - 360 * (this.turned % 1); }
 

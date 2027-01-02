@@ -28,7 +28,7 @@ Add a port after it for another than 8791. Control-C stops it. The page reads th
 
 To see one time, held still, add it in UTC: `?layer=rain&at=20261230_2230`. To start with the tour: `?tour&layer=rain`, or both.
 
-The arithmetic of the view and of the tour is tested without a browser:
+The arithmetic of the view, the tour, the options and the layout is tested without a browser:
 
     node --test web/js
 
@@ -40,6 +40,8 @@ The arithmetic of the view and of the tour is tested without a browser:
 | Turn the globe | drag, arrow keys |
 | The whole globe | the button that appears, `0` or Home, or Escape |
 | The tour | its button or `T`. Escape ends it |
+| Pause | its button or `P` |
+| Options | its button, `O` or `,`. Arrow keys move along the rows, and Escape closes it |
 
 The globe stops turning while someone steers it. Two seconds after the last touch it turns on from where it was left, and the closer the view, the slower. Pause holds it still. With Reduce Motion it never turns by itself, and a change of view is made at once, or by fading out and in.
 
@@ -84,6 +86,93 @@ Its rule: **each day, in UTC, the tour goes to the place whose average over the 
 The glide to the next place begins with the day, takes the short way round, turns at about 30 degrees a second at most and rises over a long way. While it holds a place, the view sways by 5 degrees to either side and comes closer and goes back, once in about 48 seconds. The Earth's disc is then 0.65 to 0.83 of the screen's shorter side in radius, so that its edge, coasts or lights tell where it is, and the place stands above the middle, clear of the date.
 
 Time runs at 3 seconds a field, a third of the usual speed, because closer in everything crosses the screen faster. The tour takes 30 days, in about 12 minutes, since three have only a few places. With Reduce Motion it holds still, and fades out at one place and in at the next.
+
+## How the page is put together
+
+`js/main.js` is the shell: it reads the lists, keeps the clock and the camera, and draws. Everything else that can be seen or chosen is a **part** in a folder of its own, and `js/features.js` names them all.
+
+| Part | Folder | Style sheet |
+|---|---|---|
+| Panels, legend, numbers, About | `js/panels/` | `css/panels.css` |
+| Cities and the home | `js/places/` | `css/places.css` |
+| Storms and wildfires | `js/events/` | `css/events.css` |
+| Themes, palettes, views, sunlight | `js/look/`, also `shaders/` and the looks in `js/globe.js` | `css/look.css` |
+| Layers, subjects, speed, the tour | `js/playback/`, `js/tour/`, also `js/tour.js`, `js/clock.js`, `js/steer.js` | `css/playback.css`, `css/tour.css` |
+| The glass | `js/glass/` | `css/glass.css` |
+
+**Files.** A part changes only its own folder, its own style sheet and its own tests in `js/<part>.test.mjs`. Nobody edits `main.js`, `index.html`, `features.js`, `menu.js`, `options.js`, `marks.js`, `css/page.css` or another part's files. A module must load without a page (the tests import it), so it touches `document` only from its hooks on. Sans type only, and no address but the page's own.
+
+### A part
+
+`index.js` in its folder exports an object. Everything but `id` may be left out. A hook that throws takes its part out, with one error in the console, and the page goes on.
+
+| | |
+|---|---|
+| `id`, `options` | its name, and what can be chosen |
+| `mount(page)` | once, before the first layer: fill a slot, listen |
+| `layer(page, name, index)` | a layer was chosen. Called first with `index` null, and again when its list is read and `page.clock.slots` are there |
+| `frame(page, moment)` | each frame, after the globe is drawn |
+| `draw(page, marks)` | each frame: draw over the globe |
+| `isMoving(page)` | true asks for another frame, also while paused |
+| `view(page)` | a view the camera must stand at, as the tour has, or null |
+| `isStill(page)` | true keeps the globe from turning by itself |
+| `place(page, disc)` | another `{ radius, x, y }` for the whole globe. `page.arrange()` has it asked again |
+| `arranged(page)` | the globe has a new place: see what fits |
+| `look(page)` | theme, palette or globe changed. `page.colors` are the new ramp |
+| `sun(page, time)` | where the sun is overhead, `{ longitude, latitude }`, or null |
+| `tap(page, { x, y })` | a short press on the globe. True if it was for this part |
+| `touch`, `stir`, `steered`, `leave` `(page)` | someone touches the globe (true keeps it from the globe), does anything at all, has moved the globe, or asks for the whole globe or presses Escape (true if this part ended something and sees to the view) |
+
+`moment` holds `at` (the time on screen, in milliseconds, between fields too), `time`, `label`, `slot` and `field` of the nearest field (`field` is its entry in the index, and is missing while nothing is drawn), `pair`, `waits`, `look`, `sight`, `elapsed` in seconds and `isTour`.
+
+### What `page` offers
+
+- **To read:** `options`, `clock`, `camera`, `reel`, `core`, `globe`, `layers`, `names` (the layers that are there), `layer`, `index` (the layer's list: all 30 days, whatever is playing), `slots`, `size` and `disc` (the page and the whole globe, in points), `sight`, `moment`, `look`, `colors`, `pace`, `isTour`, `isHome` (the whole globe is shown), `isNarrow` (a phone), `status`, `asked` (the address's words), `glass.regions()`.
+- **To do:** `choose(layer)`, `reload()` (reads the list again, keeps the time), `seek(time)`, `pause(isPaused)`, `fly(view or function, seconds)`, `seeWhole()`, `whole()` (as the button: ends the tour too), `setLook(look)`, `say(words)`, `refresh()` (the menu and controls), `link()`.
+- **Data:** `address("events.json")` gives a file's address. `await values([cellOf(latitude, longitude), …])` gives `{ time, values }` of the field nearest in time, or null while it is not here. `cellOf` is in `js/cells.js`. A file that is missing must leave the page working.
+
+A part may put something of its own on `page` for others, such as `page.homeSeries`. Who reads it must do without it.
+
+### Another frame
+
+Paused, the page draws nothing. `page.redraw()` asks for one frame. For a movement, answer true from `isMoving`. For a clock, call `page.redrawIn(60)` in each `frame`. Use `moment.elapsed` and not a count of frames, and under Reduce Motion (`page.camera.isCalm`) move nothing.
+
+### Options
+
+    { id: "names", group: "On the Globe", order: 20, kind: "switch", name: "City Names", key: "l", default: true }
+
+- `kind` is `switch`; `one`, with `values: [{ value, name, words, key, isOff }]`; `action`, with `run(page)`; `view`, with `build(page)` that gives an element for the menu and `update(page, element)`; or `data`, for what the menu does not show, with `accepts(value)`.
+- `group` is one of those in `js/menu.js`. `order` sorts within it, across parts. Options with the same `heading` stand under it. `words` is a line under the name.
+- `name`, `words`, `values` and `default` may be functions of `page`. `enabled(page)` false dims a row, and `isHidden(page)` leaves it out. `closes` shuts the menu after a press.
+- `key` is one key for the whole page. `o`, `,`, `p` and `t` (the tour) are taken, and so are the globe's: arrows, `+`, `-`, `0`, Home, Escape. Two options with one key fail a test.
+- `bar: { order, name, isWide }` also puts it among the controls on the page, with `isWide` not on a phone. It is there only while it is enabled.
+
+`page.options.get(id)`, `set(id, value)`, `reset(ids)` and `on(id, fn)` do the rest, and an option of a part that is not there is `undefined`. The address (`?names=0`) comes first, then what this browser keeps, then the default. What a person chooses is kept. What the page does by itself is set with `set(id, value, false)`, which is not. `link()` leaves out every `data` option and every one with `isPrivate`, and neither is read from the address: a home is one of these.
+
+### Slots
+
+`page.slots` are `data`, `date`, `now` (a line under the date), `method`, `legend`, `sources` at the left edge, `numbers`, `chart` at the right, `tour` and `sheet`. An empty one takes no room. Add your own element to a slot and never clear it: another part may have one there. Put each label directly above its value.
+
+No words can move the globe on a wide screen: it keeps clear of four fixed boxes in `index.html` and of nothing else. So ask `page.fits("legend")` from `arranged` whether a panel is clear of the globe and the other words, and where it is not, hide it and show it in the menu as a `view`. Under 600 points wide the globe fills the width between the words above and below, `method`, `numbers` and `chart` are not shown, and `legend` has 44 points of height kept for it.
+
+Colors are the variables at the top of `css/page.css`. Use them, so that a theme changes everything at once. New panes and buttons take the class `glass` and the attribute `data-glass`.
+
+### Over the globe
+
+    import { point } from "../sight.js";
+    draw(page, marks) {
+      const at = page.sight.project(point(40.76, -111.89));   // null on the far side
+      if (at) marks.in("city", () => {
+        const width = marks.measure("Salt Lake City"), box = { left: at.x + 6, top: at.y - 8, right: at.x + 6 + width, bottom: at.y + 8 };
+        if (marks.claim(box, "city")) marks.text("Salt Lake City", at.x + 6, at.y, { opacity: at.facing });
+      });
+    }
+
+`marks.in(rank, draw)` waits until those of a higher rank have their places: `home`, then `event`, then `city`. The page's own words and controls come before all. `mark(path, x, y, style)` draws a `Path2D`, and `marks.context` is the canvas itself, in points. It is wiped each frame.
+
+### The glass pass
+
+`page.globe.setPost(pass)` sets `{ prepare({ width, height, ratio }), isActive, target, draw(encoder, view) }`. While it is active the globe is drawn into its texture `target` and it draws the screen, and `body` has the class `lens`, under which the panes' own glass is left out. Frames then follow every animation of the page. While the canvas fades, for a cut under Reduce Motion, the pass is passed over.
 
 ## What is not there yet
 

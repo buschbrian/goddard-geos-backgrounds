@@ -1,6 +1,7 @@
 // Reads, checks and unpacks fields and works out movement with the app's own core, away from the page's own thread.
 import Core from "../core/core.js";
 import { broad } from "./broad.js";
+import { values as read } from "./cells.js";
 
 const FIELD = 1152 * 721 * 2, MOTION = 576 * 361 * 4;   // SALT_CELLS and SALT_MOTION_VALUES, as half floats
 const kept = new Map();   // fields by address, for the movement between them
@@ -35,7 +36,9 @@ const ready = Core().then((core) => {
   }
   /** The means around each place, for the tour. */
   const around = ({ url }) => (kept.has(url) ? new Uint8Array(broad(kept.get(url)).buffer) : null);
-  return { field, movement, around };
+  /** The values of single cells, each column + 1152 * row, as a Float32Array's bytes. */
+  const values = ({ url, cells }) => (kept.has(url) ? new Uint8Array(read(kept.get(url), cells).buffer) : null);
+  return { field, movement, around, values };
 });
 
 onmessage = async ({ data }) => {
