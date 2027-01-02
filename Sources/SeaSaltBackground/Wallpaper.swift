@@ -40,6 +40,8 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
     private let credit: CreditLine
     private let present: NowLine
     let layout: Layout
+    /// With the card of a satellite, which takes the room under the title.
+    private let besideCard: Layout
     var frame: CGRect { window.frame }
     /// Whether the legend and the numbers stand beside the globe, where they can change places.
     var hasSides: Bool { layout.flanks != nil }
@@ -64,6 +66,7 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         engine.homeCell = home.map(GridCell.init)
         let frame = box ?? screen.frame, size = frame.size, free = (box ?? screen.visibleFrame).offsetBy(dx: -frame.minX, dy: -frame.minY)
         layout = Layout(size: size, free: free, arrangement: arrangement)
+        besideCard = layout.making(room: true)
         (textSizes, globeSizes) = (Layout.textSizes(size: size, free: free, arrangement), Layout.globeSizes(size: size, free: free, arrangement))
         labels = LabelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style)
         panels = PanelsLayer(pixelsPerPoint: screen.backingScaleFactor * layout.zoom, look: painter.style, home: home)
@@ -242,7 +245,14 @@ final class Wallpaper: NSObject, CAMetalDisplayLinkDelegate {
         let now = Date.now, knows = satellites.knows(now)
         words.update(moment, at: now, knows: knows, isMissing: saysMissing && !knows && !satellites.isHidden, showsPanels: !labels.isHidden, hasEvents: !events.isHidden,
                      describing: satellites.described) { satellites.card(at: now) }
-        panels.makesRoom = words.isCard
+        if panels.makesRoom != words.isCard {
+            let layout = words.isCard ? besideCard : layout
+            labels.place(layout)
+            panels.place(layout)
+            events.place(layout)
+            satellites.place(layout)
+            panels.makesRoom = words.isCard
+        }
         let taken = satellites.isHidden ? [] : words.taken + [labels, panels, forecast, credit, present, events].flatMap(\.lineFrames)
         satellites.arrange(moment, now: now, at: time, every: satelliteStep, secondsPerDay: engine.paused ? .infinity : engine.secondsPerDay, showsWords: !labels.isHidden, words: taken,
                            events: events, places: places)

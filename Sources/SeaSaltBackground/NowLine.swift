@@ -52,8 +52,8 @@ final class NowLine: CALayer {
         }
         func upper(_ i: Int) -> CGFloat { r.minY + Layout.upperLine(i, ruleAfter: 2) }
         guard showsPanels, layout.shows(.date) else { return (r, upper(1)) }
-        // The forecast's run has the line under the hours.
-        if layout.flanks != nil { return (r, upper(2) - (moment.run == nil ? 0 : Layout.line)) }
+        // What the values are and the forecast's run have the lines under the hours.
+        if layout.flanks != nil { return (r, upper(2) - Layout.line * (moment.run == nil ? 1 : 2)) }
         return (l, l.minY + Layout.titleLine + (hasRun || isLoading ? Layout.line : 0) + (hasRun && isLoading ? Layout.line : 0))
     }
 }
