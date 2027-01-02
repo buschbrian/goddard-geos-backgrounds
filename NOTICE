@@ -20,7 +20,8 @@ parts below, which keep their own terms.
   Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight
   Center through the online data portal in the NASA Center for Climate
   Simulation. GMAO asks users to name the source in any publication.
-- IMERG satellite rain and snow, downloaded when chosen. One picture and NASA's
+- IMERG satellite rain and snow, switched off for now (see the README) and
+  downloaded only when switched on and chosen. One picture and NASA's
   color table are in Tests/Fixtures/. NASA's words: "The IMERG data were
   provided by the NASA/Goddard Space Flight Center's Mesoscale Atmospheric
   Processes Laboratory and PPS, which develop and compute IMERG as a
@@ -38,7 +39,8 @@ parts below, which keep their own terms.
   Natural Event Tracker (EONET), which lists reports from the Global Disaster
   Awareness and Coordination System (GDACS), the Joint Typhoon Warning Center (JTWC),
   Integrated Reporting of Wildfire Information (IRWIN) and others.
-- Positions of satellites, downloaded when chosen: provided by NASA's
+- Positions of satellites, switched off for now (see the README) and
+  downloaded only when switched on and chosen: provided by NASA's
   Satellite Situation Center, a service of the Space Physics Data Facility,
   which dedicates its data to the public domain (CC0) unless otherwise noted.
 - Resources/satellites.json: facts about satellites, from the pages of agencies

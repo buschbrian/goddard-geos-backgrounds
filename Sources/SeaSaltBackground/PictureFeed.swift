@@ -108,6 +108,8 @@ extension NASAFeed {
             }
             return try await group.reduce(into: [Data]()) { $0.append($1) }
         }
-        return try PictureFeed.field(pictures, columns: size.columns, rows: size.rows)
+        let field = try PictureFeed.field(pictures, columns: size.columns, rows: size.rows)
+        await arrived(PictureFeed.times)
+        return field
     }
 }

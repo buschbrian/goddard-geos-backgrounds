@@ -216,12 +216,12 @@ std::optional<ModelStep> FieldStore::step(const QString &name, int offset) {
 void FieldStore::save(const QByteArray &field, const ModelStep &step) {
     Q_ASSERT(field.size() == fileSize);
     const QString path = folder + u'/' + step.fileName();
-    // First, because a packed file is read before a plain one.
-    QFile::remove(packedFile(path));
     QTemporaryFile part(path + u".sb-XXXXXX"_s);
     // The name makes the file a real one before it is renamed.
     const bool isWritten = part.open() && !part.fileName().isEmpty() && part.write(field) == field.size() && part.flush();
     if (!isWritten) throw SaveError(part.errorString().toStdString(), part.isOpen() && part.error() == QFileDevice::ResourceError);
+    // Whole on disk under another name before the packed file goes, which goes first because it is read before a plain one.
+    QFile::remove(packedFile(path));
     if (std::rename(QFile::encodeName(part.fileName()).constData(), QFile::encodeName(path).constData()) != 0) {
         throw SaveError("The file could not be renamed", false);
     }

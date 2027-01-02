@@ -78,6 +78,8 @@ struct NASAFeed {
 
     /// An address and a time limit in seconds. Tests put a server of their own here.
     var get: @Sendable (String, TimeInterval) async throws -> Data = { try await paced($0, pace) { [timeout = $1] in try await fetch($0, timeout) } }
+    /// Told the address of each field that came whole, which is what makes a server's next rest short again.
+    var arrived: @Sendable (String) async -> Void = { await pace.arrived($0) }
 
     static func paced(_ address: String, _ pace: HostPace, _ fetch: @Sendable (String) async throws -> ServerReply) async throws -> Data {
         let reply = try await pace.send(address, fetch)
@@ -138,11 +140,16 @@ struct NASAFeed {
     func field(_ step: ModelStep, of species: Species, in catalog: Catalog, at address: String? = nil) async throws -> Data {
         guard species.isModel else { return try await observed(step, in: catalog) }
         let query = try Self.query(step, of: species, in: catalog, at: address)
-        guard address == nil, catalog.combined != nil else { return try Self.decode(await get(query, 90), of: species, expecting: step) }
+        guard address == nil, catalog.combined != nil else {
+            let field = try Self.decode(await get(query, 90), of: species, expecting: step)
+            await arrived(query)
+            return field
+        }
         // A new time may still be a forecast in the combined series. One row of the analysis tells, to the last bit.
         let variable = String(species.variable.prefix { $0 != "," }), t = catalog.first.distance(to: step)
         async let strip = get(Self.base(species) + ".dods?\(variable)[\(t):\(t)][\(Self.row):\(Self.row)][0:\(SALT_COLUMNS.rawInt - 1)]", 90)
         let reply = try await get(query, 90), field = try Self.decode(reply, of: species, expecting: step)
+        await arrived(query)
         guard let mine = Self.values(of: variable, in: reply, row: Self.row), let theirs = Self.row(of: variable, at: step, in: try await strip), mine == theirs else {
             throw FeedError.badReply("\(step.label) is not the analysis yet in NASA's combined series")
         }
@@ -244,11 +251,8 @@ actor HostPace {
         try check(host)
         do {
             let reply = try await fetch(address)
-            if !reply.isAnswer { failed(host, asks: Self.wait(reply), isBusy: reply.isBusy) } else {
-                // One answer, as of a list whose fields then fail, does not make the next rest short again.
-                if hosts[host]!.failures == 0 { hosts[host]!.rests = 0 }
-                hosts[host]!.failures = 0
-            }
+            // An answer ends the count of failures. It does not make the next rest short again: lists can answer while every field fails.
+            if reply.isAnswer { hosts[host]!.failures = 0 } else { failed(host, asks: Self.wait(reply), isBusy: reply.isBusy) }
             return reply
         } catch {
             // Not a Mac without a network. A reset at the secure greeting counts: a server that refuses an address answers so.
@@ -257,16 +261,21 @@ actor HostPace {
         }
     }
 
+    /// A field came whole, so the server is well and its next rest starts short again.
+    func arrived(_ address: String) { hosts[URL(string: address)?.host() ?? ""]?.rests = 0 }
+
     private func check(_ host: String) throws { if let until = hosts[host]?.until, until > now() { throw Self.resting } }
 
     private func failed(_ host: String, asks: Double? = nil, isBusy: Bool = false) {
         let now = now()
         hosts[host]!.failures += 1
-        if let asks { hosts[host]!.until = max(hosts[host]!.until, now + min(asks, Self.longestAsked)) }
         // Those already under way when the rest began do not make it longer. A busy server is left alone at once.
-        guard isBusy || hosts[host]!.failures >= Self.patience, hosts[host]!.until <= now else { return }
-        hosts[host]!.until = now + min(Self.rest * Double(1 << min(hosts[host]!.rests, 10)), Self.longestRest)
-        hosts[host]!.rests += 1
+        if isBusy || hosts[host]!.failures >= Self.patience, hosts[host]!.until <= now {
+            hosts[host]!.until = now + min(Self.rest * Double(1 << min(hosts[host]!.rests, 10)), Self.longestRest)
+            hosts[host]!.rests += 1
+        }
+        // What the server asks for counts only if it is longer.
+        if let asks { hosts[host]!.until = max(hosts[host]!.until, now + min(asks, Self.longestAsked)) }
     }
 
     /// A number of seconds or a date, with a reply that says the server is busy.
