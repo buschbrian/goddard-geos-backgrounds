@@ -202,7 +202,7 @@ test("a comparison of another kind proves nothing", async (t) => {
 
 test("a busy reply, an error or a lost connection stops the run, and everything before it is kept", async (t) => {
   const folder = await inFolder(t), bucket = await bucketWith(join(folder, "bucket"), allBut({ salt: range(-239, -5), dust: range(-239, -5) }));
-  const nasa = await nasaFor(t), cases = [{ status: 429, headers: { "Retry-After": "3600" } }, { status: 503 }, { status: 500 }, { status: 404 }, { status: 302, headers: { Location: "http://127.0.0.1:9/" } }, { cut: true, body: "Dataset {" }];
+  const nasa = await nasaFor(t), cases = [{ status: 429, headers: { "Retry-After": "3600" } }, { status: 503 }, { status: 500 }, { status: 404 }, { status: 421 }, { status: 302, headers: { Location: "http://127.0.0.1:9/" } }, { cut: true, body: "Dataset {" }];
   for (const reply of cases) {
     let fields = 0;
     nasa.fault = (ask) => (ask.kind === "dods" && ++fields === 3 ? { body: "busy", ...reply } : undefined);

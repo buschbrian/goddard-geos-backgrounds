@@ -1,5 +1,8 @@
 // What NASA's subset server is asked, and how its replies are read: NASAFeed.swift for the seven model layers, analysis only.
+import http from "node:http";
+import https from "node:https";
 import { setTimeout as rest } from "node:timers/promises";
+import { createGunzip, createInflate } from "node:zlib";
 import { CELLS, COLUMNS, DECODED, ROWS, decode, variables } from "./core.mjs";
 import { STEP, nameOf } from "./layers.mjs";
 
@@ -20,6 +23,7 @@ export class Server {
   #last = -Infinity;
   #busy = false;
   #stopped = false;
+  #agents = {};
   requests = 0;
 
   /** base ends where NASA's folders assim and seamless begin. pause is in seconds, and until a time on the clock of performance.now. */
@@ -49,32 +53,49 @@ export class Server {
     }
   }
 
-  async #fetch(address, seconds, most) {
-    const quiet = new AbortController(), parts = [];
-    let timer, size = 0;
-    const heard = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), seconds * 1000); };
-    heard();
-    try {
-      // A server that sends us elsewhere is not followed there.
-      const reply = await fetch(address, { headers: { "User-Agent": AGENT }, redirect: "manual", signal: AbortSignal.any([quiet.signal, AbortSignal.timeout(900_000)]) });
-      if (reply.status !== 200) {
-        quiet.abort();
-        const isBusy = reply.status === 429 || reply.status === 503, after = reply.headers.get("retry-after");
-        throw Object.assign(new Failure(`The server answered ${reply.status}${isBusy ? ", which means busy" : ""}${after ? `, and asks for a wait: ${JSON.stringify(after)}` : ""}`), { isBusy });
-      }
-      for await (const part of reply.body) {
+  // Not Node's own fetch: after some replies, 421 for one, it sends the request a second time by itself.
+  #fetch(address, seconds, most) {
+    return new Promise((resolve, reject) => {
+      const url = new URL(address), parts = [];
+      let timer, size = 0, isDone = false;
+      const done = (error, reply) => {
+        if (isDone) return;
+        isDone = true;
+        clearTimeout(timer);
+        clearTimeout(limit);
+        // After a whole answer the connection is kept for the next request.
+        if (error) request.destroy();
+        error ? reject(error) : resolve(reply);
+      };
+      const lost = (error) => done(new Failure(`The server did not answer: ${error.code ?? error.message}`, { cause: error }));
+      const heard = () => { clearTimeout(timer); timer = setTimeout(() => lost(new Error("TimeoutError")), seconds * 1000); };
+      const limit = setTimeout(() => lost(new Error("TimeoutError")), 900_000);
+      // A server that sends us elsewhere has answered like any other, and is not followed there.
+      const request = (url.protocol === "https:" ? https : http).get(url, { agent: this.#agent(url.protocol), headers: { "User-Agent": AGENT, "Accept-Encoding": "gzip, deflate" } }, (reply) => {
         heard();
-        size += part.length;
-        // The server gives no length, so stop as it arrives.
-        if (size > most) throw new Failure("The reply is too long");
-        parts.push(part);
-      }
-      return Buffer.concat(parts, size);
-    } catch (error) {
-      if (error instanceof Failure) throw error;
-      throw new Failure(`The server did not answer: ${error.cause?.code ?? error.cause?.message ?? error.name}`, { cause: error });
-    } finally { clearTimeout(timer); }
+        if (reply.statusCode !== 200) {
+          const isBusy = reply.statusCode === 429 || reply.statusCode === 503, after = reply.headers["retry-after"];
+          return done(Object.assign(new Failure(`The server answered ${reply.statusCode}${isBusy ? ", which means busy" : ""}${after ? `, and asks for a wait: ${JSON.stringify(after)}` : ""}`), { isBusy }));
+        }
+        const packing = (reply.headers["content-encoding"] ?? "identity").trim().toLowerCase();
+        const unpacker = { identity: null, gzip: createGunzip, "x-gzip": createGunzip, deflate: createInflate }[packing];
+        if (unpacker === undefined) return done(new Failure("The reply is packed in a way that was not asked for"));
+        const body = unpacker ? reply.pipe(unpacker()) : reply;
+        reply.on("data", heard).on("error", lost).on("aborted", () => lost(new Error("ECONNRESET")));
+        body.on("error", lost).on("end", () => done(null, Buffer.concat(parts, size))).on("data", (part) => {
+          size += part.length;
+          // The server gives no length, so stop as it arrives.
+          if (size > most) return done(new Failure("The reply is too long"));
+          parts.push(part);
+        });
+      });
+      request.on("error", lost);
+      heard();
+    });
   }
+
+  /** One connection, kept between requests as the app keeps its own. */
+  #agent(protocol) { return this.#agents[protocol] ??= new (protocol === "https:" ? https : http).Agent({ keepAlive: true, maxSockets: 1 }); }
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

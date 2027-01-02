@@ -27,6 +27,8 @@ jobs:
         shell: bash
     env:
       EMSCRIPTEN: 7.0.5
+      # The commit of Emscripten's installer that its tag 7.0.5 named on January 1, 2027.
+      EMSDK: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +36,9 @@ jobs:
       # Emscripten's own installer at one version, which names the one build of the compiler that goes with it.
       - name: Emscripten
         run: |
-          git clone --quiet --depth 1 --branch "$EMSCRIPTEN" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git init --quiet "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK"
+          git -C "$RUNNER_TEMP/emsdk" checkout --quiet FETCH_HEAD
           "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
           "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
           echo "EM_CONFIG=$RUNNER_TEMP/emsdk/.emscripten" >> "$GITHUB_ENV"
