@@ -8,6 +8,11 @@ final class TextLine: CATextLayer {
     static let quiet: CGFloat = 0.72
     private var face = NSFont.systemFont(ofSize: 11)
     private var x: CGFloat = 0, baseline: CGFloat = 0, edge = CATextLayerAlignmentMode.left
+    /// Words that reach farther than this take more lines, as even as they can be. The baseline is then that of the last.
+    var widest: CGFloat? { didSet { if widest != oldValue { settle() } } }
+    /// How far the first baseline is over the last.
+    private(set) var rise: CGFloat = 0
+    var firstBaseline: CGFloat { baseline + rise }
 
     init(size: CGFloat, weight: NSFont.Weight = .regular, alpha: CGFloat = 0.9, scale: CGFloat, theme: Theme) {
         super.init()
@@ -46,10 +51,22 @@ final class TextLine: CATextLayer {
     /// Whole pixels keep the glyphs sharp.
     private func settle() {
         guard let text = string as? String, !text.isEmpty else { return }
-        let line = Self.line(text, face), ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds), k = contentsScale
-        let start = edge == .left ? x - ink.minX : edge == .right ? x - ink.maxX : x - ink.midX
+        let rows = widest.map { even(text, to: $0) } ?? [text], k = contentsScale
         func up(_ v: CGFloat) -> CGFloat { (v * k).rounded(.up) / k }
-        let height = up(face.ascender - face.descender + 1), top = ((baseline + face.ascender) * k).rounded() / k
+        isWrapped = rows.count > 1
+        rise = (CGFloat(rows.count - 1) * (face.ascender - face.descender) * k).rounded() / k
+        alignmentMode = isWrapped ? edge : .natural
+        let height = up(rise + face.ascender - face.descender + 1), top = ((baseline + face.ascender) * k).rounded() / k + rise
+        if isWrapped {
+            // The layer breaks the words at the same places, for it has the width of the longest line.
+            let all = rows.map { Self.line($0, face) }, width = up(all.map { CTLineGetTypographicBounds($0, nil, nil, nil) }.max()! + 0.1)
+            let inks = all.map { (CTLineGetBoundsWithOptions($0, .useGlyphPathBounds), CTLineGetTypographicBounds($0, nil, nil, nil)) }
+            let start = edge == .right ? x - width + inks.map { $0.1 - $0.0.maxX }.min()! : x - inks.map(\.0.minX).min()!
+            frame = CGRect(x: (start * k).rounded() / k, y: top - height, width: width, height: height)
+            return
+        }
+        let line = Self.line(text, face), ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let start = edge == .left ? x - ink.minX : edge == .right ? x - ink.maxX : x - ink.midX
         frame = CGRect(x: (start * k).rounded() / k, y: top - height, width: up(CTLineGetTypographicBounds(line, nil, nil, nil) + 1), height: height)
     }
 
@@ -67,6 +84,39 @@ final class TextLine: CATextLayer {
             else { lines.append(String(word)) }
         }
         return lines
+    }
+
+    /// The same number of lines, in the least width that holds them, so that no word is left alone, and broken after a full stop or a comma where that fits.
+    private func even(_ text: String, to width: CGFloat) -> [String] {
+        var best = broken(text, to: width), at = width - 4
+        while best.count > 1, at > width / 3 {
+            let next = broken(text, to: at)
+            guard next.count == best.count, next.allSatisfy({ CTLineGetTypographicBounds(Self.line($0, face), nil, nil, nil) <= at }) else { break }
+            (best, at) = (next, at - 4)
+            if next.dropLast().contains(where: { $0.hasSuffix(".") || $0.hasSuffix(",") }) { break }
+        }
+        return best
+    }
+
+    /// Stacks the lines that have words, the last at the foot and whole pixels apart. Returns the first baseline.
+    @discardableResult static func stack(_ lines: [TextLine], at isLeft: Bool, x: CGFloat, foot: CGFloat) -> CGFloat {
+        var at = foot, top = foot
+        for line in lines.reversed() where !(line.string as? String ?? "").isEmpty {
+            line.widest = Layout.side.width
+            line.put(x: x, baseline: at, edge: isLeft ? .left : .right)
+            top = at + line.rise
+            at = top + (Layout.line * line.contentsScale).rounded() / line.contentsScale
+        }
+        return top
+    }
+
+    /// From the last baseline of such a stack to its first.
+    static func height(_ words: [String], scale: CGFloat) -> CGFloat {
+        stack(words.map { words in
+            let line = TextLine(size: Layout.text, scale: scale, theme: .night)
+            line.string = words
+            return line
+        }, at: true, x: 0, foot: 0)
     }
 }
 
@@ -209,13 +259,21 @@ final class LabelsLayer: CALayer {
         }
     }
 
+    /// In a narrow column the name of an office that goes on in the next line is one text.
+    private static func stackedCredit(_ look: Style, _ species: Species) -> [String] {
+        shownCredit(look, species).reduce(into: []) { all, next in if all.last?.hasSuffix(",") == true { all[all.count - 1] += " " + next } else { all.append(next) } }
+    }
+    /// For the words that stand on the sources where both are narrow: how high those reach over their foot, with what is between the two blocks.
+    static func overSources(_ look: Style, _ species: Species, scale: CGFloat) -> CGFloat {
+        Layout.noteLine + TextLine.height(stackedCredit(look, species), scale: scale) + Layout.headed + Layout.between
+    }
+
     /// The title, colors and tick marks of one layer, or of two on one scale.
     private func show(_ species: [Species], top shared: Float?) {
         self.species = species
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.say(first.legend.measure)
-        for (line, words) in zip((sources.sublayers ?? []).dropFirst(), Self.shownCredit(look, first)) { (line as? TextLine)?.say(words) }
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
         let end = isShared ? theme.ink(1) : first.color(at: 1, alpha: 1, in: colors)
@@ -284,13 +342,21 @@ final class LabelsLayer: CALayer {
         for (i, t) in honest.enumerated() {
             t.say(i < lasting.count ? lasting[i] : "")
             t.isHidden = layout.method == nil || layout.shows(.method) || !layout.showsAny
-            guard let block = layout.method else { continue }
+            t.widest = nil
+            guard let block = layout.method, !layout.isStacked else { continue }
             t.put(x: layout.isOnLeft(block) ? block.minX : block.maxX, baseline: block.minY + Layout.lowerLine((hasLegend ? 4 : 3) - lasting.count + i), edge: layout.isOnLeft(block) ? .left : .right)
         }
+        if layout.isStacked, let s = layout.sources { TextLine.stack(honest, at: layout.isOnLeft(s), x: layout.isOnLeft(s) ? s.minX : s.maxX, foot: s.minY + Self.overSources(look, species.first ?? .salt, scale: pixelsPerPoint)) }
         sources.isHidden = !layout.hasFullCredit
         if let s = layout.sources {
             sources.frame = s.snapped(to: pixelsPerPoint)
-            for (i, line) in (sources.sublayers ?? []).enumerated() { (line as? TextLine)?.put(at: layout.isOnLeft(s), of: s.width, baseline: Layout.lowerLine(i)) }
+            let first = species.first ?? .salt, words = layout.isStacked ? Self.stackedCredit(look, first) : Self.shownCredit(look, first), lines = (sources.sublayers ?? []).compactMap { $0 as? TextLine }, isLeft = layout.isOnLeft(s)
+            for (i, line) in lines.enumerated() {
+                if i > 0 { line.say(i <= words.count ? words[i - 1] : "") }
+                line.widest = nil
+                line.put(at: isLeft, of: s.width, baseline: Layout.lowerLine(i))
+            }
+            if layout.isStacked { lines[0].put(at: isLeft, of: s.width, baseline: TextLine.stack(Array(lines.dropFirst()), at: isLeft, x: isLeft ? 0 : s.width, foot: Layout.noteLine) + Layout.headed) }
         }
         if let side = layout.flanks?.right {
             loading.frame = side.snapped(to: pixelsPerPoint)
@@ -303,7 +369,7 @@ final class LabelsLayer: CALayer {
         // The panel says Forecast itself. With no panels the globe may be close, so keep to the edge of the screen.
         needsBanner = layout.method == nil
         banner.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 22, edge: layout.isOnLeft(r) ? .left : .right)
-        let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
+        let titleLine = r.minY + Layout.titleLine + Layout.barRoom(max(species.count, 1))
         let isScaleLeft = layout.isOnLeft(r)
         title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
         // Where nothing else can say that faint satellite rain is a minimum, this does.
@@ -313,7 +379,7 @@ final class LabelsLayer: CALayer {
         let left = species.count > 1 ? r.minX + 62 : r.minX, width = r.maxX - left
         for (i, bar) in bars.enumerated() {
             let middle = r.minY + Layout.track + CGFloat(max(species.count - 1 - i, 0)) * Layout.barHeight
-            bar.frame = CGRect(x: left, y: middle - 6.5, width: width, height: 13)
+            bar.frame = CGRect(x: left, y: middle - 6.5, width: width, height: species.count > 1 ? 13 : Layout.flatBar)
             barNames[i].put(x: r.minX, baseline: middle - 4)
         }
         for (value, line, text) in ticks {

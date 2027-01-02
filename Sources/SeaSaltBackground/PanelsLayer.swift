@@ -147,7 +147,8 @@ final class PanelsLayer: CALayer {
         for (i, line) in [subject!, plain!, model!].enumerated() {
             // The last of them stays for as long as there is any panel.
             line.isHidden = !showsName && i < 2
-            line.put(at: isLeft, of: width, baseline: upper(i))
+            line.widest = i == 0 ? nil : layout.titleWidth
+            line.put(at: isLeft, of: width, baseline: upper(i) - (i == 2 ? plain.rise : 0) - line.rise)
         }
         for (i, fact) in facts.enumerated() {
             for t in [fact.name, fact.value] { t.isHidden = !showsDetails }
@@ -161,8 +162,9 @@ final class PanelsLayer: CALayer {
         let onLeft = isOnLeft(layout.statistics), showsDate = layout.shows(.date), showsRows = !isLarge && layout.shows(.numbers)
         for (i, line) in [day!, time!, average!, run!].enumerated() {
             line.isHidden = !showsDate
-            // What the values are is across from the hours. Only one layer on an upright screen has a line for it.
-            if i == 2, isLarge || isPair { line.put(at: !onLeft, of: width, baseline: upper(1)) } else { line.put(at: onLeft, of: width, baseline: upper(min(i, 2))) }
+            line.widest = i == 3 && isLarge ? Layout.side.width : nil
+            // What the values are is under the hours. On an upright screen with two layers there is no line for it, and it is across from them.
+            if i == 2, isPair, !isLarge { line.put(at: !onLeft, of: width, baseline: upper(1)) } else { line.put(at: onLeft, of: width, baseline: upper(min(i, 2)) - (i == 3 && isLarge ? Layout.line + line.rise : 0)) }
         }
         // The labels of one layer stand close beside the numbers. Two layers are a table under their names, small enough for each maximum's place to stand in its own column.
         let edge = onLeft ? CATextLayerAlignmentMode.left : .right
@@ -185,7 +187,14 @@ final class PanelsLayer: CALayer {
         headRule.isHidden = !showsRows || !showsDate
         rightRule.isHidden = isLarge || !showsDate && !showsRows
         place(rightRule, after: end)
-        for (i, t) in method.enumerated() { t.put(at: isOnLeft(layout.method), of: width, baseline: Layout.lowerLine(i)) }
+        for (i, t) in method.enumerated() {
+            t.widest = nil
+            t.put(at: isOnLeft(layout.method), of: layout.method?.width ?? width, baseline: Layout.lowerLine(i))
+        }
+        if layout.isStacked, let block = layout.method, let foot = layout.sources?.minY {
+            let isLeft = layout.isOnLeft(block), x = isLeft ? 0 : block.width, top = TextLine.stack(Array(method.dropFirst()), at: isLeft, x: x, foot: foot + LabelsLayer.overSources(look, arranged.first ?? .salt, scale: pixelsPerPoint) - block.minY)
+            method[0].put(at: isLeft, of: block.width, baseline: top + Layout.headed)
+        }
 
         // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
         let top = isLarge ? Layout.lowerLine(0) : upper(end + 1) - 8, bottom = isLarge ? hasForecast ? -50 : -66 : -Layout.chartRoom
@@ -211,7 +220,7 @@ final class PanelsLayer: CALayer {
 
     /// The numbers stand on the side of the colors that faces the globe.
     private func placeLegend(_ species: Int, isLeft: Bool) {
-        let foot = Layout.legend.lowerBound, height = Layout.legend.upperBound - foot, width = species > 1 ? height : 22
+        let foot = Layout.legend.lowerBound, height = Layout.legend.upperBound - foot, width = species > 1 ? height : Layout.barWidth
         let start = isLeft ? 0 : Layout.side.width - width, beside = isLeft ? width + 8 : start - 8, edge = isLeft ? CATextLayerAlignmentMode.left : .right
         colors.frame = CGRect(x: start, y: foot, width: width, height: height)
         measureName.put(at: isLeft, of: Layout.side.width, baseline: Layout.sideLines[0].label)
@@ -348,9 +357,10 @@ final class PanelsLayer: CALayer {
         time.say(label.time)
         average.say(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
         // Without room beside the globe the timeline names it.
+        let rise = run.rise
         run.say(layout?.flanks != nil ? shown.run?.words ?? "" : "")
-        if hasForecast != (window.run != nil) {
-            hasForecast.toggle()
+        if hasForecast != (window.run != nil) || run.rise != rise {
+            hasForecast = window.run != nil
             arrange(species.count)
         }
         sayDetails(species, hasForecast: window.run != nil)

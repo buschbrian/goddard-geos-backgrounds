@@ -143,13 +143,17 @@ func snapshot(_ all: [String], asIcon: Bool = false) throws {
     let knows = marks.knows(now)
     func describe() { words.update(moment, at: now, knows: knows, isMissing: satellites != nil && !knows, showsPanels: showsPanels, hasEvents: events != nil, describing: marks.described) { marks.card(at: now) } }
     describe()
+    let arranged = layout.making(room: words.isCard)
+    labels.place(arranged)
+    panels.place(arranged)
+    marks.place(arranged)
     panels.makesRoom = words.isCard
     overlay.insertSublayer(marks.trails, at: 0)
     let reports = events.map { events in
         let names = EventsLayer(pixelsPerPoint: scale * layout.zoom, look: style)
         names.events = events
         layout.cover(names, size: size)
-        names.place(layout)
+        names.place(arranged)
         names.showsPanels = showsPanels
         overlay.addSublayer(names)
         return names

@@ -6,6 +6,8 @@ import Testing
 /// What a text looks like when it is drawn, not the frame of its layer, in text points of the whole screen.
 private struct Seen: CustomStringConvertible {
     let text: String, size: CGFloat, ink: CGRect, baseline: CGFloat, color: CGColor
+    /// Of the last line, for words on more than one.
+    var foot: CGFloat = 0
     var description: String { "\"\(text)\" x \(ink.minX) to \(ink.maxX), baseline \(baseline)" }
 }
 
@@ -36,7 +38,8 @@ private struct Seen: CustomStringConvertible {
             t.string = "H"
             let foot = marks(t)!.minY
             t.string = text
-            return [Seen(text: text, size: t.fontSize, ink: root.convert(ink, from: t), baseline: root.convert(CGPoint(x: 0, y: foot), from: t).y, color: t.foregroundColor!)]
+            return [Seen(text: text, size: t.fontSize, ink: root.convert(ink, from: t), baseline: root.convert(CGPoint(x: 0, y: foot), from: t).y, color: t.foregroundColor!,
+                         foot: root.convert(CGPoint(x: 0, y: foot), from: t).y - ((t as? TextLine)?.rise ?? 0))]
         }
         return (layer.sublayers ?? []).flatMap(walk)
     }
@@ -128,7 +131,9 @@ private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String]
             // Lines that nearly share a baseline share it, in one row and across the globe.
             // Ticks stand where their values are.
             let apart = abs(a.baseline - b.baseline), isTick = [a, b].contains { $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil && $0.size == 12 }
-            if !isTick, apart > near && apart < 5 { out.append("baselines \(apart) apart: \(a) and \(b)") }
+            // In narrow columns the lines are as high as the words under them need, so only those of one side share baselines.
+            let isAcross = layout.isStacked && (a.ink.midX < middle) != (b.ink.midX < middle)
+            if !isTick, !isAcross, apart > near && apart < 5 { out.append("baselines \(apart) apart: \(a) and \(b)") }
             if a.ink.insetBy(dx: -4, dy: -1).intersects(b.ink) { out.append("too close: \(a) and \(b)") }
         }
     }
@@ -137,8 +142,9 @@ private func problems(_ all: [Seen], _ layout: Layout, size: CGSize) -> [String]
     for side in [true, false] {
         for heading in ["SOURCES", "HOW IT IS MADE"] {
             guard let top = all.first(where: { $0.text == heading && isLeft($0) == side }) else { continue }
-            let lines = all.filter { isLeft($0) == side && $0.baseline < top.baseline - 2 && $0.baseline > top.baseline - 85 }.map(\.baseline).sorted(by: >)
-            let gaps = zip(lines, lines.dropFirst()).map { $0 - $1 }
+            let lines = all.filter { isLeft($0) == side && $0.baseline < top.baseline - 2 && $0.baseline > top.baseline - 85 }.sorted { $0.baseline > $1.baseline }
+            // From the last line of one text to the first of the next. In narrow columns the next block may begin as near.
+            let end = lines.firstIndex { $0.text == "SOURCES" } ?? lines.count, gaps = zip(lines[..<end], lines[..<end].dropFirst()).map { $0.foot - $1.baseline }
             if let least = gaps.min(), let most = gaps.max(), most - least > near { out.append("uneven lines under \(heading): \(gaps)") }
         }
     }
@@ -181,15 +187,15 @@ private func baseline(_ all: [Seen], _ start: String) -> CGFloat? { all.first { 
                     #expect(titles.count == 2 && abs(titles[0] - titles[1]) < 0.6, "\(show) \(name)")
                     // Beside the globe there is one legend, and how it is made is above the sources, level with the chart's heading.
                     let isWide = layout.flanks != nil, other = isWide ? show.species[0].counted.chart : "SOURCES"
-                    #expect(abs(baseline(all, other)! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)")
+                    if !layout.isStacked { #expect(abs(baseline(all, other)! - baseline(all, "HOW IT IS MADE")!) < 0.6, "\(show) \(name)") }
                     #expect(all.filter { $0.text == show.species[0].legend.measure }.count == 1 && all.count { $0.text.lowercased().contains("30 days") } == 1, "\(show) \(name)")
                     #expect(all.contains { $0.size == 28 && $0.text.wholeMatch(of: #/\d+ \w+ 2026/#) != nil } && all.contains { $0.text.hasSuffix(" UTC") }, "\(show) \(name)")
                     // The right side is the left side mirrored: its headings and sentences end at the edge of the screen.
                     let mirrored = (isWide ? ["Global mean", "Mean 60°", "Share of", "Maximum"] : show.species[0].method + ["HOW IT IS MADE"])
                     for t in all where mirrored.contains(where: t.text.hasPrefix) { #expect(abs(t.ink.maxX - layout.scale.maxX) < 0.6, "\(show) \(name): \(t)") }
-                    // What the values are is on the line of the hours, across from them.
+                    // What the values are is right under the hours, at the same edge.
                     let values = all.first { $0.text.hasPrefix("Average over") || $0.text.hasPrefix("Values at") }!, hours = all.first { $0.text.hasSuffix(" UTC") }!
-                    #expect(!isWide || abs(values.baseline - hours.baseline) < 0.6 && abs(values.ink.minX - layout.statistics!.minX) < 0.6, "\(show) \(name): \(values)")
+                    #expect(!isWide || abs(hours.baseline - values.baseline - Layout.line) < 0.6 && abs(values.ink.maxX - layout.statistics!.maxX) < 0.6, "\(show) \(name): \(values)")
                 }
             }
         }
@@ -415,6 +421,9 @@ private let evening = ISO8601DateFormatter().date(from: "2027-01-01T17:40:00Z")!
                             credit.update(moment, showsPanels: showsPanels)
                             word.update(moment, showsPanels: showsPanels)
                             words.update(moment, at: evening, knows: !isMissing, isMissing: isMissing, showsPanels: showsPanels, hasEvents: true, describing: "one") { cards[turn % cards.count] }
+                            // As the app does it, the card takes the room under the title.
+                            let layout = layout.making(room: words.isCard)
+                            events.place(layout)
                             let mine = seen(in: words, drawn: true), beside = showsPanels ? written(engine, layout, size: size, makesRoom: words.isCard) : [], seen = seen(in: root, drawn: true) + beside
                             let what = "\(show) \(name) \(arrangement) panels \(showsPanels) missing \(isMissing)"
                             // On a small screen the credit of the events is not quite level with the word Forecast, with satellites or without.
@@ -472,10 +481,14 @@ private let evening = ISO8601DateFormatter().date(from: "2027-01-01T17:40:00Z")!
                 credit.update(moment, showsPanels: showsPanels)
                 word.update(moment, showsPanels: showsPanels)
                 words.update(moment, at: now, knows: true, isMissing: false, showsPanels: showsPanels, hasEvents: true, describing: "aqua") { card("Aqua") }
+                let beside = layout.making(room: words.isCard)
+                labels.place(beside)
+                panels.place(beside)
+                events.place(beside)
                 panels.makesRoom = words.isCard
                 let taken = words.taken + [labels, panels, credit, events, word].flatMap(\.lineFrames), all = seen(in: root, drawn: true)
                 marks.setTracks(tracks)
-                marks.place(layout)
+                marks.place(beside)
                 cities.isHidden = true
                 let center = CGPoint(x: layout.center.x / layout.zoom, y: layout.center.y / layout.zoom), radius = layout.radius / layout.zoom
                 for longitude in [limb, -90, -30, 30, 90, 150] {
@@ -604,9 +617,9 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                 // Without the numbers beside the colors and the dates under the chart.
                 let counted = all.filter { !($0.size == 12 && $0.text.wholeMatch(of: #/[\d.]+\+?/#) != nil) && $0.text.wholeMatch(of: #/\d+ [A-Z][a-z]{2}/#) == nil }
                 let count = counted.map { $0.text.split(separator: " ").count }.reduce(0, +)
-                // A line is what shares a baseline on one side of the globe.
+                // A line is what shares a baseline on one side of the globe. What the values are has a line of its own, under the hours.
                 let middle = layout.center.x / layout.zoom, rows = Set(written(engine, layout, size: size).filter { t in counted.contains { $0.text == t.text && $0.size == t.size } }.map { [$0.ink.midX < middle ? 0 : 1, Int($0.baseline.rounded())] })
-                #expect(count <= (show == .salt ? 106 : 110) && rows.count <= 23, "\(show): \(count) words on \(rows.count) lines")
+                #expect(count <= (show == .salt ? 106 : 110) && rows.count <= 24, "\(show): \(count) words on \(rows.count) lines")
             }
         }
     }
@@ -702,8 +715,8 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                                 continue
                             }
                             let end = all.first { hidden.contains(.sources) ? $0.text.hasPrefix("Lights: ") : $0.text.hasPrefix("This app is not made") }
-                            #expect(end.map { abs($0.baseline - date.baseline) * layout.zoom < 1 } == true, "\(what): \(String(describing: end)) and \(date)")
-                            #expect(all.allSatisfy { $0.baseline > date.baseline - 1 }, "\(what)")
+                            #expect(end.map { abs($0.foot - date.baseline) * layout.zoom < 1 } == true, "\(what): \(String(describing: end)) and \(date)")
+                            #expect(all.allSatisfy { $0.foot > date.baseline - 1 }, "\(what)")
                         }
                     }
                 }
@@ -887,10 +900,11 @@ private let kinds = [CGSize(width: 1512, height: 982), CGSize(width: 1080, heigh
             engine.seek(0.5)
             for (look, map) in [(Style(), "Lights: NASA Black Marble. Map: Natural Earth"), (Style(theme: .day), "Map: Natural Earth")] {
                 for size in kinds.prefix(2) {
-                    let all = written(engine, layouts(size)[0].layout, size: size, look: look, drawn: false).map(\.text), data = show == .observedRain
-                        ? ["IMERG: NASA Goddard Space Flight Center", "Pictures: NASA GIBS"] : ["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"]
+                    let layout = layouts(size)[0].layout, all = written(engine, layout, size: size, look: look, drawn: false).map(\.text), data = show == .observedRain
+                        ? ["IMERG: NASA Goddard Space Flight Center", "Pictures: NASA GIBS"] : layout.isStacked ? ["GEOS-FP: NASA Goddard Space Flight Center, Global Modeling and Assimilation Office"]
+                        : ["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"]
                     let start = try #require(all.firstIndex(of: "SOURCES"))
-                    #expect(Array(all[start...].prefix(5)) == ["SOURCES"] + data + [map, "This app is not made or endorsed by NASA"], "\(show) \(size)")
+                    #expect(Array(all[start...].prefix(3 + data.count)) == ["SOURCES"] + data + [map, "This app is not made or endorsed by NASA"], "\(show) \(size)")
                 }
             }
         }
@@ -1041,6 +1055,103 @@ private let sunNow = "Sunlight: now, 20:30 UTC"
                     }
                 }
             }
+        }
+    }
+}
+
+/// Beside the globe each side is a narrow column at its edge of the screen. Only the two large titles and what belongs to the chart and its dates are wider.
+@MainActor @Test func theSidesAreNarrowColumnsAtTheEdges() throws {
+    let report = NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS", "JTWC"])
+    try inFolder { folder in
+        for show in Show.allCases where show != .turns {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue), run: $0.hasForecast) }, show: show, includesForecast: true)
+            setNow(engine)
+            for phase in [0.5, 0.95] {
+                engine.seek(phase)
+                for size in screens + [CGSize(width: 1470, height: 956), CGSize(width: 1728, height: 1117)] {
+                    for arrangement in [Arrangement(), Arrangement(text: .large), Arrangement(swapped: [.bottom, .top])] {
+                        for (name, layout) in layouts(size, arrangement) {
+                            let all = screen(engine, layout, size: size, drawn: true, events: [report]), what = "\(show) \(name) \(arrangement) \(phase)"
+                            #expect(layout.isStacked, "\(what)")
+                            let chart = layout.chart!, rest = all.filter { $0.size != 28 && !($0.baseline < chart.maxY && abs($0.ink.midX - chart.midX) < chart.width / 2) }
+                            #expect(rest.count > 15, "\(what)")
+                            for t in rest {
+                                // The key to the marks of events is a little longer than a line of text.
+                                let isLeft = t.ink.midX < layout.center.x / layout.zoom, reach = isLeft ? t.ink.maxX - min(layout.data!.minX, layout.statistics!.minX) : max(layout.data!.maxX, layout.statistics!.maxX) - t.ink.minX
+                                #expect(t.ink.width <= Layout.side.width + 1 && reach <= Layout.side.width + (["storm", "64+ kt", "wildfire", "Reported:"].contains(t.text) ? 12 : 1), "\(what): \(t)")
+                                #expect(arrangement.text == .large || t.ink.width * layout.zoom <= 0.176 * size.width, "\(what): \(t)")
+                            }
+                            // Nothing was cut for it.
+                            for words in show.species[0].method + [show.species[0].honesty, Species.words(show.species, .night).plain, "This app is not made or endorsed by NASA", "Events: GDACS, JTWC, NASA EONET, approximate"] where show.species[0].events.contains(.fire) || !words.hasPrefix("Events") {
+                                #expect(all.count { $0.text == words } == 1, "\(what): \(words)")
+                            }
+                            let found = problems(all, layout, size: size)
+                            #expect(found.isEmpty, "\(what):\n\(found.joined(separator: "\n"))")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The layer that draws wrapped words breaks them where the app counted on, and shows all of them.
+@MainActor @Test func wrappedWordsAreWhole() {
+    for scale in [1, 1.1, 2, 2.2, 2.9, 3.2] as [CGFloat] {
+        for words in Species.allCases.flatMap({ $0.method + [$0.honesty, $0.plain] }) + ["Lights: NASA Black Marble. Map: Natural Earth"] {
+            for isLeft in [true, false] {
+                let line = TextLine(size: Layout.text, scale: scale, theme: .night)
+                line.widest = Layout.side.width
+                line.say(words)
+                line.put(x: 0, baseline: 50, edge: isLeft ? .left : .right)
+                let ink = marks(line)!.offsetBy(dx: line.frame.minX, dy: line.frame.minY), rows = Int((line.rise / 15.3).rounded()) + 1
+                #expect(ink.width <= Layout.side.width && abs(isLeft ? ink.minX : ink.maxX) < 0.6 + 0.5 / scale, "\(words) \(scale): \(ink)")
+                // From the foot of the last line to the top of the first.
+                #expect(rows == 1 || ink.height > line.rise + 8 && ink.height < line.rise + 14, "\(words) \(scale): \(ink)")
+                #expect(line.broken(words, to: line.bounds.width).count == rows, "\(words) \(scale)")
+            }
+        }
+    }
+}
+
+/// Wide enough to read its colors from across a desk, on both kinds of legend.
+@MainActor @Test func theBarOfOneLayerIsThick() throws {
+    try inFolder { folder in
+        for show in [Show.allAerosols, .rain, .together] {
+            let engine = Engine(stores: try show.species.map { try store($0, in: folder.appending(path: show.rawValue)) }, show: show)
+            for size in [asked[1], asked[5], CGSize(width: 1024, height: 640)] {
+                let layout = layouts(size)[0].layout, labels = LabelsLayer(pixelsPerPoint: 2), panels = PanelsLayer(pixelsPerPoint: 2)
+                labels.place(layout)
+                labels.update(engine.advance(to: 0), status: nil)
+                panels.place(layout)
+                panels.update(engine.advance(to: 0), stats: show.species.map { engine[$0].statistics })
+                func all(_ layer: CALayer) -> [CALayer] { layer.isHidden ? [] : [layer] + (layer.sublayers ?? []).flatMap(all) }
+                let bars = (all(labels) + all(panels)).filter { $0.cornerRadius == 2 && $0.borderWidth == 1 }.map(\.frame.size)
+                let isBeside = layout.flanks != nil
+                #expect(bars.count == (show == .together && !isBeside ? 2 : 1), "\(show) \(size): \(bars)")
+                if show == .together { #expect(bars.allSatisfy { isBeside ? $0.width == $0.height : $0.height == 13 }, "\(size): \(bars)") }
+                else { #expect(min(bars[0].width, bars[0].height) >= (isBeside ? 44 : 25) && max(bars[0].width, bars[0].height) >= 150, "\(show) \(size): \(bars)") }
+            }
+        }
+    }
+}
+
+/// The lines under the hours keep their places when the globe goes from the analysis into the forecast and back.
+@MainActor @Test func theForecastsRunComesUnderTheHours() throws {
+    try inFolder { folder in
+        let engine = Engine(stores: [try store(.salt, in: folder, run: true)], includesForecast: true), layout = layouts(asked[1])[0].layout, root = CALayer(), panels = PanelsLayer(pixelsPerPoint: 2 * layout.zoom), now = NowLine(pixelsPerPoint: 2 * layout.zoom, look: Style(), layout: layout)
+        setNow(engine)
+        root.frame = CGRect(x: 0, y: 0, width: asked[1].width / layout.zoom, height: asked[1].height / layout.zoom)
+        for layer in [panels, now] { layer.frame = root.bounds; root.addSublayer(layer) }
+        panels.place(layout)
+        for phase in [0.5, 0.95, 0.5, 0.95] {
+            engine.seek(phase)
+            panels.update(engine.advance(to: 0), stats: [engine.statistics])
+            now.update(engine.advance(to: 0), showsPanels: true)
+            let all = seen(in: root, drawn: true), lines = all.filter { $0.ink.midX > layout.center.x / layout.zoom && $0.ink.minY > layout.statistics!.minY + 60 }.sorted { $0.baseline > $1.baseline }
+            #expect(lines.map { String($0.text.prefix(8)) } == lines.prefix(2).map { String($0.text.prefix(8)) } + ["Average "] + (phase == 0.95 ? ["Forecast"] : []) + ["Sunlight"], "\(phase): \(lines)")
+            let found = problems(all, layout, size: asked[1])
+            #expect(found.isEmpty, "\(phase): \(found)")
         }
     }
 }

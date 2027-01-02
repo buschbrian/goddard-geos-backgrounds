@@ -126,7 +126,7 @@ final class EventsLayer: CALayer {
     private var last: CFTimeInterval?
     private var stage = 0
     private let globe = CALayer(), tracks = CALayer(), heading: TextLine, credit: TextLine, key: EventKey
-    private var layout: Layout?, hasHeading = false, keyPlace: (x: CGFloat, baseline: CGFloat, isLeft: Bool) = (0, 0, true)
+    private var layout: Layout?, hasHeading = false, keyPlace: (x: CGFloat, baseline: CGFloat, isLeft: Bool) = (0, 0, true), creditPlace: (x: CGFloat, baseline: CGFloat, isLeft: Bool) = (0, 0, true)
     /// On a small screen with a forecast, the line about the present is where the credit would be.
     private var isRaised = false
     /// The words beside the globe stay without the panels, and move to the short credit.
@@ -172,7 +172,7 @@ final class EventsLayer: CALayer {
         let isUnderMethod = isFull && layout.flanks != nil, method = layout.method?.snapped(to: pixelsPerPoint)
         let y = isUnderMethod ? method!.minY + Layout.lowerLine(4)
             : isFull ? block.maxY + 18 : showsPanels && layout.sources == nil ? block.maxY + (isRaised ? 58 : 22) : layout.creditLine + CGFloat(layout.creditLines) * Layout.line
-        credit.put(x: x, baseline: y, edge: isLeft ? .left : .right)
+        creditPlace = (x, y, isLeft)
         heading.put(x: x, baseline: y + 21, edge: isLeft ? .left : .right)
         // On a small screen the key stays where it is when the credit makes room, and without panels it is level with the line about now across the globe.
         let small = showsPanels ? block.maxY + 40 : block.minY + Layout.dateLine
@@ -185,6 +185,17 @@ final class EventsLayer: CALayer {
         credit.say(EventFeed.credit(wanted) { credit.width(of: $0) <= Layout.labelWidth + 4 })
         let kinds = layers.reduce(into: Set()) { $0.formUnion($1.events) }
         guard let layout else { return }
+        credit.widest = nil
+        if layout.isStacked, showsPanels, layout.hasFullCredit, let block = layout.sources {
+            // A block of its own over how it is made, as high as its lines and those under it need.
+            let isLeft = layout.isOnLeft(block), x = isLeft ? block.minX : block.maxX, first = layers.first ?? .salt
+            credit.widest = Layout.side.width
+            credit.put(x: x, baseline: block.minY + LabelsLayer.overSources(look, first, scale: pixelsPerPoint) + TextLine.height(first.method, scale: pixelsPerPoint) + Layout.headed + Layout.between, edge: isLeft ? .left : .right)
+            key.show(wanted.isEmpty ? [] : kinds, arts, x: x, baseline: credit.firstBaseline + Layout.headed, isLeft: isLeft, isClose: true, isNarrow: true, in: layout)
+            heading.isHidden = true
+            return
+        }
+        credit.put(x: creditPlace.x, baseline: creditPlace.baseline, edge: creditPlace.isLeft ? .left : .right)
         // Over the block that ends with the credit, or else in the place of the heading. Where the legend is close, halfway to its last line,
         // and with smaller marks where that is no more than two lines of text away, or where it is over the short credit.
         var baseline = keyPlace.baseline, isClose = !showsPanels || !layout.hasFullCredit
@@ -541,14 +552,14 @@ final class EventKey: CALayer {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// With smaller marks where there is little room, and hidden where even that would meet the globe. About the Data says the same at length.
-    func show(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], x: CGFloat, baseline: CGFloat, isLeft: Bool, isClose: Bool, in layout: Layout) {
-        isHidden = !(isClose ? [0.75] : [1, 0.75]).contains { fits(kinds, arts, size: $0, x: x, baseline: baseline, isLeft: isLeft, in: layout) }
+    func show(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], x: CGFloat, baseline: CGFloat, isLeft: Bool, isClose: Bool, isNarrow: Bool = false, in layout: Layout) {
+        isHidden = !(isClose ? [0.75] : [1, 0.75]).contains { fits(kinds, arts, size: $0, x: x, baseline: baseline, isLeft: isLeft, isNarrow: isNarrow, in: layout) }
     }
 
-    private func fits(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], size: CGFloat, x: CGFloat, baseline: CGFloat, isLeft: Bool, in layout: Layout) -> Bool {
+    private func fits(_ kinds: Set<NaturalEvent.Kind>, _ arts: [NaturalEvent.Kind: NameArt], size: CGFloat, x: CGFloat, baseline: CGFloat, isLeft: Bool, isNarrow: Bool, in layout: Layout) -> Bool {
         let storms: [(Mark, String, NaturalEvent.Kind)] = [(.storm(.below, isSouth: false), "storm", .storm), (.storm(.hurricane, isSouth: false), "\(Int(NaturalEvent.hurricane))+ kt", .storm)]
-        let all = (storms + [(.fire(0), "wildfire", .fire)]).filter { kinds.contains($0.2) }, after: CGFloat = 4
-        var before: CGFloat = 8
+        let all = (storms + [(.fire(0), "wildfire", .fire)]).filter { kinds.contains($0.2) }, after: CGFloat = isNarrow ? 3 : 4
+        var before: CGFloat = isNarrow ? 6 : 8
         for part in marks + words { part.isHidden = true }
         guard !all.isEmpty else { return false }
         let texts = ["Reported:"] + all.map(\.1), widths = zip(words, texts).map { line, text in line.say(text); return line.width(of: text) - 1 }

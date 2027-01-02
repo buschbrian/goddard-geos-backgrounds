@@ -249,8 +249,10 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
         #expect((l.data != nil) == hasPanels, "\(size)")
         #expect((l.flanks != nil) == (hasPanels && size.width > size.height), "\(size)")
         #expect(l.zoom >= 0.849 && l.zoom <= 1.601)
-        for bars in 1...2 {
-            let all = [l.timeline, l.flanks == nil ? l.scale(bars: bars) : nil, l.chart, l.sources, l.data, l.statistics, l.method, l.flanks?.left, l.flanks?.right].compactMap { $0 }
+        // The room of Dataset Details is shared with the legend only while there are neither details nor a satellite's card.
+        for (l, bars) in [(l, 1), (l, 2), (l.making(room: true), 1), (l.making(room: true), 2)] {
+            let title = l.data.map { l.isStacked && l.titleWidth < Layout.labelWidth ? CGRect(x: $0.minX, y: $0.maxY - 86, width: $0.width, height: 86) : $0 }
+            let all = [l.timeline, l.flanks == nil ? l.scale(bars: bars) : nil, l.chart, l.sources, title, l.statistics, l.method, l.flanks?.left, l.flanks?.right].compactMap { $0 }
             for (i, label) in all.enumerated() {
                 let r = l.onScreen(label)
                 let x = min(max(l.center.x, r.minX), r.maxX), y = min(max(l.center.y, r.minY), r.maxY)
