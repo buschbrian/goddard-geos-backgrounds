@@ -31,7 +31,7 @@ constexpr Layer kLayers[] = {
       {0.540f, 0.260f, 0.970f, 0.720f},
       {0.620f, 0.500f, 1.000f, 0.850f},
       {0.820f, 0.900f, 1.000f, 0.930f}},
-     120.0f, 15.0f, true, 0.8f},
+     120.0f, 15.0f, true},
     {"ocexttau,bcexttau,brexttau", 1.0f, 1.0f, {1.00f, 0.92f, 0.85f}, 0.9f,
      {{0.400f, 0.000f, 0.200f, 0.000f},
       {0.640f, 0.010f, 0.290f, 0.360f},
@@ -61,10 +61,10 @@ constexpr Layer kLayers[] = {
       {0.000f, 0.720f, 1.000f, 0.880f},
       {0.480f, 0.960f, 0.900f, 0.930f},
       {1.000f, 0.970f, 0.380f, 0.945f}},
-     1000.0f, 0.03f, false, 0, true, 3600.0f},
+     1000.0f, 0.03f, false, true, 3600.0f},
     // From NASA's pictures of IMERG, which say nothing of rates below 0.1 or how far above 53 one is. A mean below 0.1 had rain in only
     // some of its pixels and half-hours. The scale and colors are those of the model's rain, value for value.
-    {"precipitation", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f, {}, 54.0f, 0.03f, false, 0, true, 1.0f},
+    {"precipitation", 30.0f, 10.0f, {1.00f, 1.00f, 0.88f}, 0.02f, {}, 54.0f, 0.03f, false, true, 1.0f},
     // Percent of the sky, from a share of 1.
     {"cldtot", 100.0f, 100.0f, {1.00f, 1.00f, 1.00f}, 0.05f,
      {{0.560f, 0.600f, 0.660f, 0.000f},
@@ -73,7 +73,7 @@ constexpr Layer kLayers[] = {
       {0.740f, 0.770f, 0.810f, 0.520f},
       {0.850f, 0.870f, 0.900f, 0.750f},
       {0.970f, 0.980f, 0.990f, 0.935f}},
-     101.0f, 0, true, 0.8f, false, 100.0f},
+     101.0f, 0, true, false, 100.0f},
     // Dobson units. Ozone is everywhere, so the scale starts at 200 and is linear.
     {"to3", 500.0f, 600.0f, {0.95f, 0.99f, 1.00f}, 0.01f,
      {{0.020f, 0.100f, 0.420f, 0.000f},
@@ -82,7 +82,7 @@ constexpr Layer kLayers[] = {
       {0.360f, 0.640f, 1.000f, 0.820f},
       {0.640f, 0.820f, 1.000f, 0.900f},
       {0.910f, 0.970f, 1.000f, 0.940f}},
-     1000.0f, 200.0f, true, 0.8f},
+     1000.0f, 200.0f, true},
     // Grams per square meter, from kg/m². Linear from 0.4, as it is everywhere too.
     {"cocl", 2.5f, 4.0f, {1.00f, 0.95f, 0.98f}, 0.5f,
      {{0.300f, 0.000f, 0.320f, 0.000f},
@@ -91,7 +91,7 @@ constexpr Layer kLayers[] = {
       {0.960f, 0.380f, 0.780f, 0.840f},
       {1.000f, 0.660f, 0.870f, 0.910f},
       {1.000f, 0.920f, 0.970f, 0.945f}},
-     100.0f, 0.4f, true, 0.8f, false, 1000.0f},
+     100.0f, 0.4f, true, false, 1000.0f},
 };
 static_assert(std::size(kLayers) == SALT_LAYER_COUNT);
 

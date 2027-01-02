@@ -151,6 +151,18 @@ private func blank(at file: URL) throws {
     }
 }
 
+/// Each folder is added up once for a menu, however many lines give its size.
+@MainActor @Test func aFolderIsAddedUpOnceForAMenu() throws {
+    try withLayers([.salt: 240, .dust: 240]) { stores in
+        let engine = Engine(stores: stores), contents = MenuContents(engine: engine), dust = stores.first { $0.species == .dust }!, size = 240 * FieldStore.fileSize
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size))
+        try Data(count: 1_000).write(to: dust.folder.appending(path: "more"))
+        #expect(contents.state(of: .dust) == .ready(newest: newest, bytes: size) && contents.removable.first?.bytes == size)
+        // The next menu looks again.
+        #expect(MenuContents(engine: engine).removable.first?.bytes == size + 1_000)
+    }
+}
+
 /// While it is open the menu keeps its items, so the highlight does not jump, and only the words change.
 @MainActor @Test func anOpenMenuFollowsTheDownload() throws {
     try withLayers([.salt: 240, .rain: 45]) { stores in
@@ -221,14 +233,18 @@ private func blank(at file: URL) throws {
         #expect(text.contains(species.collection) && text.contains(String(format: "%g", species.top)))
         for variable in species.variable.split(separator: ",") where species.isModel { #expect(text.contains(variable.uppercased())) }
     }
-    for fact in ["This app is not made or endorsed by NASA.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
+    for fact in ["It is not made, sponsored or endorsed by NASA or its Goddard Space Flight Center.", "not measurements", "experimental and produced for research purposes only", "not NASA's wind", "Joshua Stevens", "Miguel Román",
                  "provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation",
                  "clear below 15 kg/m²", "4D-EnVar", "GOCART-2G", "radiosondes", "satellite radiances", "12.5 km", "0.3125° by 0.25°", "1152 by 721", "240 fields", "550 nm", "no unit", "Dataset Details", "clear below 0.03 mm/h", "clear below 0.1 mm/h", "not model output", "60° north", "2.4 GB for carbon",
                  "Black Marble", "Natural Earth", "EONET", "at least 53 mm/h", "no NASA page says", "Mesoscale Atmospheric Processes Laboratory", "Global Imagery Browse Services (GIBS)", "10.5067/GPM/IMERG/3B-HH-E/07", "GDACS", "JTWC", "IRWIN", "Apple's map service", "metal-cpp"] { #expect(text.contains(fact), "\(fact)") }
     #expect(!text.contains("**") && !text.contains("]("))
     var links: [URL] = []
     About.text.enumerateAttribute(.link, in: NSRange(location: 0, length: About.text.length)) { value, _, _ in (value as? URL).map { links.append($0) } }
-    #expect(links.count == 13 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "irwin.doi.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
+    // The tables of satellites link to a source for every row, and the center to its own pages.
+    let facts = Set(Satellite.table.flatMap { [$0.source, $0.launchSource].compactMap { $0 } })
+    #expect(facts.isSubset(of: links))
+    links.removeAll { facts.contains($0) }
+    #expect(links.count == 15 && links.allSatisfy { link in link.scheme == "https" && ["nasa.gov", "www.naturalearthdata.com", "nasa-gibs.github.io", "www.gdacs.org", "www.metoc.navy.mil", "www.wildfire.gov", "developer.apple.com"].contains { link.host()!.hasSuffix($0) } })
     let words = (About.makeWindow().contentView as? NSScrollView)?.documentView as? NSTextView
     #expect(words?.isSelectable == true && words?.isEditable == false)
 }
@@ -239,7 +255,7 @@ private func blank(at file: URL) throws {
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let window = About.makeWindow()
         window.appearance = NSAppearance(named: appearance)
-        for (part, height) in [("window", 720.0), ("whole", 2400)] {
+        for (part, height) in [("window", 720.0), ("whole", 9000)] {
             window.setContentSize(NSSize(width: 680, height: height))
             let view = window.contentView!.superview!
             view.layoutSubtreeIfNeeded()
@@ -269,6 +285,15 @@ private func blank(at file: URL) throws {
         let items = MenuContents(engine: Engine(stores: stores), freshness: [current]).items()
         #expect(every(items).contains { $0.title == "Data: Up to date" })
         #expect(every(items).contains { $0.action == #selector(App.checkForData) })
+        // An old forecast that could not be replaced is explained there too, also while the layer has a gap. With the forecast off there is nothing to explain.
+        let failed = "The forecast did not load. Trying again soon"
+        for isOn in [true, false] {
+            let engine = Engine(stores: stores, includesForecast: isOn)
+            engine.forecastStatus = failed
+            let told = every(MenuContents(engine: engine, freshness: [current]).items()).first { $0.title == "Data: Up to date" }?.accessibilityLabel()
+            #expect(told?.hasPrefix("Data: Up to date. Checked at ") == true && told?.hasSuffix(failed) == isOn)
+            #expect(every(MenuContents(engine: engine, freshness: [loading]).items()).contains { $0.title == failed } == isOn)
+        }
     }
 }
 
@@ -299,6 +324,35 @@ private func blank(at file: URL) throws {
     } }
 }
 
+/// Day and Night is chosen under On the Globe. The Day theme has no night, and the line says when the sun of the time shown is not drawn.
+@MainActor @Test func dayAndNightIsChosenOnTheGlobe() throws {
+    try withLayers([.salt: 240]) { stores in
+        let engine = Engine(stores: stores)
+        @MainActor func rows(_ contents: MenuContents) -> [NSMenuItem] { every(contents.items()).filter { $0.action == #selector(App.setDaylight) } }
+        let globe = try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu)
+        #expect(globe.items.contains { $0.title == "Day and Night" && $0.action == nil })
+        #expect(rows(MenuContents(engine: engine)).map(\.title) == ["Off", "At the Time Shown", "Now"])
+        for (i, choice) in Daylight.allCases.enumerated() {
+            engine.daylight = choice
+            #expect(rows(MenuContents(engine: engine)).map(\.state) == Daylight.allCases.indices.map { $0 == i ? .on : .off })
+            #expect(Daylight.allCases[rows(MenuContents(engine: engine))[i].tag] == choice)
+        }
+        // The reason stands under the line, so that it is read by VoiceOver too.
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel()?.contains("Not drawn") != true)
+        engine.secondsPerDay = 2
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
+        engine.paused = true
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn at the Fast speed")
+        (engine.paused, engine.secondsPerDay, engine.cutsFlights) = (false, 8, true)
+        #expect(rows(MenuContents(engine: engine))[1].accessibilityLabel() == "At the Time Shown. Not drawn with Reduce Motion")
+        #expect(try #require(MenuContents(engine: engine).items().first { $0.title == "On the Globe" }?.submenu).size.width <= 320)
+        // The choice stays checked on the Day theme, where it cannot be changed.
+        let sunlit = try #require(MenuContents(engine: engine, style: Style(theme: .day)).items().first { $0.title == "On the Globe" }?.submenu)
+        let names = Daylight.allCases.map(\.name), day = sunlit.items.filter { names.contains($0.title) }
+        #expect(day.count == 3 && day.allSatisfy { $0.action == nil && $0.toolTip == "The Day theme is sunlit all round" } && day[2].state == .on)
+    }
+}
+
 /// The longest line sets the width, so a forecast, a stopped download or late data must not stretch it.
 @MainActor @Test func theMenuStaysNarrow() throws {
     for here in [240, 60] { try withLayers([.salt: here, .dust: here, .carbon: here, .sulfateNitrate: 60]) { stores in
@@ -316,17 +370,18 @@ private func blank(at file: URL) throws {
             for species in engine.choice.species { engine[species].problem = problem }
             if here == 60 { #expect(!engine.statuses.isEmpty) }
             engine.paused = problem == nil && here == 60
+            engine.forecastStatus = "The forecast did not load. Trying again soon"
             let menu = NSMenu()
             menu.items = MenuContents(engine: engine, freshness: [Freshness(newest: newest, here: 240, checked: .now, next: .now, state: "NASA's next fields are late")], own: [long]).items()
             #expect(menu.size.width <= 290, "\(show), \(problem ?? "loading"): \(menu.size.width)")
             for inner in menu.items.compactMap(\.submenu) { #expect(inner.size.width <= 320, "\(inner.title): \(inner.size.width)") }
-            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast to 5 Jan") }
+            if here == 240, show == .salt, problem == nil, #available(macOS 14.4, *) { #expect(menu.items[0].subtitle == "1 Dec to 31 Dec\nForecast, experimental\nto 5 Jan") }
         }
     } }
 }
 
 @MainActor @Test func panelsAreChosenOneByOne() throws {
-    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    let name = settingsName(), settings = UserDefaults(suiteName: name)!
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Arrangement(in: settings) == Arrangement())
     let chosen = Arrangement(hidden: [.chart, .method], swapped: [.middle], text: .large, globe: .medium)
@@ -357,7 +412,7 @@ private func blank(at file: URL) throws {
 }
 
 @MainActor @Test func aCityOfYourOwnIsKept() throws {
-    let name = "test-" + UUID().uuidString, settings = UserDefaults(suiteName: name)!
+    let name = settingsName(), settings = UserDefaults(suiteName: name)!
     defer { settings.removePersistentDomain(forName: name) }
     #expect(Place.own(in: settings).isEmpty)
     Place.save([Place("Millcreek", 40.69, -111.88)], in: settings)

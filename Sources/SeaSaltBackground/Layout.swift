@@ -48,6 +48,13 @@ struct Layout {
     /// Beside the middle of the globe, at the edges of the screen, where there is room. The first is the legend's, and the second the numbers', whichever side each is on.
     let flanks: (left: CGRect, right: CGRect)?
 
+    /// Under the title, for what is said about satellites. On a screen without panels, in the upper corner down to where the globe comes close.
+    let card: CGRect?
+    static let cardLines = 7
+    /// How many lines there is room for, and the baseline of each. Under the title they are those of Dataset Details.
+    var cardRoom: Int { card.map { Int((($0.height - 17) / Self.line).rounded()) + 1 } ?? 0 }
+    func cardLine(_ i: Int) -> CGFloat { card!.maxY - 12 - CGFloat(i) * Self.line }
+
     let arrangement: Arrangement
     func shows(_ panel: Panel) -> Bool { arrangement.shows(panel) }
     var showsAny: Bool { Panel.allCases.contains(where: shows) }
@@ -193,5 +200,10 @@ struct Layout {
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)
+        let hasTitle = data != nil, scaled = best ?? 1, corner = data ?? (swapped.contains(.top) ? c.statistics : c.data), head = data.map { $0.minY + Self.upperLine(3, ruleAfter: 2) + 12 } ?? corner.maxY
+        card = (1...Self.cardLines).reversed().lazy.map { lines -> CGRect in
+            let height = CGFloat(lines - 1) * Self.line + 17
+            return CGRect(x: corner.minX, y: head - height, width: corner.width, height: height)
+        }.first { hasTitle || clears([$0], scaled) }
     }
 }

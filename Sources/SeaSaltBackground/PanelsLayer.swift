@@ -20,8 +20,12 @@ final class PanelsLayer: CALayer {
     private var large: [(name: TextLine, number: TextLine)] = [], under: [(share: TextLine, peak: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
     private let colors = CALayer()
-    private var measureName, upName, acrossName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
+    private var measureName, upName, acrossName: TextLine!, legendNote, legendDoubt: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
+    /// The card of a satellite stands in the place of Dataset Details.
+    var makesRoom = false {
+        didSet { if makesRoom != oldValue { CATransaction.begin(); CATransaction.setDisableActions(true); arrange(max(arranged.count, 1)); CATransaction.commit() } }
+    }
     private var look = Style()
     private var theme: Theme { look.theme }
     private var drawn: (species: [Species], step: ModelStep, window: FieldWindow, revisions: [Int])?
@@ -86,7 +90,7 @@ final class PanelsLayer: CALayer {
         large = (0..<3).map { (text(in: right, size: 14, weight: .medium), $0 < 2 ? text(in: right, size: Layout.number, weight: .light, alpha: 1) : text(in: right, size: 24, alpha: 1)) }
         under = (0..<2).map { _ in (text(in: right, size: 12), text(in: right, size: 12)) }
         (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left, size: 12))
-        (acrossName, legendNote) = (text(in: left, size: 12), text(in: left, size: 12))
+        (acrossName, legendNote, legendDoubt) = (text(in: left, size: 12), text(in: left, size: 12), text(in: left, size: 12))
         colors.cornerRadius = 2
         colors.masksToBounds = true
         colors.borderWidth = 1
@@ -137,7 +141,7 @@ final class PanelsLayer: CALayer {
         func upper(_ i: Int) -> CGFloat { Layout.upperLine(i, ruleAfter: 2) }
         func place(_ rule: CALayer, after line: Int) { rule.frame = CGRect(x: 0, y: upper(line) - 10, width: width, height: 1 / pixelsPerPoint) }
 
-        let showsName = layout.shows(.dataset), showsDetails = layout.shows(.details)
+        let showsName = layout.shows(.dataset), showsDetails = layout.shows(.details) && !makesRoom
         // At the right edge of the screen the values end there, like the numbers.
         let isLeft = isOnLeft(layout.data)
         for (i, line) in [subject!, plain!, model!].enumerated() {
@@ -215,6 +219,7 @@ final class PanelsLayer: CALayer {
         // Two layers have their ticks across under the square too, with the name beside them.
         acrossName.put(x: beside, baseline: foot - 17, edge: edge)
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
+        legendDoubt.put(at: isLeft, of: Layout.side.width, baseline: foot - 39)
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -230,6 +235,7 @@ final class PanelsLayer: CALayer {
         upName.say(isShared ? "\(species[1].name) ↑" : "")
         acrossName.say(isShared ? "\(first.name) →" : "")
         legendNote.say(Species.words(species, theme).note)
+        legendDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)

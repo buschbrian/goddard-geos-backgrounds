@@ -112,12 +112,12 @@ enum Species: String, CaseIterable, Sendable {
         let (kind, fact, curve): (String, (name: String, value: String), String) = switch first {
         case .rain: ("total precipitation", ("Weather", "Hybrid 4D-EnVar assimilation"), "Logarithmic" + range)
         case .vapor: ("total water vapor", ("Weather", "Hybrid 4D-EnVar assimilation"), "Linear" + range)
-        case .clouds: ("total cloud fraction", ("Times", "1-hour averages, 3 hours apart"), "Linear" + range + ", fraction × 100")
+        case .clouds: ("total cloud fraction", ("Times", "1-hour averages, 3 hours apart"), "Linear" + range)
         case .ozone: ("total column ozone", ("Inputs", "OMPS and MLS satellite ozone"), "Linear" + range)
         case .carbonMonoxide: ("column burden", ("Units", "g/m², from kg/m² × 1000"), "Linear" + range)
         default: ("", ("Wavelength", "550 nm"), "Square root" + range)
         }
-        let scale = species.count > 1 ? "Cube root, 0 to \(String(format: "%g", sharedTop))" : curve
+        let scale = species.count > 1 ? "Cube root, 0 to \(String(format: "%g", sharedTop))" : curve + (first.isChecked ? "" : ", an estimate")
         return [("Collection", "\(first.collection), \(count)"),
                 ("Variable", codes.joined(separator: species.count > 1 ? ", " : "+") + (kind.isEmpty ? "" : ", " + kind)),
                 fact,
@@ -143,7 +143,7 @@ enum Species: String, CaseIterable, Sendable {
     var method: [String] { [observed, Self.motion, Self.computed] }
     /// Said once on every screen with any words beside the globe, whichever panels are off.
     static let honesty = "A NASA model, not a measurement", motion = "This app estimates motion between 3-hour steps", computed = "Numbers calculated by this app",
-               forecast = "Dashed: experimental forecast, for research"
+               forecast = "Dashed: experimental forecast, for research", forecastAlone = "Experimental forecast, for research"
     /// The first for this layer. The satellite layer is neither model output nor a measurement.
     var honesty: String { isModel ? Self.honesty : "An estimate, not a measurement or model output" }
     /// What stays of it with How It Is Made off. Faint satellite rain is a minimum, and no other panel says so.
@@ -152,7 +152,7 @@ enum Species: String, CaseIterable, Sendable {
     var small: String { isModel ? "\(honesty). Motion estimated" : "An estimate, not a measurement. Motion estimated" }
     /// The full credit for the data, and the short one where there is no room for that.
     var credit: (lines: [String], short: String) {
-        isModel ? (["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"], "GEOS-FP: NASA Goddard")
+        isModel ? (["GEOS-FP: NASA Goddard Space Flight Center,", "Global Modeling and Assimilation Office"], "Model: GEOS-FP, NASA Goddard")
             : (["IMERG: NASA Goddard Space Flight Center", "Pictures: NASA GIBS"], "Satellite estimate: NASA IMERG, NASA GIBS")
     }
     /// The numbers are about the globe from this latitude south to this latitude north. Beyond 60° IMERG has only microwave data,
@@ -229,7 +229,7 @@ enum Species: String, CaseIterable, Sendable {
     /// The plain line under the title, and the line under the legend: how the colors read, and where they start.
     static func words(_ species: [Species], _ theme: Theme) -> (plain: String, note: String) {
         let note = species[0].legend.note
-        return (species.count > 1 ? sharedPlain : species[0].plain, theme.more + (note.isEmpty ? "" : ", " + note.lowercased()))
+        return (species.count > 1 ? sharedPlain : species[0].isChecked ? species[0].plain : uncheckedName, theme.more + (note.isEmpty ? "" : ", " + note.lowercased()))
     }
     static let sharedPlain = "Sea spray and dust aloft"
     static let sharedTicks: [Float] = [0, 0.01, 0.1, 0.2, 0.5, 1]

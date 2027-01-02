@@ -70,6 +70,17 @@ final class TextLine: CATextLayer {
     }
 }
 
+extension CALayer {
+    /// Where the lines of words on it are, at any depth, for layers without a transform inside.
+    var lineFrames: [CGRect] {
+        if isHidden || opacity == 0 { return [] }
+        return (sublayers ?? []).flatMap { layer -> [CGRect] in
+            guard let line = layer as? TextLine else { return layer.lineFrames.map { $0.offsetBy(dx: layer.frame.minX, dy: layer.frame.minY) } }
+            return line.isHidden || line.opacity == 0 || (line.string as? NSString)?.length ?? 0 == 0 ? [] : [line.frame]
+        }
+    }
+}
+
 extension CGRect {
     /// Moved to a whole pixel, so that what is drawn in it stays sharp.
     func snapped(to pixels: CGFloat) -> CGRect { CGRect(origin: CGPoint(x: (minX * pixels).rounded() / pixels, y: (minY * pixels).rounded() / pixels), size: size) }
@@ -121,7 +132,7 @@ final class LabelsLayer: CALayer {
     private struct Words: Equatable { let window: FieldWindow?, label: String?, run: ForecastRun?, status: String?, isWaiting: Bool, here: Int? }
     private var written: Words?
     private var drawnTo: CGFloat?
-    private var title, scaleNote: TextLine!, barNames: [TextLine] = []
+    private var title, scaleNote, scaleDoubt: TextLine!, barNames: [TextLine] = []
     private let bars = [CAGradientLayer(), CAGradientLayer()]
     private var knobColor: CGColor?
     private var ticks: [(value: Float, line: CALayer, text: TextLine)] = []
@@ -155,14 +166,14 @@ final class LabelsLayer: CALayer {
         forecastNote.string = Species.forecast
         honest = (0..<3).map { _ in text() }
         banner = text(30, .medium)
-        (title, scaleNote) = (text(14, .medium), text())
+        (title, scaleNote, scaleDoubt) = (text(14, .medium), text(), text())
         barNames = [text(Layout.text, .medium), text(Layout.text, .medium)]
         (loadingName, loadingPercent) = (text(14, .medium), text(Layout.number, .light, 1))
         loadingCount = (0..<3).map { _ in text(14, .medium) }
         [dates, key].forEach(addSublayer)
         for t in [date, span, percent, run, first, last, markDate] { dates.addSublayer(t!) }
         for t in [note, forecastNote] + honest { addSublayer(t!) }
-        for t in [title, scaleNote] + barNames { key.addSublayer(t!) }
+        for t in [title, scaleNote, scaleDoubt] + barNames { key.addSublayer(t!) }
         addSublayer(banner)
         for t in [loadingName!, loadingPercent!] + loadingCount { loading.addSublayer(t) }
         banner.string = "Forecast"
@@ -204,6 +215,7 @@ final class LabelsLayer: CALayer {
         let first = species[0], isShared = species.count > 1, colors = look.core(layers: species.count)
         (top, bottom) = (shared ?? first.top, isShared ? 0 : first.bottom)
         title.say(first.legend.measure)
+        scaleDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         for (line, words) in zip((sources.sublayers ?? []).dropFirst(), Self.shownCredit(look, first)) { (line as? TextLine)?.say(words) }
         loadingPercent.foregroundColor = isShared ? theme.ink(1) : first.textColor(in: colors, on: theme)
         fill.backgroundColor = isShared ? theme.ink(0.65) : first.color(at: first.accent, alpha: 0.75, in: colors)
@@ -267,9 +279,7 @@ final class LabelsLayer: CALayer {
         percent.put(x: hasLegend ? l.midX : far, baseline: l.minY + (hasLegend ? Layout.dateLine : Layout.titleLine), edge: hasLegend ? .center : end)
         run.isHidden = hasLegend
         if layout.statistics == nil { run.put(x: layout.isOnLeft(r) ? r.minX : r.maxX, baseline: r.maxY + 4, edge: layout.isOnLeft(r) ? .left : .right) } else { run.put(x: near, baseline: l.minY + Layout.titleLine, edge: start) }
-        // Beside the dashed part: between the chart and the line, or under the dates, or over the date.
-        if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }
-        else { forecastNote.put(x: near, baseline: l.minY + (layout.statistics == nil ? Layout.titleLine + Layout.line : Layout.noteLine), edge: start) }
+        tellForecast()
         key.isHidden = hasLegend || !layout.shows(.legend)
         for i in bars.indices { (bars[i].isHidden, barNames[i].isHidden) = (i >= species.count, species.count < 2) }
         divide()
@@ -303,6 +313,7 @@ final class LabelsLayer: CALayer {
         let titleLine = r.minY + Layout.titleLine + CGFloat(max(species.count, 1) - 1) * Layout.barHeight
         let isScaleLeft = layout.isOnLeft(r)
         title.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine, edge: isScaleLeft ? .left : .right)
+        scaleDoubt.put(x: isScaleLeft ? r.minX : r.maxX, baseline: titleLine + Layout.line, edge: isScaleLeft ? .left : .right)
         // Where nothing else can say that faint satellite rain is a minimum, this does.
         if !species.isEmpty { scaleNote.say(layout.data == nil && !species[0].isModel ? "\(theme.more), faint may be too low" : Species.words(species, theme).note) }
         scaleNote.put(x: isScaleLeft ? r.minX : r.maxX, baseline: r.minY + Layout.noteLine, edge: isScaleLeft ? .left : .right)
@@ -319,6 +330,17 @@ final class LabelsLayer: CALayer {
             text.put(x: value == bottom ? left : value == top ? r.maxX : x, baseline: r.minY + Layout.dateLine, edge: value == bottom ? .left : value == top ? .right : .center)
         }
         CATransaction.commit()
+    }
+
+    /// Wherever a forecast is drawn, on the globe or on the timeline, this says that it is experimental. Only with no panel and no timeline does ForecastWord say it.
+    private func tellForecast() {
+        guard let layout else { return }
+        let hasDates = !dates.isHidden, isSmall = layout.statistics == nil, l = timeline, isLeft = layout.isOnLeft(l)
+        forecastNote.isHidden = window?.run == nil || !hasDates && (written?.run == nil || !layout.showsAny && !isSmall)
+        forecastNote.say(hasDates ? Species.forecast : Species.forecastAlone)
+        // Beside the dashed part: between the chart and the line, or under the dates, or over them where that line is taken.
+        if hasLegend { forecastNote.put(x: l.maxX, baseline: l.minY + Layout.titleLine, edge: .right) }
+        else { forecastNote.put(x: isLeft ? l.minX : l.maxX, baseline: l.minY + (isSmall || !(note.string as? String ?? "").isEmpty ? Layout.titleLine + Layout.line : Layout.noteLine), edge: isLeft ? .left : .right) }
     }
 
     /// Solid for the analysis, dashed for the forecast.
@@ -385,15 +407,16 @@ final class LabelsLayer: CALayer {
             written = words
             let hasPanels = layout?.statistics != nil
             date.say(hasPanels ? "" : moment.label ?? "Waiting for NASA data")
-            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : "\(FieldWindow.days) days" + (moment.window?.run == nil ? "" : ", then 5 of forecast"))
+            // Once whole, the chart's heading has the 30 days.
+            let days = here == nil && layout?.shows(.chart) == true ? "" : "\(FieldWindow.days) days", ahead = moment.window?.run == nil ? "" : days.isEmpty ? "5 days of forecast at the end" : ", then 5 of forecast"
+            span.say(!hasPanels ? "" : moment.label == nil ? "Waiting for NASA data" : hasLegend || forecast ? "" : days + ahead)
             run.say(moment.run?.words ?? "")
             markDate.say(moment.window?.newest.dayLabel ?? "")
             first.say(moment.window?.oldest.dayLabel ?? "")
             last.say(moment.window?.last.dayLabel ?? "")
             let isBeside = moment.isWaiting && layout?.flanks != nil
             tell(here, of: moment.layers, problem: status.flatMap { $0.hasPrefix("Loading") ? nil : $0 }, beside: isBeside, else: hasPanels ? "" : moment.species.small)
-            // In an upright corner a first load needs the same line.
-            forecastNote.isHidden = moment.window?.run == nil || !(layout?.showsAny ?? true) || hasPanels && !hasLegend && !(note.string as? String ?? "").isEmpty
+            tellForecast()
             if let layout, isLow != wasLow {
                 place(layout)
                 drawnTo = nil

@@ -206,7 +206,7 @@ Task<void> EventStore::load() {
     try {
         d->keep(co_await inBackground([file = d->file] {
             QFile kept(file);
-            return eventfeed::decode(kept.open(QIODevice::ReadOnly) ? kept.readAll() : QByteArray());
+            return eventfeed::decode(kept.open(QIODevice::ReadOnly) ? kept.read(eventfeed::largest + 1) : QByteArray());
         }));
     } catch (const FeedError &) {}
 }

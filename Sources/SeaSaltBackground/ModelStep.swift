@@ -140,4 +140,10 @@ struct FieldWindow: Equatable {
         let i = min(Int(position), intervals - 1)
         return (oldest.advanced(by: i), oldest.advanced(by: i + 1), position - Double(i))
     }
+
+    /// The time at a point in the loop, between the times of the fields around it.
+    func date(at phase: Double) -> Date {
+        let p = bracket(at: phase)
+        return p.a.date.addingTimeInterval(p.mix * Double(ModelStep.seconds))
+    }
 }

@@ -22,9 +22,9 @@ struct Uniforms {
     float scaleBottom;
     float hasSecond;   // both layers then share scaleTop
     float secondHasMotion;
-    float coast;
     packed_float3 page;
     float zoom;
+    packed_float3 sun;   // toward it, in the frame where the globe's middle longitude faces the camera
 };
 
 struct Varying { float4 position [[position]]; };
@@ -38,6 +38,7 @@ vertex Varying screenTriangle(uint id [[vertex_id]]) {
 constant bool kIsDay [[function_constant(0)]];
 constant int kGlobe [[function_constant(1)]];   // 0 city lights, 1 dark land, 2 outlines
 constant int kScale [[function_constant(2)]];   // 0 square root, 1 linear, 2 logarithmic, 3 the cube root for layers side by side
+constant bool kHasSun [[function_constant(3)]];
 constant bool kIsLit = !kIsDay && kGlobe == 0;
 constant bool kIsDrawn = kGlobe == 2;
 constant bool kIsLogarithmic = kScale == 2;
@@ -123,6 +124,34 @@ static float discFacing(float2 q) {
 }
 #endif
 
+// How strongly the air glows at the edge of the disc: bright where the sun is up over the ground there, almost gone where it is night.
+static float sunOnEdge(float2 toward, constant Uniforms &u) {
+    float2 q = toward * 0.9999;
+#if CLOSE
+    q /= u.zoom;
+#endif
+    float3 ray = normalize(float3(q * kDistance / sqrt(kDistance * kDistance - 1.0), -kDistance));
+    float b = kDistance * ray.z, cl = cos(u.latitude), sl = sin(u.latitude);
+    float3 n = float3(0, 0, kDistance) + ray * (-b - sqrt(max(b * b - kDistance * kDistance + 1.0, 0.0)));
+    return mix(0.05, 1.0, smoothstep(-0.25, 0.30, dot(float3(n.x, n.y * cl + n.z * sl, n.z * cl - n.y * sl), float3(u.sun))));
+}
+
+// The blue light of Black Marble's ground with the city lights taken out. Its land is blue and its lights are warm, so red tells how
+// much of the blue is theirs. In the middle of a city nothing of the ground is left, and it is filled in from the country around.
+static float groundUnderLights(float3 texel) { return (texel.b - 0.7 * texel.r) / 0.75; }
+
+// Pixels from the shore, where the land map crosses one half. Read a texel or more apart, so the map's own steps do not show in the line.
+static float shoreDistance(texture2d<float> land, float2 uv, float2 dx, float2 dy) {
+    constexpr sampler s(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
+    float2 size = float2(land.get_width(), land.get_height());
+    float reach = clamp(1.0 / max(max(length(dx * size), length(dy * size)), 1e-4), 1.0, 8.0);
+    float2 x = dx * reach, y = dy * reach;
+    gradient2d g(dx, dy);
+    float left = land.sample(s, uv - x, g).r, right = land.sample(s, uv + x, g).r, below = land.sample(s, uv - y, g).r, above = land.sample(s, uv + y, g).r;
+    float middle = (2.0 * land.sample(s, uv, g).r + left + right + below + above) / 6.0;
+    return abs(middle - 0.5) * 2.0 * reach / max(length(float2(right - left, above - below)), 0.2);
+}
+
 // A fixed half-step of noise hides banding in the dark gradients.
 static float4 encodeColor(float3 color, float noise, float colorStep) {
     float3 encoded = select(1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055, color * 12.92, color <= 0.0031308);
@@ -150,10 +179,13 @@ fragment float4 globe(Varying in [[stage_in]],
     float r = length(p);
 
     // Rim light favors the upper left, like a sun just behind that edge.
-    float side = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
+    float usual = 0.55 + 0.45 * dot(p / max(r, 1e-4), normalize(float2(-0.6, 0.8)));
+    float side = kHasSun ? sunOnEdge(p / max(r, 1e-4), u) : usual;
     float3 air = float3(0.10, 0.34, 0.95);
     float above = max(r - 1.0, 0.0);
     float3 glow = air * side * (0.26 * exp(-above * 60.0) + 0.030 * exp(-above * 12.0));
+    // Where the sun is up the air is wider and brighter, which tells day from night when a layer covers the whole globe.
+    if (kHasSun) glow += float3(0.16, 0.42, 0.95) * side * side * 0.32 * exp(-above * 28.0) * (1.0 - smoothstep(1.01, 1.07, r));
     // The glow ends inside the drawn square, so the square's edge never shows.
     glow *= 1.0 - smoothstep(1.06, 1.24, r);
     float3 color = float3(u.page) + glow;
@@ -194,6 +226,7 @@ fragment float4 globe(Varying in [[stage_in]],
     // Four taps to a pixel. Black Marble has about a texel to each, so with one the lights twinkle as they turn.
     // Half precision is plenty for color. Positions stay float.
     half3 lights = 0.0h;
+    float3 plain = 0.0;
     for (int i = 0; i < 4 && kIsLit; ++i) {
         float2 o = float2(i & 1, i >> 1) * 0.5 - 0.25;
         float2 at = uv + dx * o.x + dy * o.y;
@@ -202,6 +235,7 @@ fragment float4 globe(Varying in [[stage_in]],
         at += o * 1.4 * (1.0 - 1.0 / u.zoom) / float2(earth.get_width(), earth.get_height());
 #endif
         half3 texel = half3(earth.sample(es, at, gradient2d(dx * 0.5, dy * 0.5)).rgb);
+        if (kHasSun) plain += 0.25 * float3(texel);
         // Black Marble tints dark land violet. Cool it toward the ocean's navy and leave the lights alone.
         half bright = dot(texel, half3(0.2126h, 0.7152h, 0.0722h));
         half lit = smoothstep(0.035h, 0.16h, bright);
@@ -224,6 +258,28 @@ fragment float4 globe(Varying in [[stage_in]],
         float ground = land.sample(es, uv, gradient2d(dx, dy)).r;
         surface = mix(float3(0.0014, 0.0046, 0.0112), kIsDrawn ? float3(0.0018, 0.0056, 0.0130) : float3(0.0150, 0.0200, 0.0340), smoothstep(0.35, 0.65, ground));
         surface *= mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
+    }
+
+    // Twilight runs from a sun 12 degrees below the horizon to 6 above. Both sides are the same ground, without the city lights by day
+    // and darker by night, which leaves the day side about as dark as the globe without a sun. Any brighter, and faint data would fade into it.
+    float daylight = 0.0;
+    if (kHasSun) {
+        daylight = smoothstep(-0.21, 0.10, dot(g, float3(u.sun)));
+        float ground = smoothstep(0.35, 0.65, land.sample(es, uv, gradient2d(dx, dy)).r);
+        float height = kIsDrawn ? 0.0 : 0.019, lamps = 0.0;   // the land's luminance by day
+        if (kIsLit) {
+            float warmth = plain.r - plain.b / 2.8;
+            float around = clamp(groundUnderLights(earth.sample(es, uv, level(log2(float(earth.get_width())) - 8.0)).rgb), 0.0, 0.05);
+            float blue = mix(clamp(groundUnderLights(plain), 0.0, 0.05), around, smoothstep(0.01, 0.06, warmth));
+            height = clamp(0.0019 + 0.6 * blue, 0.0105, 0.019);
+            // The picture's Antarctica is flat and pale, and is dimmed here as it is above.
+            height = mix(0.0105, height, smoothstep(-1.12, -1.02, lat));
+            lamps = smoothstep(0.0, 0.012, warmth);
+        }
+        float round = mix(0.35, 1.0, smoothstep(0.0, 0.55, facing));
+        float3 day = mix(float3(0.0026, 0.0054, 0.0114), kIsDrawn ? float3(0.0032, 0.0066, 0.0136) : height * float3(1.05, 1.00, 0.86), ground) * round;
+        float3 night = mix(float3(0.0007, 0.0021, 0.0060), kIsDrawn ? float3(0.0009, 0.0026, 0.0070) : height * float3(0.21, 0.31, 0.60), ground) * round;
+        surface = mix(mix(night, surface, lamps), day, daylight);
     }
 
     float haze = 0.0;
@@ -253,11 +309,14 @@ fragment float4 globe(Varying in [[stage_in]],
         }
         surface = mix(surface, body, cover);
         haze = cover;
-        if (u.coast > 0.0 && !kIsDay && !kIsDrawn) {
-            // The shore is where the land map crosses one half, drawn about two pixels wide at any zoom.
-            float shore = land.sample(es, uv, gradient2d(dx, dy)).r;
-            float line = 1.0 - smoothstep(0.6, 1.6, abs(shore - 0.5) / max(fwidth(shore), 1e-4));
-            surface *= 1.0 - u.coast * cover * line * smoothstep(0.1, 0.4, facing);
+        if (!kIsDay && !kIsDrawn) {
+            // Only under color, and nearly whole from where that starts to hide the land. About two pixels wide on a 1200-pixel globe.
+            float width = max(u.radius * 0.0016, 0.8);
+            // Meridians meet at the poles, where a pixel spans so many of them that the map would be read at a size that mixes in land or sea
+            // a long way off. Past 86 degrees there is no shore, only sea in the north and land in the south, so there it is read closer.
+            float2 closer = float2(pow(min(cos(lat) / 0.069756, 1.0), 2.0), 1.0);
+            float line = 1.0 - smoothstep(width * 0.6, width * 0.6 + 1.2, shoreDistance(land, uv, dx * closer, dy * closer));
+            surface *= 1.0 - 0.88 * (1.0 - exp(-40.0 * cover * cover)) * line * smoothstep(0.1, 0.4, facing);
         }
     }
 
@@ -287,10 +346,13 @@ fragment float4 globe(Varying in [[stage_in]],
     float3 near = earth.sample(es, uv, level(2.0)).rgb, wide = earth.sample(es, uv, level(3.5)).rgb;
 #endif
     float warm = max(near.r - near.b * 1.05, 0.0) + max(wide.r - wide.b * 1.05, 0.0);
+    if (kHasSun) warm *= 1.0 - daylight;
     surface += float3(1.0, 0.70, 0.38) * warm * mix(0.45, 0.8, haze) * smoothstep(0.0, 0.4, facing);
     }
 
     float rim = pow(1.0 - facing, 5.0);
+    // Over color it stays as it is without a sun, but for the outermost edge.
+    if (kHasSun) side = mix(side, usual, smoothstep(0.0, 0.4, haze) * (1.0 - smoothstep(0.985, 1.0, r)));
     surface += air * side * rim * 0.34;
     color = mix(color, surface, coverage);
 

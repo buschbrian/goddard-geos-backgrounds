@@ -61,9 +61,12 @@ enum NASAGrid {
 }
 
 @Test func rejectsBadFields() {
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, of: .salt, expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = 1e15 }), of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = .nan }), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
+    // A minute or a second from its own time. The next number after the right one is the server's rounding.
+    for seconds in [60.0, -60, 1] { #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + seconds / 86_400), of: .salt, expecting: step) } }
+    #expect(throws: Never.self) { try NASAFeed.decode(reply(days: step.serverDays.nextUp), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply().prefix(5000), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(Data("<html>busy</html>".utf8), of: .salt, expecting: step) }
 }
@@ -82,9 +85,9 @@ enum NASAGrid {
 @Test func refusesAWholeFieldIfAnyPartIsBad() {
     func refused(_ data: Data) { #expect(throws: FeedError.self) { try NASAFeed.decode(data, of: .carbon, expecting: step) } }
     for part in [0, 1, 2] {
-        refused(reply(.carbon, part: part) { $0[$0.count - 1] = 1e15 })
-        refused(reply(.carbon, part: part) { $0[5] = .nan })
-        refused(reply(.carbon, part: part) { $0[5] = -0.1 })
+        refused(reply(.carbon, part: part, change: { $0[$0.count - 1] = 1e15 }))
+        refused(reply(.carbon, part: part, change: { $0[5] = .nan }))
+        refused(reply(.carbon, part: part, change: { $0[5] = -0.1 }))
         refused(reply(.carbon, part: part, late: 0.125))
     }
     refused(reply(.carbon, days: step.serverDays + 0.125))
@@ -468,7 +471,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 
 @Test func eachLayerHasItsOwnLimit() throws {
     func decode(_ species: Species, _ value: Float) throws -> Data {
-        try NASAFeed.decode(reply(species, days: own(species).serverDays) { $0[7] = value }, of: species, expecting: own(species))
+        try NASAFeed.decode(reply(species, days: own(species).serverDays, change: { $0[7] = value }), of: species, expecting: own(species))
     }
     let field = try decode(.vapor, 83.77)
     #expect(abs(Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] }) - 83.77) <= 0.032)
@@ -563,19 +566,19 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 }
 
 @Test func rainIsConvertedToMillimetersPerHour() throws {
-    let data = reply(.rain) { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 }
+    let data = reply(.rain, change: { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 })
     let field = try NASAFeed.decode(data, of: .rain, expecting: step)
     let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
     #expect(abs(Float(halves[0]) - 2) < 0.002 && abs(Float(halves[1]) - 150) < 0.1 && halves[2] == 0)
     for bad in [Float(1e15), -1e-9, .infinity, .nan, 0.3] {
-        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain) { $0[5] = bad }, of: .rain, expecting: step) }
+        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain, change: { $0[5] = bad }), of: .rain, expecting: step) }
     }
 }
 
 /// Clouds, ozone and carbon monoxide: what NASA sends, what is shown, and where each scale runs.
 @Test func theNewerLayersHaveTheirOwnUnitsAndScales() throws {
     func decode(_ species: Species, _ value: Float) throws -> Float {
-        let field = try NASAFeed.decode(reply(species, days: own(species).serverDays) { $0[7] = value }, of: species, expecting: own(species))
+        let field = try NASAFeed.decode(reply(species, days: own(species).serverDays, change: { $0[7] = value }), of: species, expecting: own(species))
         return Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] })
     }
     let facts: [(species: Species, variable: String, collection: String, scale: [Float], sent: Float, shown: Float, refused: Float, unit: String)] = [
@@ -1940,6 +1943,26 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     }
 }
 
+/// In a first download the loop waits for a field again and again. The globe does not go back to all night each time.
+@MainActor @Test func theSunWaitsWithTheLoop() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.salt, in: folder), try FieldStore(species: .dust, folder: folder.appending(path: "none"))], show: .salt)
+        engine.daylight = .shown
+        engine.seek(0.4)
+        #expect(engine.advance(to: 0).sun != nil)
+        engine.show = .dust
+        var last = engine.advance(to: 1.0 / 60), first: Sun?
+        for i in 2...180 {
+            let moment = engine.advance(to: Double(i) / 60), sun = try #require(moment.sun)
+            #expect(abs((sun.longitude - last.sun!.longitude).remainder(dividingBy: 360)) < 6)
+            if moment.isWaiting, first == nil { first = sun }
+            last = moment
+        }
+        let held = try #require(first).longitude
+        #expect(last.isWaiting && last.label == nil && abs((last.sun!.longitude - held).remainder(dividingBy: 360)) < 1)
+    }
+}
+
 /// Everything here: no status, no marks on the timeline, and one missing field still only fades.
 @MainActor @Test func aWholeLayerSaysNothingAboutLoading() throws {
     try withFolder { folder in
@@ -2133,4 +2156,40 @@ private func difference(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).map { abs
     _ = (store.lastShown, store.bestWindow, store.withForecast(FieldWindow(newest: ModelStep(index: 0))))
     store.markShown()
     #expect(store.available.isEmpty && !FileManager.default.fileExists(atPath: missing.deletingLastPathComponent().path(percentEncoded: false)))
+}
+
+/// The folder of a run has fields that look like any others, so a picture of it would pass a forecast off as the analysis.
+@MainActor @Test func aFolderOfARunIsNotALayer() throws {
+    try withFolder { folder in
+        let salt = try filled(.salt, in: folder), out = folder.appending(path: "out.png"), link = folder.appending(path: "link")
+        try save(run, into: salt, after: step)
+        let runs = salt.folder.appending(path: "forecast/\(run.name)")
+        #expect(FileManager.default.fileExists(atPath: runs.path))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: runs)
+        for path in [runs.path, runs.path + "/", link.path] {
+            for more in [[], ["--forecast"], ["--layer", "together"]] { #expect(throws: SetupError.self, "\(path) \(more)") { try snapshot([out.path, "600x400@1", "0.95", path] + more) } }
+            #expect(throws: SetupError.self, "\(path)") { try snapshot([out.path, "0.95", "0", path], asIcon: true) }
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        try snapshot([out.path, "600x400@1", "0.95", salt.folder.path, "--forecast"])
+        #expect(FileManager.default.fileExists(atPath: out.path))
+    }
+}
+
+/// A number that no picture can have ends as the command's usual error.
+@MainActor @Test func aBadNumberIsRefused() throws {
+    try withFolder { folder in
+        let out = folder.appending(path: "out.png").path, place = folder.appending(path: "none").path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for size in ["0x400@1", "1x1@1", "20x400@1", "600x110@1", "600x0@1", "600x400@0", "20000x400@1", "9000x400@2", "600x99999999999999999999@1", String(repeating: "9", count: 400) + "x400@1", "٦٠٠x400@1"] {
+            #expect(throws: SetupError.self, "\(size)") { try snapshot([out, size, "0.5", place]) }
+        }
+        for phase in ["nan", "inf", "-inf", "-0.1", "1.01", "1e300"] {
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, "600x400@1", phase, place]) }
+            #expect(throws: SetupError.self, "\(phase)") { try snapshot([out, phase, "0", place], asIcon: true) }
+        }
+        for longitude in ["nan", "inf"] { #expect(throws: SetupError.self, "\(longitude)") { try snapshot([out, "0.5", longitude, place], asIcon: true) } }
+        #expect(!FileManager.default.fileExists(atPath: out))
+        for (size, phase) in [("200x200@1", "0"), ("200x400@2", "1"), ("600x400@1", "0.5")] { try snapshot([out, size, phase, place]) }
+    }
 }

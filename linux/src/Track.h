@@ -34,7 +34,8 @@ public:
     static constexpr int holesAllowed = 4;
     /// Fields that are not here and may still come.
     int holes(const FieldWindow &) const;
-    bool isNearlyWhole(const FieldWindow &w) const { return holes(w) <= holesAllowed; }
+    /// Days that NASA does not have are no holes, so a new series can have none and still be almost empty. It must not take the place of days that play.
+    bool isNearlyWhole(const FieldWindow &w) const { return holes(w) <= holesAllowed && hasEnough(w); }
     /// Nobody is waiting for this field.
     bool willNotCome(const ModelStep &s) const { return failed.contains(s) || isGone({s, {}}); }
 
@@ -62,7 +63,8 @@ public:
     void takePending();
     /// The analysis days this layer can show now. Two layers settle on a forecast between them.
     std::vector<FieldWindow> offered() const;
-    bool mayPrune() const { return !isBeside || isReady(); }
+    /// Older days stay until half of the new ones are here.
+    bool mayPrune() const { return (!isBeside || isReady()) && here() >= FieldWindow::count / 2; }
     /// Only while nothing of this layer is on screen. Used to keep two layers on the same days.
     void show(const FieldWindow &);
     /// Beside another layer it may have moved to days it has not loaded, or left out its own forecast.
@@ -75,6 +77,8 @@ private:
     struct Count { FieldWindow window; qsizetype stored; int missing; };
 
     int missing() const;
+    /// Half of the days on disk, or no fewer than there are of other days.
+    bool hasEnough(const FieldWindow &) const;
     bool isGone(const FieldID &) const;
     FieldWindow complete(const FieldWindow &) const;
 

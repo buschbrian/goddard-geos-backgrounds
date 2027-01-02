@@ -49,8 +49,12 @@ enum PictureFeed {
 
     /// Adds one picture to the sums. Its bytes are used as they come, with no color management.
     static func add(_ png: Data, to sum: inout [Float], columns: Int = size.columns, rows: Int = size.rows) throws {
+        // Before anything is opened: the size that the header claims, and no more bytes than rows of the size asked for can pack to.
+        let head = [UInt8](png.prefix(24))
+        func number(_ at: Int) -> Int { head[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+        if head.count == 24, head[12..<16].elementsEqual("IHDR".utf8), number(16) != columns || number(20) != rows { throw FeedError.badField("NASA's picture has another size") }
         // A picture cut short or damaged still opens, with the rest left blank.
-        guard png.withUnsafeBytes({ salt_png_is_whole($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }), let (image, bytes) = pixels(png) else { throw FeedError.badReply("NASA's picture did not come whole") }
+        guard png.count <= rows * (columns * 4 + 1) + 65_536, png.withUnsafeBytes({ salt_png_is_whole($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }), let (image, bytes) = pixels(png) else { throw FeedError.badReply("NASA's picture did not come whole") }
         guard image.width == columns, image.height == rows else { throw FeedError.badField("NASA's picture has another size") }
         let result = bytes.withUnsafeBytes { p in
             sum.withUnsafeMutableBufferPointer { salt_picture_add(p.bindMemory(to: UInt8.self).baseAddress, columns, rows, image.bytesPerRow, $0.baseAddress) }
@@ -83,7 +87,8 @@ extension Catalog {
         let ranges = try PictureFeed.ranges(in: reply), perField = PictureFeed.perField
         func has(_ step: ModelStep) -> Bool { PictureFeed.halfHours(of: step).allSatisfy { half in ranges.contains { $0.contains(half) } } }
         let low = ranges.map(\.lowerBound).min()!, high = ranges.map(\.upperBound).max()!
-        let all = (low + perField - 1) / perField..<(high + 1) / perField
+        // A list shorter than a field has no whole one, and its bounds cross.
+        let from = (low + perField - 1) / perField, to = (high + 1) / perField, all = min(from, to)..<to
         guard let first = all.lazy.map({ ModelStep(index: $0) }).first(where: has), let last = all.reversed().lazy.map({ ModelStep(index: $0) }).first(where: has) else {
             throw FeedError.badReply("NASA's list of times has no whole 3 hours")
         }
@@ -103,6 +108,8 @@ extension NASAFeed {
             }
             return try await group.reduce(into: [Data]()) { $0.append($1) }
         }
-        return try PictureFeed.field(pictures, columns: size.columns, rows: size.rows)
+        let field = try PictureFeed.field(pictures, columns: size.columns, rows: size.rows)
+        await arrived(PictureFeed.times)
+        return field
     }
 }

@@ -1,6 +1,6 @@
 # Goddard GEOS Backgrounds for Linux
 
-The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from.
+The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from. Clouds, ozone and carbon monoxide, which can be [switched on](../README.md#not-yet-checked-clouds-ozone-and-carbon-monoxide) in the Mac app, are not offered here.
 
 It is made for [Omarchy](https://omarchy.org) 4 first. It should run on any desktop with the `wlr-layer-shell` protocol, such as Hyprland, sway, niri, river, Wayfire, labwc, COSMIC and KDE Plasma. **GNOME does not have that protocol, so it does not work there.** Nor does it on X11.
 
@@ -15,7 +15,7 @@ On Arch and Omarchy, build the package from [packaging/PKGBUILD](packaging/PKGBU
 
 It uses parts of Qt that change between versions. If the background does not start after a Qt upgrade, build the package again.
 
-Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, the Vulkan headers, CMake, Ninja and a C++20 compiler:
+Elsewhere you need Qt 6.8 or later with its private headers and Shader Tools, LayerShellQt, the Wayland client library, zlib, the Vulkan headers, CMake, Ninja and a C++20 compiler:
 
     cmake -G Ninja -S linux -B linux/build
     cmake --build linux/build
@@ -59,6 +59,7 @@ The same program gives commands to the running copy. `goddard-geos-backgrounds h
 | `next`, `layers` | the next layer already downloaded, and what each layer has |
 | `forecast on` | NASA's 5-day forecast, experimental and for research |
 | `theme day`, `colors neon`, `globe outlines`, `from north` | the look |
+| `daylight shown`, `daylight now`, `daylight off` | [day and night](#day-and-night) |
 | `places`, `borders`, `events`, `panels` | each takes `on`, `off` or `toggle` |
 | `panel legend off`, `swap middle`, `panels reset` | one panel, one row's left and right, and all back with its usual sizes |
 | `text large`, `globe-size small` | the size of the words (small, standard, large) and of the globe (small, medium, full) |
@@ -86,11 +87,23 @@ Large words take their room from the globe. Where a choice would look no differe
 
 Choices are kept in `~/.config/goddard-geos-backgrounds/settings.conf`.
 
+### Day and night
+
+Every place is shown at night unless you turn this on, as in [the Mac app](../README.md#what-it-shows).
+
+| Command | |
+|---|---|
+| `daylight off` | the usual, chosen at the start |
+| `daylight shown` | lights the side of the Earth where the sun is up at the time on screen |
+| `daylight now` | lights the side where it is up at this moment, whatever day the data is from, also while paused |
+
+City lights show on the night side only, and the blue air around the globe is bright where it is day and nearly gone where it is night. The app works out the sun's place from the date and time and downloads nothing for it. `daylight shown` is not drawn at the Fast speed, paused or not, or with reduced motion, and the command says so. While the loop waits for a field the sun waits too. The Day theme is sunlit all round, so there neither changes anything. In the Omarchy menu, Day and Night is under On the Globe. The choice is kept as `daylight` in `settings.conf`, and `status --json` tells it.
+
 To draw a still without a desktop, which needs Vulkan, if only in software:
 
     goddard-geos-backgrounds --snapshot out.png 1920x1080@2 0.5
 
-The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still).
+The last number is the point in the loop, from 0 to 1. The options are those of [the Mac app](../README.md#draw-a-still), `--daylight` and `--now` among them.
 
 ## Downloads and space
 
@@ -98,12 +111,13 @@ The last number is the point in the loop, from 0 to 1. The options are those of 
 - **After that** it is about 27 MB a day for most layers, and about 130 MB a day more for a forecast.
 - It waits on a network that NetworkManager marks as metered, and when less than 1 GB would stay free.
 - The data is in `~/.local/share/goddard-geos-backgrounds`.
+- It also reads fields that the Mac app has [compressed](../README.md#compressed-fields), but does not write them.
 
 ## Power
 
 It draws 60 frames a second, and every frame of a 120 Hz or faster screen on power. On battery it keeps to 60, or to every frame after `full-rate on`. The power-saver profile gets 30 or 15, and the slowest speed 30.
 
-It draws nothing while paused or while nobody can see it. On Hyprland that is when windows cover nearly all of the room between the bars. Other desktops tell it themselves, usually when one opaque window covers the screen.
+It draws nothing while paused, except a picture every 10 seconds with `daylight now`, or while nobody can see it. On Hyprland that is when windows cover nearly all of the room between the bars. Other desktops tell it themselves, usually when one opaque window covers the screen.
 
 It needs a GPU with Vulkan or OpenGL. In software it works, but takes several processor cores.
 

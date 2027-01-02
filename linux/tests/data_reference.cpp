@@ -7,7 +7,7 @@
 
 static std::vector<std::shared_ptr<FieldStore>> stores(const QString &folder) {
     std::vector<std::shared_ptr<FieldStore>> all;
-    for (const Species s : species::all()) all.push_back(std::make_shared<FieldStore>(s, folder + u'/' + species::folderName(s)));
+    for (const Species s : species::all()) all.push_back(std::make_shared<FieldStore>(s, folder + u'/' + species::folderName(s), true));
     return all;
 }
 

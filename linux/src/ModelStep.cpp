@@ -66,6 +66,11 @@ FieldID FieldWindow::shown(double phase) const {
     return id(p.mix < (p.a == newest ? DBL_TRUE_MIN : 0.5) ? p.a : p.b);
 }
 
+QDateTime FieldWindow::date(double phase) const {
+    const Bracket p = bracket(phase);
+    return p.a.date().addMSecs(qRound64(p.mix * ModelStep::seconds * 1000));
+}
+
 /// The two adjacent fields around a point in the loop, and the blend between them.
 FieldWindow::Bracket FieldWindow::bracket(double phase) const {
     const double position = std::clamp(phase, 0.0, 1.0) * intervals();

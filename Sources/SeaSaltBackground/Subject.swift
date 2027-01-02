@@ -3,11 +3,12 @@ import Foundation
 /// Drawn over any layer. A person can switch it on under On the Globe, and a subject can have it always on.
 /// A new one needs its case and line here, and its store and case at App.source(of:).
 enum Overlay: String, CaseIterable {
-    case events
+    case events, satellites
 
     private var facts: (name: String, key: String, setting: String) {
         switch self {
         case .events: ("Storms and Wildfires", "v", "showEvents")
+        case .satellites: ("Satellites", "o", "showSatellites")
         }
     }
     var name: String { facts.name }
@@ -63,7 +64,7 @@ final class OverlayRunner {
 /// A new one needs only its case and line here.
 enum Subject: String, CaseIterable {
     // In the order of the menu. The last has every layer in turn, as the app did before there were subjects.
-    case aerosols, weather, gases, events, everything
+    case aerosols, weather, gases, events, satellites, everything
 
     private var facts: (name: String, layers: [Show], overlays: Set<Overlay>) {
         switch self {
@@ -71,6 +72,7 @@ enum Subject: String, CaseIterable {
         case .weather: ("Weather", [.vapor, .rain, .observedRain, .clouds], [])
         case .gases: ("Gases", [.ozone, .carbonMonoxide], [])
         case .events: ("Events", [.rain, .carbon, .allAerosols], [.events])
+        case .satellites: ("Satellites", [.allAerosols, .vapor], [.satellites])
         case .everything: ("All Layers", Show.allCases.filter { $0 != .turns }, [])
         }
     }
@@ -94,14 +96,23 @@ enum Subject: String, CaseIterable {
 struct Choice: Equatable {
     private(set) var subject: Subject
     private(set) var last: [Subject: Show]
+    let offer: Offer
     var show: Show { last[subject]! }
-    var species: [Species] { subject.species(of: show) }
+    var species: [Species] { species(of: show) }
 
-    /// Without a subject, or with one that does not have it, the layer brings its own.
-    init(_ show: Show, in subject: Subject? = nil, last: [Subject: Show] = [:]) {
-        self.subject = subject.flatMap { $0.shows.contains(show) ? $0 : nil } ?? .holding(show)
-        self.last = last.filter { $0.shows.contains($1) }
-        self.last[self.subject] = show
+    /// What the subject offers, in the order of the menu.
+    var shows: [Show] { subject.shows.filter(offer.includes) }
+    func species(of show: Show) -> [Species] { subject.species(of: show).filter(offer.includes) }
+    func draws(_ overlay: Overlay, chosen: Set<Overlay>) -> Bool { offer.includes(overlay) && subject.draws(overlay, chosen: chosen) }
+
+    /// Without a subject, or with one that does not have it, the layer brings its own. A subject that is not offered gives way to sea salt,
+    /// and a layer that is not offered to the first of its subject.
+    init(_ show: Show, in subject: Subject? = nil, last: [Subject: Show] = [:], offer: Offer) {
+        let home = subject.flatMap { $0.shows.contains(show) ? $0 : nil } ?? .holding(show), isOffered = offer.includes(home)
+        self.offer = offer
+        self.subject = isOffered ? home : .aerosols
+        self.last = last.filter { $0.shows.contains($1) && offer.includes($0) && offer.includes($1) }
+        self.last[self.subject] = !isOffered ? .salt : offer.includes(show) ? show : home.shows.first(where: offer.includes)!
     }
 
     /// "show" is older than the subjects, so a choice saved before them is read the same way. So is one that an older version
@@ -111,7 +122,7 @@ struct Choice: Equatable {
             Subject(rawValue: name).flatMap { subject in (show as? String).flatMap(Show.init).map { (subject, $0) } }
         }
         let saved = Dictionary(uniqueKeysWithValues: last), show = settings.string(forKey: "show").flatMap(Show.init) ?? .salt
-        self.init(show, in: settings.string(forKey: "subject").flatMap(Subject.init).flatMap { saved[$0] == show ? $0 : nil }, last: saved)
+        self.init(show, in: settings.string(forKey: "subject").flatMap(Subject.init).flatMap { saved[$0] == show ? $0 : nil }, last: saved, offer: Offer(in: settings))
     }
     func save(in settings: UserDefaults) {
         settings.set(show.rawValue, forKey: "show")

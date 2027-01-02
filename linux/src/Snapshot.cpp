@@ -16,7 +16,7 @@
 #include <stdexcept>
 
 static const char *usage = "Usage: --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [--layer NAME] [--theme NAME] [--colors NAME] [--globe NAME] [--from NAME] "
-                           "[--forecast] [--events FILE] [--no-places] [--no-borders] "
+                           "[--daylight shown|now] [--now 2027-01-01T15:00:00Z] [--forecast] [--events FILE] [--no-places] [--no-borders] "
                            "[--hide legend,chart] [--swap top,middle] [--text large] [--globe-size small] [--cities many] [--city 40.69,-111.88=Millcreek] [--home 40.69,-111.88=Millcreek] [--chart global] [--no-home-value] [--fly 1.0]\nWith --layer together, FIELDS holds one folder for each layer: fields and dust.";
 
 static void draw(QStringList arguments) {
@@ -45,11 +45,17 @@ static void draw(QStringList arguments) {
                   pick("--colors", Settings::palettes(), [](Palette p) { return look::raw(p); }, Palette::ByLayer),
                   pick("--globe", Settings::globes(), [](Globe g) { return look::raw(g); }, Globe::Lights),
                   pick("--from", Settings::tilts(), [](Tilt t) { return look::raw(t); }, Tilt::South)};
+    const Daylight daylight = pick("--daylight", daylightChoice::all(), daylightChoice::raw, Daylight::Off);
+    std::optional<QDateTime> now;
+    if (const auto word = option("--now")) {
+        now = QDateTime::fromString(*word, Qt::ISODate);
+        if (!now->isValid()) throw std::runtime_error("--now needs a time such as 2027-01-01T15:00:00Z");
+    }
     std::optional<std::vector<NaturalEvent>> events;
     if (const auto name = option("--events")) {
         QFile file(*name);
         if (!file.open(QFile::ReadOnly)) throw std::runtime_error("--events needs a saved reply");
-        events = eventfeed::decode(file.readAll());
+        events = eventfeed::decode(file.read(eventfeed::largest + 1));
     }
     const auto set = [&]<class T, class Raw>(const QString &name, const std::vector<T> &all, Raw raw) {
         std::set<T> some;
@@ -96,11 +102,15 @@ static void draw(QStringList arguments) {
     std::vector<std::shared_ptr<FieldStore>> stores;
     for (Species s : show::species(show)) {
         const QString folder = arguments.size() < 4 ? FieldStore::defaultFolder(s) : show == Show::Together ? arguments[3] + "/" + species::folderName(s) : arguments[3];
+        // A run's fields have the same names, and would be shown as analyses.
+        if (const QDir real(QDir(folder).canonicalPath()); ForecastRun::named(real.dirName())) throw std::runtime_error("FIELDS is a forecast run. Give the folder that its forecast folder is in, and --forecast");
         stores.push_back(std::make_shared<FieldStore>(s, folder, true));
     }
     Engine engine(stores, show, forecast);
     if (forecast && !(engine.window() && engine.window()->run)) throw std::runtime_error("No forecast run in that folder meets the analysis");
     engine.seek(phase);
+    engine.daylight = daylight;
+    if (now) engine.clock = [time = *now] { return time; };
     if (visited) engine.flyTo(*visited, *along);
     state.engine = &engine;
     state.moment = engine.advance(0);
