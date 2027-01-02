@@ -141,7 +141,9 @@ vec4 encodeColor(vec3 color, float noise, float covered) {
 }
 
 void main() {
-    vec2 p = (pixel - center) / radius;
+    // The middle of the pixel. As it comes, pixel differs in its last digits between a still and the desktop, and so would the picture.
+    vec2 whole = floor(pixel) + 0.5;
+    vec2 p = (whole - center) / radius;
     p.y = -p.y;
     float r = length(p);
 
@@ -170,7 +172,6 @@ void main() {
 
     float edge = 1.0 / radius;
     float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
-    vec2 whole = floor(pixel) + 0.5;
     float noise = fract(52.9829189 * fract(dot(whole, vec2(0.06711056, 0.00583715)))) - 0.5;
     // No pixel of this quad touches the globe: only the glow is left.
     if (r > 1.0 + 3.0 * edge) {
