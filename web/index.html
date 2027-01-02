@@ -6,6 +6,16 @@
 <!-- Where the data is, beside this page or at a full address. It ends in a slash. -->
 <meta name="data-base" content="data/">
 <title>GEOS Visualization Background</title>
+<script>
+// A page kept in Dusk or Day opens in its own color. js/look/start.js sets these again, with the rest.
+{
+  let theme;
+  try { theme = new URLSearchParams(location.search).get("theme") ?? JSON.parse(localStorage["geos.v1"]).theme; } catch { /* Night. */ }
+  if (theme === "device") theme = matchMedia("(prefers-color-scheme: light)").matches ? "day" : "night";
+  const own = { dusk: ["dark", "rgb(7.65 15.81 38.25 / 1)", "230 242 255"], day: ["light", "rgb(251.175 246.84 237.15 / 1)", "18 33 69"] }[theme];
+  if (own) ["color-scheme", "--page", "--ink"].forEach((name, i) => document.documentElement.style.setProperty(name, own[i]));
+}
+</script>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/page.css">
 <link rel="stylesheet" href="css/glass.css">

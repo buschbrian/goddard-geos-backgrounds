@@ -17,15 +17,16 @@ const shows = (page, panel) => page.options.get("data-panels") && page.options.g
 const hasHome = (page) => !!page.homeSeries;
 const homeName = (page) => page.homeSeries?.name ?? "Home City";
 
+const WORDS_OF_TOUR = 216;   // points from the foot of the page that the tour's own words may take
 let page = null, own = null, latest = null, views = [], sheet = [], days = null, homeLine = null, now = null, wanted = NaN, wasPaused = null, wasTour = false, newest = null, colors = "";
 
 /** What the views are given. */
 function read(moment) {
   const name = page.layer, chosen = page.look, theme = LOOKS[chosen?.theme] ? chosen.theme : "night", palette = PALETTES[chosen?.palette] ? chosen.palette : "byLayer", list = page.homeSeries;
   if (days && list && homeLine?.list !== list) homeLine = { list, line: numbered(Array.isArray(list) ? list : list.fields ?? [], (field) => field.value, days.newest) };
-  const home = days && hasHome(page) && page.options.get("chart-line") === "home" ? { name: homeName(page) } : null;
+  const home = days && hasHome(page) && page.options.get("chart-line") === "home" ? { name: homeName(page), words: list.words } : null;
   return {
-    name, theme, palette, look: LOOKS[theme], layer: colored(LOOKS[theme].isDay, palette, name), hasLights: chosen?.theme ? showsLights({ globe: "lights", ...chosen }) : true,
+    name, theme, palette, look: LOOKS[theme], layer: colored(LOOKS[theme].isDay, palette, page.layers[name]), hasLights: chosen?.theme ? showsLights({ globe: "lights", ...chosen }) : true,
     days, home, line: home ? homeLine.line : days, count: page.index?.fields?.length, slots: page.clock.slots,
     field: moment?.field, time: moment?.slot?.time, at: moment?.at, label: moment?.label,
   };
@@ -131,7 +132,7 @@ function arrange() {
       const sizes = measured();
       if (!isTour || off.includes("legend")) return place(size, page.disc, sizes, { hidden: off, swapped, taken });
       // In the tour the color scale is at the right edge whatever is behind it, and the rest stands clear of it.
-      const { width, height } = sizes.legend, legend = { x: size.width - MARGIN - width, y: Math.max((size.height - height) / 2, MARGIN), width, height };
+      const { width, height } = sizes.legend, legend = { x: size.width - MARGIN - width, y: Math.max(Math.min((size.height - height) / 2, size.height - WORDS_OF_TOUR - height), MARGIN), width, height };
       const found = place(size, page.disc, sizes, { hidden: [...off, "legend"], swapped: [...swapped.filter((row) => row !== "middle"), "middle"], taken: [...taken, legend] });
       return { ...found, boxes: { ...found.boxes, legend } };
     };
@@ -168,7 +169,7 @@ function arrange() {
 
 /** Panels under the menu go while it is there: its glass may be drawn with the globe, and then it cannot blur the page's words. */
 function uncover() {
-  const over = [...document.querySelectorAll("#menu, .list, #tour-panel")].filter((one) => one.offsetWidth).map(({ offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight }) => ({ left, top, right: left + offsetWidth, bottom: top + offsetHeight }));
+  const over = [...document.querySelectorAll("#menu, .list, #city, #tour-panel")].filter((one) => one.offsetWidth).map(({ offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight }) => ({ left, top, right: left + offsetWidth, bottom: top + offsetHeight }));
   const panels = page.isNarrow ? [$("head"), page.slots.legend, page.slots.sources] : own.panels;
   for (const panel of own.panels) {
     const box = panel.getBoundingClientRect();
@@ -261,8 +262,9 @@ function mount(given) {
   page.options.on("*", (_, id) => { if (id === "globe-size") page.arrange(); if (ids.includes(id)) arrange(); });
   const settle = new ResizeObserver(() => arrange());
   for (const element of [head, date, sources, $("bar")]) settle.observe(element);
-  new ResizeObserver(() => uncover()).observe($("menu"));
-  new MutationObserver(() => uncover()).observe(page.slots.sheet, { childList: true });
+  const over = new ResizeObserver(() => uncover()), follow = () => { for (const one of page.slots.sheet.children) over.observe(one); uncover(); };
+  follow();
+  new MutationObserver(follow).observe(page.slots.sheet, { childList: true });
 }
 
 export default {

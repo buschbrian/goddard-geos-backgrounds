@@ -5,7 +5,7 @@ import { OPTIONS, chosen, device, dress, refused } from "./start.js";
 import { LOOKS, PALETTES, TILTS, css, showsLights } from "./style.js";
 import { SunPath, nowLine, sunAt, sunTime } from "./sun.js";
 
-const path = new SunPath(), lines = [], LIGHTS = " · Black Marble", credits = new Map();
+const path = new SunPath(), lines = [];
 let lit = NaN, last = 0, drawn = null;
 
 const same = (a, b) => Object.keys(a).every((key) => a[key] === b[key]);
@@ -37,14 +37,6 @@ function describe(page) {
   const { theme, globe } = page.look, { isDay } = LOOKS[theme];
   const kind = showsLights(page.look) ? "A dark globe with city lights" : globe === "outlines" ? `A ${isDay ? "pale" : "dark"} globe with its coasts outlined` : `A ${isDay ? "pale" : "dark"} globe with plain land`;
   document.getElementById("globe").setAttribute("aria-label", `${kind}. The layer named on this page is drawn over it in color.`);
-  // The picture of the lights is credited while it is shown, as in LabelsLayer.earthCredit: on a line of its own, or within one.
-  for (const line of page.slots.sources.querySelectorAll("p")) {
-    if (line.textContent === "Lights: NASA Black Marble") line.hidden = !showsLights(page.look);
-    else if (credits.has(line) || line.textContent.includes(LIGHTS)) {
-      if (!credits.has(line)) credits.set(line, line.textContent);
-      line.textContent = showsLights(page.look) ? credits.get(line) : credits.get(line).replace(LIGHTS, "");
-    }
-  }
 }
 
 /** The whole globe from this far north. A view that someone has chosen by hand stays until they ask for the whole globe. */

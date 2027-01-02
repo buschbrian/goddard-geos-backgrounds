@@ -92,14 +92,6 @@ function arranged(page) {
   if (page.isNarrow || !page.fits("sources")) block.classList.add("short");
 }
 
-/** What covers the globe: words and panes of the page, in which nothing of an event shows. */
-function covers(page, marks) {
-  const own = page.slots.tour.getBoundingClientRect(), same = (box) => box.top === own.top && box.width === own.width && box.height === own.height;
-  // The tour's words are in a shade over the whole width, and only they are in the way.
-  const extra = [...document.querySelectorAll(page.isTour ? "#menu, .list, [data-slot=tour] p" : "#menu, .list")].filter((one) => one.checkVisibility({ visibilityProperty: true }));
-  return [...marks.page().filter((box) => !same(box)), ...extra.map((one) => one.getBoundingClientRect())];
-}
-
 function strokes(c, all, color, more) {
   const lines = new Map();
   for (const one of all) { const width = one.width + 2 * more; lines.set(width, [...(lines.get(width) ?? []), one]); }
@@ -137,10 +129,12 @@ function drawAll(page, marks, shown, boxes, elapsed) {
   }
   c.save();
   // Nothing shows through a pane, which does not blur what is on this canvas.
-  c.beginPath();
-  c.rect(0, 0, page.size.width, page.size.height);
-  for (const { left, top, right, bottom } of boxes) { c.moveTo(left, top); c.lineTo(left, bottom); c.lineTo(right, bottom); c.lineTo(right, top); c.closePath(); }
-  c.clip();
+  for (const { left, top, right, bottom } of boxes) {
+    c.beginPath();
+    c.rect(0, 0, page.size.width, page.size.height);
+    c.rect(left, top, right - left, bottom - top);
+    c.clip("evenodd");   // one at a time, because they may lie over each other
+  }
   // Under every name and mark, and for each storm all of the casing under all of the ink.
   for (const { line, beads, markOpacity } of shown) {
     if (!line.length || !markOpacity) continue;
@@ -164,12 +158,11 @@ function drawAll(page, marks, shown, boxes, elapsed) {
 }
 
 const boxed = ({ left, top, right, bottom }) => ({ x: left, y: top, width: right - left, height: bottom - top });
-const sided = ({ x, y, width, height }) => ({ left: x, top: y, right: x + width, bottom: y + height });
 
 export default {
   id: "events",
   options: [
-    { id: "events", group: "On the Globe", order: 10, kind: "switch", key: "v", default: true, enabled: (page) => !isForced(page), isChecked: isOn,
+    { id: "events", group: "On the Globe", order: 35, kind: "switch", key: "v", default: true, enabled: (page) => !isForced(page), isChecked: isOn,
       name: (page) => `Storms and Wildfires${isOn(page) && isEmpty(page) ? " (none now)" : ""}`,
       words: (page) => (!isOn(page) ? "Reported events, from NASA EONET" : list ? `${asOf(list.updated)}, from NASA EONET` : "There is no list of events now") },
   ],
@@ -183,7 +176,7 @@ export default {
       page.slots[slot][slot === "sources" ? "prepend" : "append"](block);
       blocks.push(block);
     }
-    // For the names of cities: each event's words, and the boxes of its symbol and then of its track, as Names.update in js/places/names.js takes them.
+    // For the home's name, which goes to another side: each event's words, and the boxes of its symbol and then of its track, as in js/places/names.js.
     page.events = { shown: [], get credit() { return blocks[0].hidden ? "" : blocks[0].querySelector(".credit").textContent; } };
     page.options.on("*", () => { load(page); tell(page); });
     load(page);
@@ -195,9 +188,9 @@ export default {
     const { at, pair, look, elapsed } = page.moment;
     page.events.shown = [];
     if (!list || !page.colors || !isOn(page)) { if (names.shown.length) names = new Names(names.type); return hush.clear(); }
-    const ratio = look.pixelRatio, kept = page.places?.kept, boxes = covers(page, marks);
+    const ratio = look.pixelRatio, kept = page.homeName, boxes = marks.page();   // in which nothing of an event shows
     names.update({
-      events: list.events, layers: [page.layer], time: at, secondsPerDay: secondsPerDay(page), strength: pair ? 1 : 0, isMoving: page.camera.isFlying, kept: kept && sided(kept),
+      events: list.events, layers: [page.layer], time: at, secondsPerDay: secondsPerDay(page), strength: pair ? 1 : 0, isMoving: page.camera.isFlying, kept,
       view: {
         disc: { x: look.center[0] / ratio, y: look.center[1] / ratio, radius: look.radius / ratio }, see: ([x, y, z]) => page.sight.project({ x, y, z }), latitude: look.latitude,
         radius: page.disc.radius * look.zoom, screen: { left: 0, top: 0, right: page.size.width, bottom: page.size.height }, covers: boxes,

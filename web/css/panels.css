@@ -89,8 +89,8 @@
   .without-dataset .panel .details { margin-top: 0; }
   .panel[data-slot=date], .panel[data-slot=numbers], .panel[data-slot=method] { width: 224px; }
   .panel[data-slot=legend] { width: max-content; max-width: 240px; }
-  .day { font-size: 28px; line-height: 34px; white-space: nowrap; }
-  .day.none { font-size: 13px; line-height: 18px; }
+  p.day { font-size: 28px; line-height: 34px; white-space: nowrap; }
+  p.day.none { font-size: 13px; line-height: 18px; }
   .hours { font-weight: 600; }
   #kind { color: var(--dim); }
   .panel[data-slot=legend]:has(.flat), .panel[data-slot=chart] { width: 304px; max-width: none; }
@@ -107,6 +107,8 @@
   .measuring .panel .details:not(.gone).details { display: grid !important; }
   .measuring .panel .gone.gone.gone, .measuring #status { display: none !important; }
 }
+/* So low that the name of the layer would have no room with the lines around it. */
+@media (min-width: 600px) and (max-height: 599.98px) { #head.panel :is(h1, #unit + p) { display: none !important; } }
 @media (max-width: 599.98px) {
   .waiting { visibility: hidden; }
 .panel { --pane: -5px -8px; }
@@ -116,9 +118,12 @@
   .panel:is(#head, [data-slot=legend], [data-slot=sources]) { position: relative; z-index: 0; }
   [data-slot=legend] .unit { display: none; }
   .legend.flat .scale { margin-top: 0; }
-  /* On tour: at the right edge, over the globe. */
+  /* On tour: at the right edge, over the globe, and after the card at the start. */
   .panel[data-slot=legend]:has(.edge) { position: static; }
-  .legend.edge { position: fixed; z-index: 0; right: 16px; top: calc(50% - 100px); max-width: 150px; }
+  .legend.edge { position: fixed; z-index: 0; right: 16px; top: calc(50% - 140px); max-width: 150px; transition: opacity 0.5s; }
+  body:has(#tour-card.on) .legend.edge { opacity: 0; }
 }
 @media (max-width: 599.98px) and (max-height: 699.98px) { .legend.flat .note { display: none; } }
+/* On tour the color scale is over the shade of the tour's words, which would dim its colors. */
+.tour #left { z-index: 1; }
 @media (prefers-reduced-motion: reduce) { .panel.panel { transition: none; } }

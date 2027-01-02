@@ -12,7 +12,7 @@ import { HomeValues } from "./values.js";
 import { MENU } from "./words.js";
 
 /** Points a second that the ground crosses the screen on a glide, from which names cannot be read, and under which they come back. */
-const RUSHES = 160, RESTS = 90, AROUND = 10;
+const RUSHES = 160, RESTS = 90;
 let lists = { own: [], few: FIRST.slice(0, 16), standard: FIRST, many: FIRST, most: FIRST }, own = [], names = null, flight = null, last = null, time = 0, isRushing = false, now = null;
 let values, pane, list, art;
 
@@ -144,6 +144,8 @@ export default {
     // They would stand in one place.
     new MutationObserver(() => { if (page.menu.isOpen) pane.close(); }).observe(page.menu.element, { attributeFilter: ["hidden"] });
     takeOwn(page);
+    // A link may ask for only the cities of someone who has some.
+    if (!own.length && page.options.get("cities") === "own") page.options.set("cities", "standard", false);
     page.options.on("own", () => takeOwn(page));
     for (const id of ["names", "cities"]) page.options.on(id, () => build(page));
     page.cities = lists.most;
@@ -184,7 +186,7 @@ export default {
     page.homeName = null;
     if (!names) return;
     names.note = hasHome() && layer && page.options.get("home-value") && !(moment.waits && !moment.pair) ? note(layer, page.layers[layer].top, values.at(moment.time)) : null;
-    names.giveWay(look, page.eventsShown ?? [], { visit, at: now.at });
+    names.giveWay(look, page.events?.shown ?? [], { visit, at: now.at });
     const kept = names.kept(look, visit);
     /** The room of the home's name, or of the city visited, for the names of events to keep clear of. */
     page.homeName = kept && box(kept);
@@ -195,10 +197,7 @@ export default {
     if (page.homeName) marks.in("home", () => marks.claim(page.homeName, "home"));
     marks.in("city", () => {
       const taken = marks.taken, events = taken.filter((one) => one.rank === "event").map((one) => ({ box: unbox(one.box), opacity: 1, marks: [], markOpacity: 1 }));
-      const panes = [document.getElementById("head"), ...page.slots.sheet.children].filter((one) => one.checkVisibility({ visibilityProperty: true })).map((one) => one.getBoundingClientRect());
-      // Close in, the words of the page stand on panes that reach this much further.
-      const around = document.body.classList.contains("close") ? AROUND : 0;
-      const blocks = [...taken.filter((one) => one.rank === "page").map((one) => one.box), ...panes].map((one) => unbox({ left: one.left - around, top: one.top - around, right: one.right + around, bottom: one.bottom + around }));
+      const blocks = taken.filter((one) => one.rank === "page").map((one) => unbox(one.box));
       const shown = names.update(look, { visit, at, events, blocks });
       art.begin(page.look.theme);
       if (shown.length) art.draw(marks.context, shown);

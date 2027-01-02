@@ -37,5 +37,5 @@ export const LOCATION = {
 };
 export const NO_LINE = "No 30-day line for this spot";
 export const NO_FILE = "The 30-day line could not be loaded";
-/** What the value at home is, as About.swift says it. */
-export const VALUE = "It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.";
+/** What the value at home is, as js/panels/about.js says it. The app's sentence names Utah's latitude, and a home here may be anywhere. */
+export const VALUE = "It is the value for a cell about 17 miles from north to south, which is about 22 miles wide at the equator and narrower toward the poles. It is not a measurement at the city and not air quality advice.";

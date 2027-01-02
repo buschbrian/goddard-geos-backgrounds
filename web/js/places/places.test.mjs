@@ -11,6 +11,7 @@ import { hourOf, read, sumOf, valuesAt, write } from "./file.js";
 import { adding, changingHome, coordinates, here, keepOwn, note, position, readOwn, showing } from "./home.js";
 import { KINDS, Names, gap } from "./names.js";
 import { HomeValues } from "./values.js";
+import { about } from "../panels/about.js";
 import { MENU, NO_FILE, NO_LINE, VALUE, ask, confirm, entry, named, nothing, remove } from "./words.js";
 
 const source = (file) => readFileSync(new URL(`../../../Sources/SeaSaltBackground/${file}`, import.meta.url), "utf8");
@@ -353,7 +354,7 @@ test("the words are the app's", () => {
   const menu = source("Menu.swift"), dialog = source("Cities.swift"), all = menu + source("Arrangement.swift");
   const { charts, ...rest } = MENU;
   for (const words of [...Object.values(rest), ...Object.values(charts)]) assert.ok(all.includes(`"${words}"`), words);
-  assert.ok(source("About.swift").includes(VALUE));
+  assert.ok(about().some(({ paragraphs }) => paragraphs.some((words) => words.includes(VALUE))));
   const long = place("Wolverhampton Mammoth Meadows", 1, 1, true);
   assert.deepEqual([entry(long), remove(long), entry(ALL[1])], ["Wolverhampton Mammoth M… (Home)", "Remove Wolverhampton Mammoth M…", "London"]);
   const count = ALL.length, [south, north] = [{ name: "From the South" }, { name: "From the North" }];

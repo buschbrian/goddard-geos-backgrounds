@@ -158,7 +158,7 @@ export class Menu {
     if (!this.isOpen) return;
     const { page } = this, full = GROUPS.filter((group) => rowsOf(group, page).length);
     if (this.#group && !full.includes(this.#group)) this.#group = null;
-    const group = this.#group, rows = group ? rowsOf(group, page) : full.map((name) => ({ key: `group ${name}`, type: "group", name }));
+    const group = this.#group, rows = group ? rowsOf(group, page) : full.map((name) => ({ key: `group ${name}`, type: "group", name, hint: page.options.all.find((one) => one.group === name && one.kind === "view" && one.key)?.key.toUpperCase() }));
     put(this.title, group ?? "Options");
     this.back.hidden = !group;
     const keys = rows.map((row) => row.key).join("|");

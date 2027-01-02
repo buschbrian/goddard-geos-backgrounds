@@ -5,7 +5,6 @@ import { figures } from "./figures.js";
 import { BAR, gradient, ticks } from "./legend.js";
 import { METHOD_HEADING, SOURCES_HEADING, WORDS, details, method, note, sources } from "./words.js";
 import { STEP } from "../fields.js";
-import { NO_LINE } from "../places/words.js";
 
 export function make(tag, className = "", ...children) {
   const element = document.createElement(tag);
@@ -103,7 +102,7 @@ export function chartView({ seek, hold }) {
   const draw = onChange((_line, _start, _end, time) => {
     const { name, line, home, slots } = now, all = chart(line, { width: WIDE, height: TALL, slots, time }), { marker, known } = all;
     const words = heading(name, all, { home: home?.name, width: WIDE, measure });
-    put(title, known || !home ? words.title : NO_LINE);
+    put(title, known || !home ? words.title : home.words || words.title);
     put(range, words.range);
     svg.setAttribute("aria-label", known ? `${words.title.toLowerCase()}, ${words.range}` : "No values");
     for (const path of paths) path.setAttribute("d", all.path);
@@ -158,7 +157,7 @@ export function chartView({ seek, hold }) {
       if (!next.days) return;
       now = next;
       const { line, days, slots, time, at, label, home } = next, start = slots[0]?.time, end = slots.at(-1)?.time;
-      draw([line.id, next.name, home?.name], start, end, time);
+      draw([line.id, next.name, home?.name, home?.words], start, end, time);
       slideTo(days.id, start, end, slots.length ? Math.round((at - days.oldest) / STEP * 10) / 10 * STEP + days.oldest : NaN);
       if (slots.length) say(days.id, time, label);
     },

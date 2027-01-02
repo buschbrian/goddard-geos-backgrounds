@@ -64,8 +64,9 @@ export function place(screen, disc, sizes, { hidden = ["details"], swapped = [],
         boxes[middle] = at;
       }
     }
-    const own = Object.values(boxes);
-    return !mustFit || (own.every(isFree) && !own.some((one, i) => own.slice(i + 1).some((other) => meets(one, other, INSIDE - 1)))) ? boxes : null;
+    // The credit is there in any case, so what reaches the globe of it, such as another part's lines, keeps no panel away.
+    const own = Object.values(boxes), isPlaced = ([panel, box]) => panel === "credit" || isFree(box);
+    return !mustFit || (Object.entries(boxes).every(isPlaced) && !own.some((one, i) => own.slice(i + 1).some((other) => meets(one, other, INSIDE - 1)))) ? boxes : null;
   }
   // The date is always there: where its own corner has no room, as on a low window, under the dataset.
   isStacked = wanted.includes("date") && !arrange(["date"], false);

@@ -11,6 +11,7 @@ import { between, clears, room } from "./layout.js";
 import { Claims } from "./marks.js";
 import { GROUPS, rowsOf } from "./menu.js";
 import { Options } from "./options.js";
+import { KEYS } from "./playback/subjects.js";
 import { point, sight } from "./sight.js";
 
 const RADIANS = Math.PI / 180, near = (a, b, by = 1e-9) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
@@ -19,8 +20,8 @@ test("every part has an id of its own, options that can be declared, and groups 
   const options = new Options({ storage: () => null });
   for (const feature of FEATURES) options.declare(feature.options ?? []);
   assert.equal(new Set(FEATURES.map((feature) => feature.id)).size, FEATURES.length);
-  const keys = options.all.flatMap((option) => (option.key ? [option.key.toLowerCase()] : []));
-  assert.equal(new Set([...keys, "o", ","]).size, keys.length + 2, `a key is used twice: ${keys}`);
+  const keys = [...options.all.flatMap((option) => (option.key ? [option.key.toLowerCase()] : [])), ...Object.values(KEYS)], shell = ["o", ",", "0", "+", "=", "-", "_"];
+  assert.equal(new Set([...keys, ...shell]).size, keys.length + shell.length, `a key is used twice: ${keys}`);
   for (const option of options.all) assert.ok(GROUPS.includes(option.group), `${option.id}: ${option.group}`);
   for (const id of ["layer", "days", "pause", "whole", "tour", "about"]) assert.ok(options.option(id), id);
 });

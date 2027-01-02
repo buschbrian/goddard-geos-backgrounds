@@ -15,7 +15,8 @@ export class Claims {
     const own = RANKS.indexOf(rank);
     if (own < 0) throw new Error(`Not a rank: ${rank}`);
     const there = this.#taken.filter((other) => overlap(box, other.box, gap));
-    if (there.some((other) => other.rank <= own)) return false;
+    // The page's own boxes may lie over each other, as words do on their pane, and all of them count.
+    if (own && there.some((other) => other.rank <= own)) return false;
     this.#taken = this.#taken.filter((other) => !there.includes(other));
     this.#taken.push({ box, rank: own });
     return true;

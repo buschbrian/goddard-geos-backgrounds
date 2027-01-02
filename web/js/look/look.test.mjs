@@ -156,3 +156,11 @@ test("which view shows a city, and what a choice means", () => {
   assert.equal(rule("night", 0.3), css(LOOKS.night.rule, 0.3));
   assert.equal(swatch(false, "byLayer", "salt").length, 9);
 });
+
+test("the color that index.html opens with is the theme's", () => {
+  const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  for (const theme of ["dusk", "day"]) {
+    const { page, ink, isDay } = LOOKS[theme], words = [isDay ? "light" : "dark", css(page), ink.map((c) => Math.round(c * 255)).join(" ")];
+    assert.ok(html.includes(`${theme}: ${JSON.stringify(words).replaceAll(",", ", ")}`), theme);
+  }
+});

@@ -77,7 +77,7 @@ const page = {
   redraw, say,
 };
 page.options = new Options({ address: location.href, page });
-const marks = new Marks(canvas, () => boxes().map((one) => one.box));
+const marks = new Marks(canvas, () => covers().filter((element) => element.checkVisibility({ visibilityProperty: true })).map((element) => element.getBoundingClientRect()).filter((box) => box.width && box.height));
 
 function nameOf(time) { return new Date(time).toISOString().replace(/^(\d+)-(\d\d)-(\d\d)T(\d\d):(\d\d).*/, "$1$2$3_$4$5"); }
 function say(words) {
@@ -86,6 +86,8 @@ function say(words) {
   $("status").textContent = words;
   $("status").hidden = !words;
 }
+/** What nothing on the globe may lie under: words, controls and every pane. The tour's words are in a shade over the whole width, and only they are in the way. */
+const covers = () => [$("head"), ...Object.values(page.slots).filter((slot) => slot !== page.slots.tour), ...page.slots.tour.children, $("bar"), ...document.querySelectorAll("[data-glass]")];
 /** The words and controls that can be seen. */
 function boxes() {
   return [...Object.values(page.slots), $("bar")].filter((element) => element.checkVisibility({ visibilityProperty: true }))

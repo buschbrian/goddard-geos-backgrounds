@@ -3,7 +3,7 @@
 import { Glass, watchPlain } from "./glass.js";
 import { hole, lookOf } from "./lens.js";
 
-let glass = null, drawn = "";
+let glass = null, drawn = "", isStale = true;
 const keyOf = (panes) => panes.flatMap(({ x, y, width, height, radius, opacity }) => [x, y, width, height, radius, opacity]).join();
 
 function opacityOf(element) {
@@ -20,8 +20,9 @@ function regions() {
   }).filter(({ width, height, opacity }) => width > 0 && height > 0 && opacity > 0).sort((a, b) => isOver(a) - isOver(b));
 }
 
-/** The colors of the page's theme. */
+/** The colors of the page's theme. Read before the next frame is drawn, when every part has heard of the new one. */
 function color() {
+  isStale = false;
   const style = getComputedStyle(document.body);
   glass.look = lookOf(style.getPropertyValue("--tint"), style.getPropertyValue("--light"));
 }
@@ -61,9 +62,9 @@ export default {
     } catch (error) {
       return console.warn("The page's own glass is shown.", error);
     }
-    color();
     page.globe.setPost({
       prepare(size) {
+        if (isStale) color();
         const panes = regions();
         drawn = keyOf(panes);
         cover(panes);
@@ -76,5 +77,5 @@ export default {
     watchPlain((isPlain) => { glass.isPlain = isPlain; page.redraw(); });
     watchPanes(page);
   },
-  look() { if (glass) color(); },
+  look() { isStale = true; },
 };

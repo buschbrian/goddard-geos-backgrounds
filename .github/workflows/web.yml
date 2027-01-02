@@ -55,6 +55,6 @@ jobs:
       - name: Test the page with the core
         run: node --test $(find web/js -name '*.test.mjs')
       - name: Test the fetcher
-        run: node --test web/fetcher/fetcher.test.mjs
+        run: node --test $(find web/fetcher -name '*.test.mjs')
       - name: Put the site together
         run: web/tools/build-site.sh

@@ -1,5 +1,7 @@
 /* The tour: the date, where it is and why, and nothing else until someone touches something. The color scale and what is on the globe stay. */
 [data-slot=tour] { position: absolute; inset: auto 0 0; padding: 120px 32px 28px; background: linear-gradient(transparent, var(--behind)); text-shadow: 0 0 2px var(--page), 0 1px 12px var(--page); pointer-events: none; }
+/* No wider than its words, which is what names on the globe keep clear of. */
+[data-slot=tour] > * { width: fit-content; }
 #tour-date { font-size: clamp(30px, 4.6vw, 96px); line-height: 1.2; font-weight: 600; }
 #tour-date span { display: inline-block; white-space: nowrap; margin-right: 0.5em; }
 #tour-place { margin-top: 6px; font-size: clamp(15px, 1.35vw, 27px); line-height: 1.4; font-weight: 500; }
