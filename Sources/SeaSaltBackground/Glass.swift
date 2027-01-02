@@ -62,8 +62,8 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     /// The credit, and what it was last written for.
     private(set) var credit: TextLine?
     private var credited: (look: Style, species: Species, isForecast: Bool, size: CGSize, scale: CGFloat)?
-    /// Whether the field last drawn was a forecast, which the credit then says.
-    private var isForecast = false
+    /// What the last frame drawn was of, which the credit then says.
+    private var shown: (species: Species, isForecast: Bool)?
 
     init(engine: Engine, painter: Painter) {
         (self.engine, self.painter) = (engine, painter)
@@ -140,7 +140,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         isInUse = fades && Self.isInUse(idle: idle(), sinceChosen: -chosenAt.timeIntervalSinceNow)
         let seen = painter.styleBehindGlass(isLight: isLight)
         if seen != prepared { (prepared, _) = (seen, painter.prepare(seen)) }
-        sayCredit(seen, engine.species)
+        sayCredit(seen, shown?.species ?? engine.species, isForecast: shown?.isForecast ?? false)
         pace()
         // Asked of a window no one can see, the layer makes the app wait.
         if link == nil, window.occlusionState.contains(.visible), let pane = pane(), pane != drawn, let drawable = metal.nextDrawable() { draw(pane, on: drawable, at: CACurrentMediaTime()) }
@@ -158,7 +158,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
     }
 
     /// In the middle of the status bar, where that program keeps no words of its own. A third of the width is free there, and the most words that fit it are said.
-    private func sayCredit(_ look: Style, _ species: Species) {
+    private func sayCredit(_ look: Style, _ species: Species, isForecast: Bool) {
         let size = window.frame.size, scale = window.backingScaleFactor
         if let credited, credited == (look, species, isForecast, size, scale) { return }
         credited = (look, species, isForecast, size, scale)
@@ -168,6 +168,12 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         credit?.removeFromSuperlayer()
         view.layer?.addSublayer(line)
         credit = line
+    }
+
+    /// With each frame, so that no layer shows under the credit of another.
+    func sayCredit(of moment: Engine.Moment, isLight: Bool) {
+        shown = (moment.species, moment.run != nil)
+        sayCredit(painter.styleBehindGlass(isLight: isLight), moment.species, isForecast: moment.run != nil)
     }
 
     private func leave() {
@@ -234,10 +240,7 @@ final class Glass: NSObject, CAMetalDisplayLinkDelegate {
         guard let screen else { return }
         drawn = pane
         let moment = engine.advance(to: time)
-        if (moment.run != nil) != isForecast {
-            isForecast = moment.run != nil
-            if let credited { sayCredit(credited.look, moment.species) }
-        }
+        sayCredit(of: moment, isLight: pane.isLight)
         painter.present(pane, moment, store: engine.store, second: moment.second.map { engine[$0].store }, layout: screen.layout, drawable: drawable)
     }
 }

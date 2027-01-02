@@ -222,6 +222,50 @@ private let earth = URL(filePath: "Resources/black-marble-2016.jpg")
         }
     }
 
+    /// The words beside the globe are about the picture that is seen: the kept one until the new frame is on the screen, and the old one while no new one can be made.
+    @MainActor @Test func theWordsStayWithTheKeptPicture() async throws {
+        _ = NSApplication.shared
+        try await scene { engine, _, _ in
+            let wallpaper = try unseen(engine, try Painter(earth: earth, widestGlobe: 400))
+            defer { wallpaper.close() }
+            var covered = true, news: [() -> Void] = []
+            wallpaper.isCovered = { covered }
+            wallpaper.whenShown = { news.append($1) }
+            @MainActor func says(_ step: ModelStep) -> Bool {
+                func walk(_ layer: CALayer) -> [String] { layer.isHidden ? [] : ((layer as? CATextLayer)?.string as? String).map { [$0] } ?? (layer.sublayers ?? []).flatMap(walk) }
+                return walk(wallpaper.window.contentView!.layer!).contains(step.label)
+            }
+            @MainActor func go(to field: Int) -> ModelStep {
+                engine.seek((Double(field) + 0.1) / Double(FieldWindow.count - 1))
+                _ = engine.advance(to: CACurrentMediaTime())
+                return engine.window!.oldest.advanced(by: field)
+            }
+            engine.paused = true
+            let old = go(to: 5)
+            wallpaper.visibilityChanged()
+            try await wait { wallpaper.metal == nil && wallpaper.picture != nil && says(old) }
+            #expect(says(old))
+            // No room for a new picture.
+            let make = wallpaper.makeStill, kept = wallpaper.picture
+            var tries = 0
+            wallpaper.makeStill = { _ in tries += 1; return nil }
+            let next = go(to: 7)
+            try await wait { tries > 1 }
+            #expect(tries > 1 && wallpaper.picture === kept && says(old) && !says(next))
+            wallpaper.makeStill = make
+            try await wait { wallpaper.picture !== kept }
+            #expect(says(next) && !says(old))
+            // Seen again just after something else moved the globe on.
+            let last = go(to: 9)
+            covered = false
+            wallpaper.visibilityChanged()
+            try #require(news.count == 1 && wallpaper.picture != nil)
+            #expect(wallpaper.last?.moment.label == last.label && says(next) && !says(last))
+            news[0]()
+            #expect(wallpaper.picture == nil && says(last) && !says(next))
+        }
+    }
+
     /// A wake that nothing tells of must not leave the desktop frozen.
     @MainActor @Test func aWindowInViewIsAwake() async throws {
         _ = NSApplication.shared

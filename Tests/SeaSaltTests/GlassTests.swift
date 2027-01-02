@@ -143,6 +143,23 @@ private func away(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs(
     }
 }
 
+/// The credit changes with the frame that shows another layer or a forecast, not some time after it, and is written only once for each.
+@MainActor @Test func theGlassCreditChangesWithTheFrame() throws {
+    _ = NSApplication.shared
+    try globe(0.2) { painter, store, moment, _ in
+        let glass = Glass(engine: Engine(stores: [store]), painter: painter), run = ForecastRun(name: "20261231_00")!
+        for (species, forecast) in [(Species.rain, nil), (.observedRain, nil), (.rain, nil), (.rain, run), (.observedRain, nil), (.rain, run)] as [(Species, ForecastRun?)] {
+            var shown = moment
+            (shown.species, shown.run) = (species, forecast)
+            glass.sayCredit(of: shown, isLight: false)
+            let line = try #require(glass.credit), words = line.string as? String
+            #expect(CreditLine.underGlass(painter.styleBehindGlass(isLight: false), species, isForecast: forecast != nil).contains(words ?? ""), "\(species) \(words ?? "")")
+            glass.sayCredit(of: shown, isLight: false)
+            #expect(glass.credit === line)
+        }
+    }
+}
+
 /// GLASS_PICTURES=folder draws the glass at every strength from the fields on this Mac, to lay over a picture of a window.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["GLASS_PICTURES"] != nil)) func picturesOfTheGlass() throws {
     let environment = ProcessInfo.processInfo.environment, folder = URL(filePath: environment["GLASS_PICTURES"]!)

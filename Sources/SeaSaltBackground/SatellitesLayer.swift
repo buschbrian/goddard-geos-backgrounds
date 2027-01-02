@@ -39,8 +39,8 @@ final class SatellitesLayer: CALayer {
         /// On the screen, from the mark to the end of its trail.
         var path: [CGPoint] = [], extent = 0.0
         var anchor = CGPoint.zero, strength = 0.0
-        /// Those of its family drawn as this one mark, itself among them. Empty when it is drawn as another.
-        var members: [Mark] = []
+        /// Those of its family drawn as this one mark, itself among them. Empty when it is drawn as another. Names, because marks that held one another would never go.
+        var members: [String] = []
         /// The mark whose name counts this one, and for that mark how many satellites it counts so.
         weak var leader: Mark?
         var followers = 0
@@ -141,7 +141,7 @@ final class SatellitesLayer: CALayer {
     private var drawn: [Mark] { isHidden ? [] : present }
     var shown: [Shown] {
         drawn.map { mark in
-            Shown(id: mark.satellite.id, leader: mark.leader?.satellite.id, members: mark.members.map(\.satellite.id), name: mark.text, isHigh: mark.isHigh, isStrong: mark.isStrong, anchor: mark.anchor, opacity: mark.strength,
+            Shown(id: mark.satellite.id, leader: mark.leader?.satellite.id, members: mark.members, name: mark.text, isHigh: mark.isHigh, isStrong: mark.isStrong, anchor: mark.anchor, opacity: mark.strength,
                   box: mark.alpha > 0 ? mark.box : nil, trail: mark.path)
         }
     }
@@ -215,7 +215,7 @@ final class SatellitesLayer: CALayer {
         for mark in marks {
             mark.body.isHidden = !mark.isShown
             guard mark.isShown else { continue }
-            let isStrong = mark.members.contains { $0.satellite.id == described }
+            let isStrong = mark.members.contains { $0 == described }
             if isStrong != mark.isStrong {
                 mark.isStrong = isStrong
                 show(mark.body, pictures[(mark.isHigh ? 2 : 0) + (isStrong ? 1 : 0)])
@@ -259,9 +259,9 @@ final class SatellitesLayer: CALayer {
             for set in sets where set.count > 1 { for mark in set { groups[ObjectIdentifier(mark)] = set } }
         }
         for mark in marks where mark.strength > 0 {
-            guard let set = groups[ObjectIdentifier(mark)] else { mark.members = [mark]; continue }
+            guard let set = groups[ObjectIdentifier(mark)] else { mark.members = [mark.satellite.id]; continue }
             let first = set.first { $0.satellite.id == described } ?? set.min { order.firstIndex(of: $0.satellite.id)! < order.firstIndex(of: $1.satellite.id)! }!
-            if first === mark { mark.members = set }
+            if first === mark { mark.members = set.map(\.satellite.id) }
         }
     }
 

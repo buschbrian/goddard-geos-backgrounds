@@ -482,3 +482,16 @@ private func pieces(_ path: CGPath) -> Int {
     }
     #expect(faint > 0)
 }
+
+/// The chart shows the home's line whether or not the names of cities are on the globe, in a saved picture as on the desktop.
+@MainActor @Test func aPictureKeepsTheHomesChartWithoutCityNames() async throws {
+    try await inFolder { folder in
+        let stored = try store(.salt, in: folder), out = folder.appending(path: "out.png"), at = ["--home", "40.69,-111.88=Millcreek"]
+        @MainActor func picture(_ more: [String]) throws -> Data {
+            try snapshot([out.path, "1512x982@1", "0.5", stored.folder.path, "--no-places"] + more)
+            return try Data(contentsOf: out)
+        }
+        let world = try picture([])
+        #expect(try picture(at) != world && picture(at + ["--chart", "global"]) == world)
+    }
+}
