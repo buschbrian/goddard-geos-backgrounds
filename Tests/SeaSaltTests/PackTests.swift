@@ -96,7 +96,7 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         for (i, step) in window.steps.enumerated() where i > 232 {
             let one = field(i)
             try plain.save(one, for: step)
-            try packed.save(one, for: step, packed: i % 2 == 0 ? try #require(FieldStore.pack(one)) : nil)
+            try packed.save(one, for: step, packed: i % 2 == 0 ? Optional(try #require(FieldStore.pack(one))) : nil)
         }
         for k in 1...40 {
             let step = newest.advanced(by: k), one = field(k)
@@ -326,7 +326,8 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
         let data = try #require(store.field(newest))
         #expect(data === reading.wait() && data === store.prepare(FieldID(step: newest))?.wait())
         store.keepOpen([])
-        #expect(try #require(store.field(newest)) !== data)
+        let again: NSData = try #require(store.field(newest))
+        #expect(again !== data)
         // Gone before it was read, it is given up when that is noticed.
         store.keepOpen([])
         try FileManager.default.removeItem(at: folder.appending(path: newest.fileName + "z"))

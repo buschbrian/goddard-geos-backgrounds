@@ -62,7 +62,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
         feed.get = { address, _ in try await NASAFeed.paced(address, pace) { try await self.reply($0, status) } }
         return feed
     }
-    private func reply(_ address: String, _ status: (String) -> ServerReply?) async throws -> ServerReply {
+    private func reply(_ address: String, _ status: @MainActor (String) -> ServerReply?) async throws -> ServerReply {
         sent.append(address)
         busy += 1
         most = max(most, busy)

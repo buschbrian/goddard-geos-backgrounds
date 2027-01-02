@@ -61,8 +61,8 @@ enum NASAGrid {
 }
 
 @Test func rejectsBadFields() {
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = 1e15 }, of: .salt, expecting: step) }
-    #expect(throws: FeedError.self) { try NASAFeed.decode(reply { $0[5] = .nan }, of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = 1e15 }), of: .salt, expecting: step) }
+    #expect(throws: FeedError.self) { try NASAFeed.decode(reply(change: { $0[5] = .nan }), of: .salt, expecting: step) }
     #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + 0.125), of: .salt, expecting: step) }
     // A minute or a second from its own time. The next number after the right one is the server's rounding.
     for seconds in [60.0, -60, 1] { #expect(throws: FeedError.self) { try NASAFeed.decode(reply(days: step.serverDays + seconds / 86_400), of: .salt, expecting: step) } }
@@ -85,9 +85,9 @@ enum NASAGrid {
 @Test func refusesAWholeFieldIfAnyPartIsBad() {
     func refused(_ data: Data) { #expect(throws: FeedError.self) { try NASAFeed.decode(data, of: .carbon, expecting: step) } }
     for part in [0, 1, 2] {
-        refused(reply(.carbon, part: part) { $0[$0.count - 1] = 1e15 })
-        refused(reply(.carbon, part: part) { $0[5] = .nan })
-        refused(reply(.carbon, part: part) { $0[5] = -0.1 })
+        refused(reply(.carbon, part: part, change: { $0[$0.count - 1] = 1e15 }))
+        refused(reply(.carbon, part: part, change: { $0[5] = .nan }))
+        refused(reply(.carbon, part: part, change: { $0[5] = -0.1 }))
         refused(reply(.carbon, part: part, late: 0.125))
     }
     refused(reply(.carbon, days: step.serverDays + 0.125))
@@ -471,7 +471,7 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 
 @Test func eachLayerHasItsOwnLimit() throws {
     func decode(_ species: Species, _ value: Float) throws -> Data {
-        try NASAFeed.decode(reply(species, days: own(species).serverDays) { $0[7] = value }, of: species, expecting: own(species))
+        try NASAFeed.decode(reply(species, days: own(species).serverDays, change: { $0[7] = value }), of: species, expecting: own(species))
     }
     let field = try decode(.vapor, 83.77)
     #expect(abs(Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] }) - 83.77) <= 0.032)
@@ -565,12 +565,12 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
 }
 
 @Test func rainIsConvertedToMillimetersPerHour() throws {
-    let data = reply(.rain) { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 }
+    let data = reply(.rain, change: { $0[0] = 2.0 / 3600; $0[1] = 150.0 / 3600; $0[2] = 0 })
     let field = try NASAFeed.decode(data, of: .rain, expecting: step)
     let halves = field.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
     #expect(abs(Float(halves[0]) - 2) < 0.002 && abs(Float(halves[1]) - 150) < 0.1 && halves[2] == 0)
     for bad in [Float(1e15), -1e-9, .infinity, .nan, 0.3] {
-        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain) { $0[5] = bad }, of: .rain, expecting: step) }
+        #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain, change: { $0[5] = bad }), of: .rain, expecting: step) }
     }
 }
 
