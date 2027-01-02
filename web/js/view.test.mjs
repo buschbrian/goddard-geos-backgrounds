@@ -1,5 +1,6 @@
 // node --test web/js. Synthetic values only.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { broad, strongest } from "./broad.js";
 import { CELL, Camera, FASTEST, LATITUDE, POINTS_PER_CELL, WHOLE, apart, around, between, disc, lowest, scale, seconds } from "./camera.js";
@@ -217,6 +218,51 @@ test("a tour that starts late in a day goes on with its first place through the 
   }
   tour.follow(1);
   assert.ok(isAt(tour.view(1, screen, true), A));
+});
+
+/**
+ * The lines of globe.wgsl that read a value between 16 cells, run here as they stand in the shader: their arithmetic is also valid JavaScript.
+ * Only the reading of the cells themselves is made up, in the order that the shader says textureGather gives them.
+ */
+function sampler() {
+  const shader = readFileSync(new URL("../shaders/globe.wgsl", import.meta.url), "utf8"), body = shader.slice(shader.indexOf("fn sampleField("));
+  const lines = (from, to) => {
+    const [a, b] = [body.indexOf(from), body.indexOf(to)];
+    assert.ok(a > 0 && b > a, `globe.wgsl no longer has "${from}" before "${to}"`);
+    return body.slice(a, b);
+  };
+  const saturate = (x) => Math.min(Math.max(x, 0), 1), four = (x, y, z, w) => ({ x, y, z, w, wz: [w, z], xy: [x, y] });
+  const words = {
+    min: Math.min, max: Math.max, exp: Math.exp, saturate, clamp: (x, low, high) => Math.min(Math.max(x, low), high), mix: (a, b, t) => a + (b - a) * t,
+    vec4f: (...parts) => four(...parts.flat()), dot: (a, b) => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w,
+  };
+  const run = (names, text) => new Function(...Object.keys(words), ...names, text).bind(null, ...Object.values(words));
+  const weigh = run(["f", "contrast"], `${lines("let c = contrast;", "// Four gathers")} return [w0, w1, w2, w3];`);
+  const add = run(["nw", "ne", "sw", "se", "w0", "w1", "w2", "w3", "u", "SCALE", "CLOSE"], `${lines("let wx =", "return max(sum, 0.0);")} return max(sum, 0.0);`);
+  /** rows: four rows of four cells. x and y: how far between the middle ones. */
+  return (rows, x, y, zoom, contrast = 0) => {
+    const gather = (r, c) => four(rows[r + 1][c], rows[r + 1][c + 1], rows[r][c + 1], rows[r][c]), across = weigh(x, contrast), down = weigh(y, contrast);
+    return add(gather(0, 0), gather(0, 2), gather(2, 0), gather(2, 2), ...across.map((w, i) => ({ x: w, y: down[i] })), { zoom }, 0, zoom > 1);
+  };
+}
+
+test("close in, a value between cells is never outside the four cells around it", () => {
+  const sample = sampler(), cells = (edge) => [[edge, edge, edge, edge], [edge, 0.133, 0.137, edge], [edge, 0.139, 0.258, edge], [edge, edge, edge, edge]];
+  const range = (edge, zoom, contrast) => {
+    const all = Array.from({ length: 441 }, (_, i) => sample(cells(edge), (i % 21) / 20, Math.floor(i / 21) / 20, zoom, contrast));
+    return [Math.min(...all), Math.max(...all)];
+  };
+  assert.ok(range(3, 1, 0)[0] < 0.1 && range(0, 1, 0)[1] > 0.26, "without the limit the curve leaves the four here, so these cases can tell");
+  for (const edge of [3, 0]) {
+    for (const contrast of [0, 0.1, 0.2]) for (const zoom of [1.25, 2, 8]) {   // the page's contrast is 0.2 at most
+      const [low, high] = range(edge, zoom, contrast);
+      assert.ok(low >= 0.133 - 1e-12 && high <= 0.258 + 1e-12, `beside ${edge}, zoom ${zoom}, contrast ${contrast}: ${low} to ${high}`);
+    }
+    // At a cell it is that cell's own value.
+    for (const zoom of [1, 2]) for (const [x, y, value] of [[0, 0, 0.133], [1, 0, 0.137], [0, 1, 0.139], [1, 1, 0.258]]) near(sample(cells(edge), x, y, zoom), value);
+    // The limit comes in with the first of the zoom, without a jump.
+    near(range(edge, 1.0001, 0)[0], range(edge, 1, 0)[0], 1e-3);
+  }
 });
 
 test("the clock keeps its speed and turn unless it is told otherwise", () => {

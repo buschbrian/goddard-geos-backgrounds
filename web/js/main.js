@@ -70,7 +70,9 @@ function look(elapsed) {
   const { longitude, latitude, lift, opacity } = view(), { radius, x, y, distance, reach } = disc(camera.height, placed, width, height, lift);
   canvas.style.opacity = opacity;
   document.body.classList.toggle("close", !camera.isWhole);
-  $("whole").hidden = camera.isWhole && camera.latitude === LATITUDE;
+  const isHome = camera.isWhole && camera.latitude === LATITUDE;
+  if (isHome && document.activeElement === $("whole")) $("tour").focus();   // the button is about to go
+  $("whole").hidden = isHome;
   return { longitude, latitude, radius: radius * ratio, center: [x * ratio, y * ratio], distance, reach, zoom: WHOLE / camera.height, pixelRatio: ratio };
 }
 
@@ -241,7 +243,7 @@ async function start() {
     },
     whole() { tour.isOn ? endTour() : seeWhole(); },
     tour() { tour.isOn ? endTour() : startTour(); },
-    leave() { if (tour.isOn) endTour(); else if (!camera.isWhole) seeWhole(); },
+    leave() { if (tour.isOn) endTour(); else if (!$("whole").hidden) seeWhole(); },
   });
 
   $("words").hidden = $("controls").hidden = $("view").hidden = false;

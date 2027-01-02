@@ -75,7 +75,7 @@ export class Reel {
     if (slot.state !== "here") return;
     const { texture } = slot, means = await this.core.ask("around", { url: slot.url });
     if (this.#isClosed || !means || slot.texture !== texture) return;
-    slot.broad = new Float32Array(means.buffer);
+    slot.broad = new Float64Array(means.buffer);
     this.onChange();
   }
 

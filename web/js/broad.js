@@ -2,7 +2,8 @@
 import { COLUMNS, ROWS } from "./fields.js";
 
 export const AROUND = 1500;   // km
-const SIDE = 8;   // cells: the means are of blocks of 2.5° by 2°
+// The places are 2° by 2.5° apart, each on the centre of a cell, from 89S and 178.75W. What is averaged is every cell of the field.
+const SIDE = 8;
 const WIDE = COLUMNS / SIDE, TALL = (ROWS - 1) / SIDE, RADIANS = Math.PI / 180, REACH = Math.cos(AROUND / 6371);
 const latitude = (row) => (row + 0.5) * (180 / TALL) - 90, longitude = (column) => (column + 0.5) * (360 / WIDE) - 180;
 
@@ -10,42 +11,34 @@ const half = (h) => {
   const e = (h >> 10) & 31, m = h & 1023;
   return (h & 32768 ? -1 : 1) * (e ? (1 + m / 1024) * 2 ** (e - 15) : m * 2 ** -24);
 };
-let numbers, weights, spans;
+let numbers, weights, spans, areas;
 function prepare() {
   numbers = Float32Array.from({ length: 31744 }, (_, h) => half(h));   // a field has no negative numbers
-  weights = Float64Array.from({ length: ROWS }, (_, row) => Math.max(Math.cos((row * (180 / (ROWS - 1)) - 90) * RADIANS), 0));
-  // For a place in each row, how many blocks to either side of it are near enough in every other row. -1 for none.
-  spans = Array.from({ length: TALL }, (_, r) => Int16Array.from({ length: TALL }, (_, s) => {
-    const [a, b] = [latitude(r) * RADIANS, latitude(s) * RADIANS];
-    const cosine = (REACH - Math.sin(a) * Math.sin(b)) / (Math.cos(a) * Math.cos(b));
-    return cosine > 1 ? -1 : cosine <= -1 ? WIDE / 2 : Math.floor((Math.acos(cosine) / RADIANS) * (WIDE / 360));
+  const north = (row) => row * (180 / (ROWS - 1)) - 90;
+  weights = Float64Array.from({ length: ROWS }, (_, row) => Math.max(Math.cos(north(row) * RADIANS), 0));
+  // For a place in each row of places, how many cells to either side of it have their centres near enough, in every row of cells. -1 for none.
+  spans = Array.from({ length: TALL }, (_, r) => Int16Array.from({ length: ROWS }, (_, row) => {
+    const [a, b] = [latitude(r) * RADIANS, north(row) * RADIANS];
+    const cosine = (REACH - Math.sin(a) * Math.sin(b)) / Math.max(Math.cos(a) * Math.cos(b), 1e-12);
+    return cosine > 1 ? -1 : cosine <= -1 ? COLUMNS / 2 : Math.floor((Math.acos(cosine) / RADIANS) * (COLUMNS / 360));
   }));
+  areas = spans.map((near) => near.reduce((sum, span, row) => sum + Math.min(2 * span + 1, COLUMNS) * (span < 0 ? 0 : weights[row]), 0));
 }
 
-/** A field's means, one for each block, from the south and from 180W. */
+/** A field's means, one for each place, from the south and from 180W. */
 export function broad(bytes) {
   if (!numbers) prepare();
   const values = new Uint16Array(bytes.buffer, bytes.byteOffset, COLUMNS * ROWS);
-  const sums = new Float64Array(WIDE * TALL), areas = new Float64Array(TALL), out = new Float32Array(WIDE * TALL);
+  const out = new Float64Array(WIDE * TALL);
+  // Running sums along a row of cells, over three turns of the globe, so that any stretch of it is one subtraction.
+  const run = new Float64Array(3 * COLUMNS + 1);
   for (let row = 0; row < ROWS; ++row) {
-    const r = Math.min(Math.floor(row / SIDE), TALL - 1);
-    areas[r] += weights[row] * SIDE;
-    for (let column = 0; column < COLUMNS; ++column) sums[r * WIDE + ((column / SIDE) | 0)] += numbers[values[row * COLUMNS + column]] * weights[row];
-  }
-  // Running sums along each row, over three turns of the globe, so that any stretch of it is one subtraction.
-  const run = new Float64Array((3 * WIDE + 1) * TALL);
-  for (let r = 0; r < TALL; ++r) for (let c = 0; c < 3 * WIDE; ++c) run[r * (3 * WIDE + 1) + c + 1] = run[r * (3 * WIDE + 1) + c] + sums[r * WIDE + (c % WIDE)];
-  for (let r = 0; r < TALL; ++r) {
-    for (let c = 0; c < WIDE; ++c) {
-      let sum = 0, area = 0;
-      for (let s = 0; s < TALL; ++s) {
-        const span = spans[r][s];
-        if (span < 0) continue;
-        const from = WIDE + c - span, count = Math.min(2 * span + 1, WIDE), at = s * (3 * WIDE + 1) + from;
-        sum += run[at + count] - run[at];
-        area += count * areas[s];
-      }
-      out[r * WIDE + c] = sum / area;
+    for (let c = 0; c < 3 * COLUMNS; ++c) run[c + 1] = run[c] + numbers[values[row * COLUMNS + (c % COLUMNS)]];
+    for (let r = 0; r < TALL; ++r) {
+      const span = spans[r][row];
+      if (span < 0) continue;
+      const count = Math.min(2 * span + 1, COLUMNS), share = weights[row] / areas[r];
+      for (let c = 0, from = COLUMNS + SIDE / 2 - span; c < WIDE; ++c, from += SIDE) out[r * WIDE + c] += (run[from + count] - run[from]) * share;
     }
   }
   return out;

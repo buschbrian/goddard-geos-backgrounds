@@ -72,9 +72,11 @@ Stopped, the globe is exactly the field its date names: Pause goes to the neares
 
 The tour hides the words and controls and goes to where the layer is strongest, for a page left running as a background. The date and hours of the field shown stay, with one line that says what it is. A key, a click, a touch or a move of the mouse brings the rest back for five seconds, and steering the globe ends the tour.
 
-Its rule: **each day, in UTC, the tour goes to where the layer's average over the 1,500 km around, in the day's first four fields, is greatest, and it stays where it is while the average there is within a tenth of that.**
+Its rule: **each day, in UTC, the tour goes to the place whose average over the 1,500 km around it, in the day's first four fields, is greatest, and it stays where it is while the average there is at least nine tenths of that.**
 
-- The averages are worked out in the page from the fields themselves (`js/broad.js`), weighted by area, for places 2° by 2.5° apart. The single highest value of a field, which the numbers beside the globe name, plays no part: a few strong cells do not make a strong region.
+- The places are 2° of latitude by 2.5° of longitude apart, from 89°S and 178.75°W: 90 rows of 144, each on the center of one of the field's cells. Where two are equal, the one farther south, then farther west, is taken.
+- What is averaged is every cell of the field, 0.25° by 0.3125°, as stored. A cell counts when its center is within 1,500 km of the place, on a sphere of 6,371 km radius, and it is weighted by its area, the cosine of its latitude. The four fields count alike. One that is missing is left out.
+- The page works this out from the fields themselves (`js/broad.js`), and the same numbers decide whether it stays. The single highest value of a field, which the numbers beside the globe name, plays no part: a few strong cells do not make a strong region.
 - A day's first four fields are always among those kept near the moment on screen, so nothing more is fetched or kept. On a slow connection the loop waits at the start of a day until they are here.
 - The first and last day go with the day beside them if they are not whole. A tour begun in the middle of a day takes the next four fields for its first place. A day without fields changes nothing.
 - The start of the loop takes the greatest average whatever was before, so from there the same fields always give the same path.
@@ -87,6 +89,15 @@ Time runs at 3 seconds a field, a third of the usual speed, because closer in ev
 
 - The scale, the chart, city names, forecast, satellite rain, two layers at once, the other themes and the sunlight.
 - New fields while the page stays open: it reads a layer's list when the layer is chosen. And a way to draw without WebGPU.
+
+## What was not tested
+
+- Safari, and with it the pinch on a trackpad. The zoom and tour were only run in Chrome on a Mac.
+- A physical touch screen. Touches were only sent by Chrome's own tools.
+- A whole loop of the tour run live. Parts were run, and the path of every layer over the month was worked out outside the page, with the page's own code.
+- The tour live on a slow connection. That the loop waits is tested with made-up fields only.
+
+Close in, a value drawn between cells may not leave the range of the four cells around it. The automated test of this takes the arithmetic of `sampleField` out of `shaders/globe.wgsl` as text and runs it as JavaScript on made-up cells, so it fails if the limit is removed or weakened. It does not run on a graphics processor: the reading of the cells, the choice between the whole globe's drawing and the closer one, and the picture itself are not covered by any automated test.
 
 ## Putting it online
 
