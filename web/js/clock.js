@@ -9,7 +9,14 @@ export class Clock {
   turned = null;   // turns of the globe, going on where the loop starts again
   paused = false;
   turning = 1;   // how much of its usual turning the globe does
-  pace = SECONDS_PER_FIELD;
+  turnsGlobe = true;   // off keeps the globe still while the data goes on
+  repeats = true;      // off, for taking turns, it stops at the last field and says that the loop is over
+  speed = SECONDS_PER_FIELD;   // seconds for each field, as chosen
+  #pace = null;
+
+  /** Seconds for each field now. The tour sets its own, and null gives back the speed that was chosen. */
+  get pace() { return this.#pace ?? this.speed; }
+  set pace(seconds) { this.#pace = seconds; }
 
   /** Takes another layer's fields, on the one nearest to this time. */
   take(slots, reel, time) {
@@ -33,10 +40,16 @@ export class Clock {
   get mix() { return this.position - this.index; }
   get longitude() { return -150 - 360 * (this.turned % 1); }
 
+  /** To a field. The globe stays where it is, and a loop that was stopped stays so. */
+  seek(position) { this.position = Math.min(Math.max(Math.round(position), 0), Math.max(this.slots.length - 1, 0)); }
+  toFirstDay() { this.seek(0); }
+  /** The last 24 hours. */
+  toNewestDay() { this.seek(this.slots.length - 1 - 8); }
+
   /** Stops on the nearest field, so that a still globe is exactly the field its date names, never a blend of two. */
   stop() {
     this.paused = true;
-    this.position = Math.min(Math.round(this.position), Math.max(this.slots.length - 1, 0));
+    this.seek(this.position);
   }
 
   /** Moves on and says what to draw: fields a and b and the blend between them, always at full strength, and the field nearest in time, which the date is of.
@@ -44,18 +57,20 @@ export class Clock {
   advance(seconds) {
     const n = this.slots.length, elapsed = seconds > 0.25 ? 1 / 60 : Math.max(seconds, 0);
     const is = (i, state) => this.slots[i]?.state === state;
-    let waits = false;
+    let waits = false, isOver = false;
     if (!this.paused && n > 1) {
-      this.turned += (this.turning * elapsed) / SECONDS_PER_FIELD / WINDOW;
+      if (this.turnsGlobe) this.turned += (this.turning * elapsed) / this.speed / WINDOW;
       // Holds at a field until the frames after it can be drawn.
       const i = this.index, to = this.position + elapsed / this.pace, end = i + 1 - 1e-6;
-      waits = !this.reel.passes(i) || (to > end && !this.reel.passes((i + 1) % (n - 1)));
+      isOver = !this.repeats && i === n - 2 && to > end && this.reel.passes(i);
+      waits = !this.reel.passes(i) || (!isOver && to > end && !this.reel.passes((i + 1) % (n - 1)));
       if (this.reel.passes(i)) this.position = waits ? Math.max(this.position, end) : to;
       // The last field and the first are days apart, so the loop starts again with a cut, never a blend.
-      if (this.position >= n - 1) this.position = Math.min(this.position - (n - 1), 0.5);
+      if (isOver) this.position = n - 1;
+      else if (!waits && this.position >= n - 1) this.position = Math.min(this.position - (n - 1), 0.5);
     }
     const i = this.index, mix = this.mix, near = mix < 0.5 ? i : i + 1, nearest = this.slots[near];
     const pair = this.reel?.joins(i) ? [i, i + 1, mix] : is(near, "here") ? [near, near, 0] : null;
-    return { pair, time: nearest?.time, state: nearest?.state, waits: waits || nearest?.state === "waiting" };
+    return { pair, time: nearest?.time, state: nearest?.state, isOver, waits: waits || nearest?.state === "waiting" };
   }
 }
