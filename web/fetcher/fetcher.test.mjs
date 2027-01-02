@@ -83,9 +83,10 @@ function half(bits) {
 test("the layers are those of the app's source", async () => {
   const source = (file) => readFile(new URL(`../../Sources/SeaSaltBackground/${file}`, import.meta.url), "utf8");
   const [species, steps, feed] = await Promise.all(["Species.swift", "ModelStep.swift", "NASAFeed.swift"].map(source));
-  assert.ok(species.includes('self == .vapor ? "inst3_2d_asm_Nx" : self == .rain ? "tavg3_2d_smp_Nx" : self == .observedRain ? "GPM_3IMERGHHE" : "tavg3_2d_aer_Nx"'));
-  assert.ok(species.includes("var timeOffset: Int { self == .vapor ? 0 : 5_400 }"));
-  assert.ok(species.includes("var shareLevel: Float { self == .vapor ? 40 : isRain ? 1 : 0.1 }"));
+  for (const line of ['case .salt, .dust, .carbon, .sulfateNitrate, .allAerosols: "tavg3_2d_aer_Nx"', 'case .vapor, .ozone: "inst3_2d_asm_Nx"', 'case .rain: "tavg3_2d_smp_Nx"']) assert.ok(species.includes(line), line);
+  assert.ok(species.includes("var hours: Int { self == .vapor || self == .ozone ? 0 : self == .clouds ? 1 : 3 }") && species.includes("var timeOffset: Int { hours == 0 ? 0 : 5_400 }"));
+  const share = species.slice(species.indexOf("var shareLevel: Float {"), species.indexOf("var shareUnit"));
+  for (const line of ["case .vapor: 40", "case .rain, .observedRain, .carbonMonoxide: 1", "default: 0.1"]) assert.ok(share.includes(line), line);
   assert.ok(species.includes('var folderName: String { self == .salt ? "fields" : rawValue }'));
   assert.ok(steps.includes("static let days = 30") && steps.includes("static let seconds = 10_800") && steps.includes("+ 719_164"));
   assert.ok(feed.includes("private static let row = 360") && feed.includes("< 1e-6 }"));

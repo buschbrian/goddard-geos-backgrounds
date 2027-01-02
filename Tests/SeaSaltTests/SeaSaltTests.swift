@@ -17,8 +17,8 @@ private func reply(_ species: Species = .salt, days: Double = step.serverDays, p
     var d = Data("Dataset {\n\(shapes)} x;\nData:\n".utf8)
     func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
     for i in names.indices {
-        // Rain comes per second and is shown per hour.
-        var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 / (species == .rain ? 3600 : 1) }
+        // Rain comes per second and is shown per hour, and carbon monoxide comes in kilograms.
+        var values = (0..<Int(SALT_CELLS)).map { Float($0 % 1000) / 1000 / (species == .rain ? 3600 : species == .carbonMonoxide ? 100 : 1) }
         if i == part { change(&values) }
         put(UInt32(SALT_CELLS)); put(UInt32(SALT_CELLS))
         var raw = values.map { $0.bitPattern.bigEndian }
@@ -544,8 +544,9 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
             for palette in Palette.allCases {
                 painter.style = Style(theme: theme, palette: palette, globe: .dark)
                 for species in Species.allCases {
-                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged. NASA's pictures of rain end at 53 mm/h.
-                    let far = species.top * (species == .vapor || species == .observedRain ? 1.5 : 4)
+                    // Water vapor's scale ends at 70 mm and a field above 120 mm is refused as damaged. NASA's pictures of rain end at 53 mm/h,
+                    // ozone past 1,000 Dobson units is refused, and nothing is cloudier than 100%.
+                    let far = species.top * (species.isBounded ? 1 : [.vapor, .observedRain, .ozone].contains(species) ? 1.5 : 4)
                     let start = try green(species, 0), end = try green(species, species.top), beyond = try green(species, far)
                     #expect(abs(end - start) > 40, "\(theme) \(palette) \(species): the field is not in the picture")
                     #expect(theme == .day ? beyond <= end : beyond >= end, "\(theme) \(palette) \(species): \(end) then \(beyond)")
@@ -571,6 +572,70 @@ private func stats(_ change: (inout [Float16]) -> Void) -> SaltStats {
     #expect(abs(Float(halves[0]) - 2) < 0.002 && abs(Float(halves[1]) - 150) < 0.1 && halves[2] == 0)
     for bad in [Float(1e15), -1e-9, .infinity, .nan, 0.3] {
         #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.rain, change: { $0[5] = bad }), of: .rain, expecting: step) }
+    }
+}
+
+/// Clouds, ozone and carbon monoxide: what NASA sends, what is shown, and where each scale runs.
+@Test func theNewerLayersHaveTheirOwnUnitsAndScales() throws {
+    func decode(_ species: Species, _ value: Float) throws -> Float {
+        let field = try NASAFeed.decode(reply(species, days: own(species).serverDays, change: { $0[7] = value }), of: species, expecting: own(species))
+        return Float(field.withUnsafeBytes { $0.bindMemory(to: Float16.self)[7] })
+    }
+    let facts: [(species: Species, variable: String, collection: String, scale: [Float], sent: Float, shown: Float, refused: Float, unit: String)] = [
+        (.clouds, "cldtot", "tavg1_2d_rad_Nx", [0, 50, 100], 0.625, 62.5, 1.02, "%"),
+        (.ozone, "to3", "inst3_2d_asm_Nx", [200, 350, 500], 287.5, 287.5, 1100, " Dobson units"),
+        (.carbonMonoxide, "cocl", "tavg3_2d_chm_Nx", [0.4, 1.45, 2.5], 0.00125, 1.25, 0.11, " g/m²"),
+    ]
+    for (species, variable, collection, scale, sent, shown, refused, unit) in facts {
+        #expect(species.variable == variable && species.collection == collection && species.shareUnit == unit && !species.hasForecast && species.isModel)
+        for (value, place) in zip(scale, [Float(0), 0.5, 1]) { #expect(abs(salt_scale_position(species.core, value) - place) < 1e-5, "\(species) at \(value)") }
+        #expect(try abs(decode(species, sent) - shown) < shown * 0.001, "\(species)")
+        for bad in [refused, 1e15, -0.001, .nan] { #expect(throws: FeedError.self, "\(species) \(bad)") { try decode(species, bad) } }
+    }
+    #expect(Species.clouds.here(0) == "0" && Species.clouds.here(0.4) == "<1" && Species.clouds.here(63.2) == "63" && Species.clouds.mean(63.24) == "63.2")
+    #expect(Species.ozone.here(287.5) == "288" && Species.ozone.mean(287.53) == "287.5" && Species.carbonMonoxide.here(1.254) == "1.25" && Species.carbonMonoxide.mean(0.9314) == "0.931")
+}
+
+/// NASA's hourly averages give one field for each step: the middle of its three hours, asked for and named as that hour.
+@Test func cloudsAreOneHourOfEachThree() throws {
+    func das(_ start: String, _ size: Int, step: Int = 60) -> String {
+        "Attributes {\n    time {\n        String grads_size \"\(size)\";\n        String grads_min \"\(start)\";\n        String grads_step \"\(step)mn\";\n    }\n}"
+    }
+    func catalog(_ start: String, _ size: Int) throws -> Catalog { try Catalog(das: das(start, size), offset: Species.clouds.timeOffset, isHourly: true) }
+    // The numbers of NASA's page on January 1, 2027, whose newest hour was 08:30.
+    let real = try catalog("00:30z01dec2017", 79641)
+    #expect(real.first.fileName == "20171201_0130.f16" && real.newest.fileName == "20270101_0730.f16" && real.index(of: real.first) == 1 && real.index(of: real.newest) == 79639)
+    let asked = try NASAFeed.query(real.newest, of: .clouds, in: real).removingPercentEncoding!
+    #expect(asked.hasSuffix("/assim/tavg1_2d_rad_Nx.dods?cldtot[79639:79639][0:720][0:1151]"))
+    #expect(try catalog("01:30z01dec2017", 1).newest.fileName == "20171201_0130.f16" && catalog("02:30z01dec2017", 3).first.fileName == "20171201_0430.f16")
+    #expect(try (2...4).map { try catalog("00:30z01dec2017", $0).count } == [1, 1, 1] && catalog("00:30z01dec2017", 5).count == 2)
+    for (start, size) in [("00:30z01dec2017", 1), ("00z01dec2017", 9)] { #expect(throws: FeedError.self) { try catalog(start, size) } }
+    #expect(throws: FeedError.self) { try Catalog(das: das("01:30z01dec2017", 9, step: 180), isHourly: true) }
+    #expect(throws: FeedError.self) { try Catalog(das: das("01:30z01dec2017", 9)) }
+    // The hour before or after is refused, whatever index the server gave it.
+    for late in [-1.0 / 24, 1.0 / 24] { #expect(throws: FeedError.self) { try NASAFeed.decode(reply(.clouds, days: step.serverDays + late), of: .clouds, expecting: step) } }
+    _ = try NASAFeed.decode(reply(.clouds, days: step.serverDays), of: .clouds, expecting: step)
+
+    #expect(step.label(hours: Species.clouds.hours) == "15 Dec 2026  13:00–14:00 UTC" && step.label(hours: Species.carbonMonoxide.hours) == "15 Dec 2026  12:00–15:00 UTC")
+    #expect(own(.ozone).label(hours: Species.ozone.hours) == "15 Dec 2026  12:00 UTC")
+    #expect(ModelStep(index: step.index + 3).label(hours: 1) == "15 Dec 2026  22:00–23:00 UTC" && ModelStep(index: step.index + 4).label(hours: 1) == "16 Dec 2026  01:00–02:00 UTC")
+    #expect([Species.clouds, .carbonMonoxide, .rain, .ozone].map(\.span) == ["Average over this hour", "Average over these 3 hours", "Average over these 3 hours", "Values at this moment"])
+}
+
+/// Two layers on one clock with averages of different lengths. The time on screen changes with the layer, also while paused.
+@MainActor @Test func theTimeShownFollowsTheLayersSpan() throws {
+    try withFolder { folder in
+        let engine = Engine(stores: [try filled(.rain, in: folder), try filled(.clouds, in: folder)], show: .rain)
+        engine.seek(0.5)
+        engine.paused = true
+        let rain = engine.advance(to: 0)
+        engine.show = .clouds
+        var clouds = engine.advance(to: 1)
+        for i in 2...20 { clouds = engine.advance(to: Double(i)) }
+        #expect(rain.species == .rain && clouds.species == .clouds && clouds.window?.shown(at: clouds.phase).step == rain.window?.shown(at: rain.phase).step)
+        #expect(rain.label?.contains("00–") == true && rain.label != clouds.label)
+        let hours = [rain, clouds].map { $0.label!.matches(of: #/(\d\d):00/#).map { Int($0.1)! } }
+        #expect(hours[0][1] - hours[0][0] == 3 && hours[1] == [hours[0][0] + 1, hours[0][0] + 2])
     }
 }
 

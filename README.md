@@ -252,6 +252,22 @@ What it is:
 |---|---|
 | Satellites: infrared and microwave radiances come from "the NOAA and Metop series", limb ozone profiles from OMPS-LP on Suomi-NPP and NOAA-21, and radio occultation bending angles from "a large constellation of satellites, including COSMIC-2". The specification names the series, not NOAA-20 or Metop-B alone. It also names GOES-16, which has since been [put in storage](https://www.ospo.noaa.gov/operations/goes/status.html). Aerosols from NOAA-20 are in the row on total aerosol optical depth under [Facts shown on screen](#facts-shown-on-screen) | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), "Observing System" (version 5.43.0) |
 
+## Not yet checked: clouds, ozone and carbon monoxide
+
+Three more layers of GEOS-FP are built but switched off, for a reason of their own: nobody has seen them with NASA's fields yet. NASA's server was refusing the network they were made on, so not one field of them had been downloaded by January 1, 2027. Their color scales are estimates, and their downloads have only been tried against made-up replies. Switched off, the app does not list them and asks NASA nothing about them.
+
+- **Clouds:** `CLDTOT` from `tavg1_2d_rad_Nx`, the share of the sky covered by cloud at any height, 0 to 100 percent. NASA averages it over each hour. The app shows one hour in every three, such as 13:00–14:00 UTC, and not the two between. These are the model's own clouds, not satellite pictures.
+- **Ozone:** `TO3` from `inst3_2d_asm_Nx`, all the ozone in the column of air at one moment every three hours, in Dobson units. The scale runs from 200 to 500. Most of it is in the stratosphere, so this is not the ozone at the ground.
+- **Carbon monoxide:** `COCL` from `tavg3_2d_chm_Nx`, the weight of the gas in the column of air, a three-hour average, in grams above each square meter. The scale runs from 0.4 to 2.5. It is not what is at the ground and not air quality advice.
+
+To switch them on for one run, quit the app and open it with
+
+    open -a "Goddard GEOS Backgrounds" --args -uncheckedLayers YES
+
+The same two words at the end of a `--snapshot` let it draw them. To keep them on, run `defaults write io.github.buschbrian.goddard-geos-backgrounds uncheckedLayers -bool YES` and open the app again. The same with `NO` switches them off. Fields already downloaded then stay on the disk unused, so remove them first under Data in the menu. Clouds join Weather, the other two are in a subject called Gases, and none has a number key or a forecast. Each needs about 800 MB for its 30 days and about 27 MB a day after that, which the figures under "Other layers" do not count. With events on, clouds show the names of storms and carbon monoxide those of wildfires. While one is shown, the screen says "Not yet checked against NASA's fields" under its name and "Not yet checked: scale is an estimate" with its colors.
+
+The names, units and averaging are from the [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), sections 3 and 6. Its "Observing System" names satellite ozone among what the model takes in, and no carbon monoxide.
+
 ## Credit and license
 
 - **Data:** The GEOS data used in this project have been provided by the Global Modeling and Assimilation Office (GMAO) at NASA Goddard Space Flight Center through the online data portal in the NASA Center for Climate Simulation.

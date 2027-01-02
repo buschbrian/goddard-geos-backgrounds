@@ -25,10 +25,10 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
 
     private static let picture = FakeGIBS.flat(FakeGIBS.light)
 
-    static func page(first: ModelStep, count: Int, lacks: Set<String> = []) -> Data {
+    static func page(first: ModelStep, count: Int, lacks: Set<String> = [], isHourly: Bool = false) -> Data {
         let names = Set(Species.allCases.flatMap { $0.variable.split(separator: ",").map(String.init) }).subtracting(lacks)
         let name = first.offset == 0 ? ModelStep.catalogHourFormat : ModelStep.catalogFormat
-        return Data("Attributes {\n    time {\n String grads_size \"\(count)\";\n String grads_min \"\(name.string(from: first.date).lowercased())\";\n String grads_step \"180mn\";\n    }\n\(names.map { "    \($0) {\n    }\n" }.joined())}".utf8)
+        return Data("Attributes {\n    time {\n String grads_size \"\(isHourly ? count * 3 : count)\";\n String grads_min \"\(name.string(from: first.date - (isHourly ? 3600 : 0)).lowercased())\";\n String grads_step \"\(isHourly ? 60 : 180)mn\";\n    }\n\(names.map { "    \($0) {\n    }\n" }.joined())}".utf8)
     }
 
     static func field(_ names: [String], at step: ModelStep, value: Float = 0.1) -> Data {
@@ -81,7 +81,10 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
         }
         if address.contains("gibs.") { return Self.picture }
         let offset = address.contains("inst3") ? 0 : ModelStep.seconds / 2
-        let t = address.firstMatch(of: #/\[(\d+):\d+\]/#).flatMap { Int($0.1) }
+        let isHourly = address.contains("tavg1"), asks = address.firstMatch(of: #/\[(\d+):\d+\]/#).flatMap { Int($0.1) }
+        // Each step is the second of its three hours.
+        if let asks, isHourly { #expect(asks % 3 == 1) }
+        let t = asks.map { isHourly ? $0 / 3 : $0 }
         if t == nil {
             pages += 1
             if let page = try await catalogFault() { return page }
@@ -93,7 +96,7 @@ private func own(_ species: Species, _ later: Int = 0) -> ModelStep { ModelStep(
         }
         let isCombined = address.contains("/seamless/")
         if isCombined { (first, count) = (ModelStep(index: base.index + combinedFirst, offset: offset), newest - combinedFirst + 41) }
-        guard let t else { return Self.page(first: first, count: count, lacks: isCombined || address.contains("/fcast/") ? [] : lacks) }
+        guard let t else { return Self.page(first: first, count: count, lacks: isCombined || address.contains("/fcast/") ? [] : lacks, isHourly: isHourly) }
         let step = first.advanced(by: t), k = step.index - base.index
         asked.append(k)
         #expect((0..<count).contains(t))
@@ -409,8 +412,8 @@ private func time(_ text: String) -> Date { ISO8601DateFormatter().date(from: "2
             return nil
         }
         #expect(await updater.update() == false)
-        #expect(order == ["ssexttau", "duexttau", "tqv", "ocexttau", "suexttau", "totexttau", "prectot"])
-        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 7)
+        #expect(order == ["ssexttau", "duexttau", "tqv", "ocexttau", "suexttau", "totexttau", "prectot", "cldtot", "to3", "cocl"])
+        #expect(Species.allCases.filter { engine[$0].store.missing(in: FieldWindow(newest: own($0, 1))).isEmpty }.count == 10)
         #expect(engine[.carbon].problem != nil && engine[.dust].problem == nil)
     }
 }
@@ -1061,4 +1064,32 @@ private final class Torrent: URLProtocol, @unchecked Sendable {
         #expect(asked.contains { $0.contains("opendap.nccs.nasa.gov") } && asked.contains { $0.contains("gibs.earthdata.nasa.gov") } == (unconfirmed == .on), "\(Set(asked))")
         #expect(engine[.observedRain].store.available.count == (unconfirmed == .on ? 240 : 239))
     }
+}
+
+/// Clouds, ozone and carbon monoxide were in use and each lacks a field, so an updater that had them would ask for it, on screen or behind another.
+@MainActor @Test(arguments: [Show.turns, .rain], [Subject.weather, .everything]) func itAsksForUncheckedLayersOnlyWhenOffered(show: Show, subject: Subject) async throws {
+    let three: [Species] = [.clouds, .ozone, .carbonMonoxide]
+    /// What is asked for, sorted, by an app with these layers on disk.
+    func asked(_ unchecked: Unchecked, _ species: [Species]) async throws -> [String] {
+        var all: [String] = []
+        try await inFolder { folder in
+            let nasa = FakeNASA(), stores = try species.map { try stored($0, in: folder, three.contains($0) || $0 == .rain ? Array(-239 ... -1) : Array(-239...0)) }
+            let engine = Engine(stores: stores, choice: Choice(show, in: subject, unconfirmed: .off, unchecked: unchecked)), real = nasa.feed
+            for species in species { engine[species].store.markShown() }
+            var feed = real
+            feed.get = { address, seconds in
+                await MainActor.run { all.append(address.removingPercentEncoding!) }
+                return try await real.get(address, seconds)
+            }
+            #expect(await Updater(engine: engine, feed: feed).update())
+            for one in three where species.contains(one) { #expect(engine[one].store.available.count == (unchecked == .on ? 240 : 239), "\(one)") }
+            #expect(engine[.rain].store.available.count == 240)
+        }
+        return all.sorted()
+    }
+    let names = ["cldtot", "to3", "cocl", "tavg1_2d_rad_Nx", "tavg3_2d_chm_Nx"]
+    let off = try await asked(.off, Species.allCases), before = try await asked(.off, Species.allCases.filter { !three.contains($0) })
+    #expect(off == before && !off.isEmpty && !off.contains { address in names.contains(where: address.contains) })
+    let on = try await asked(.on, Species.allCases)
+    for name in names { #expect(on.contains { $0.contains(name) }, "\(name)") }
 }

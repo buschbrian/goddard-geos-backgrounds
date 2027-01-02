@@ -1,6 +1,6 @@
 # Goddard GEOS Backgrounds for Linux
 
-The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from.
+The same live globe as [the Mac app](../README.md), for Wayland desktops: sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow over the last 30 days. It is NASA's GEOS-FP model output, not a measurement. The main README says what each layer is, how far to trust it, and where every fact comes from. Clouds, ozone and carbon monoxide, which can be [switched on](../README.md#not-yet-checked-clouds-ozone-and-carbon-monoxide) in the Mac app, are not offered here.
 
 It is made for [Omarchy](https://omarchy.org) 4 first. It should run on any desktop with the `wlr-layer-shell` protocol, such as Hyprland, sway, niri, river, Wayfire, labwc, COSMIC and KDE Plasma. **GNOME does not have that protocol, so it does not work there.** Nor does it on X11.
 

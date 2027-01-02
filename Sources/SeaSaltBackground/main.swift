@@ -5,9 +5,14 @@ import UniformTypeIdentifiers
 /// With --layer together, the folder holds one folder for each layer: fields and dust.
 @MainActor
 func snapshot(_ all: [String], asIcon: Bool = false) throws {
-    var arguments = all, show = Show.salt
+    var arguments = all, show = Show.salt, unchecked = Unchecked(in: .standard)
+    if let i = arguments.firstIndex(of: "-" + Unchecked.key) {
+        guard i + 1 < arguments.count else { throw SetupError(description: "-\(Unchecked.key) needs YES or NO") }
+        unchecked = (arguments[i + 1] as NSString).boolValue ? .on : .off
+        arguments.removeSubrange(i...(i + 1))
+    }
     if let i = arguments.firstIndex(of: "--layer") {
-        guard i + 1 < arguments.count, let named = Show(rawValue: arguments[i + 1]), named != .turns else { throw SetupError(description: "Layers: " + Show.allCases.filter { $0 != .turns }.map(\.rawValue).joined(separator: ", ")) }
+        guard i + 1 < arguments.count, let named = Show(rawValue: arguments[i + 1]), named != .turns, unchecked.offers(named) else { throw SetupError(description: "Layers: " + Show.allCases.filter { $0 != .turns && unchecked.offers($0) }.map(\.rawValue).joined(separator: ", ")) }
         show = named
         arguments.removeSubrange(i...(i + 1))
     }
