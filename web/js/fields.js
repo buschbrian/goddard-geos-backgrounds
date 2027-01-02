@@ -2,9 +2,9 @@
 export const COLUMNS = 1152, ROWS = 721;
 export const STEP = 10_800_000;   // three hours, in milliseconds
 
-/** The UTC time in a name such as 20261215_1330.f16, or .f16z for a compressed one, or NaN. */
+/** The UTC time in words such as 20261215_1330, or NaN. */
 export function timeOf(name) {
-  const m = /^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\.f16z?)?$/.exec(name);
+  const m = /^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)$/.exec(name);
   return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : NaN;
 }
 
@@ -22,14 +22,21 @@ export function label(time) {
 /** What the values of a field are. The same words as in PanelsLayer. */
 export const kind = (time) => (time % STEP === 0 ? "Values at this moment" : "Average over these 3 hours");
 
-/** One slot for every three hours from the first field to the last. A field that is not there keeps its slot, so time stays true. */
-export function slots(names) {
-  const times = names.map(timeOf).filter(Number.isFinite).sort((a, b) => a - b), first = times[0];
-  if (!times.length || times.some((t) => (t - first) % STEP)) return [];
-  // A plain file goes before a compressed one of the same time.
-  const known = new Map(names.toSorted().reverse().map((name) => [timeOf(name), name]));
-  return Array.from({ length: (times.at(-1) - first) / STEP + 1 }, (_, i) => {
-    const time = first + i * STEP;
-    return { time, file: known.get(time), state: known.has(time) ? "waiting" : "gone", isAbsent: !known.has(time), texture: null, motion: null };
+/** One slot for every three hours, from the first listed field of the newest days to the last. One that is not listed keeps its slot, so time stays true. */
+export function slots(fields, days) {
+  const known = new Map(fields.map((field) => [timeOf(field.time), field])), times = [...known.keys()].filter(Number.isFinite), last = Math.max(...times);
+  const inside = times.filter((t) => last - t < days * 8 * STEP), first = Math.min(...inside);
+  if (!inside.length || inside.some((t) => (t - first) % STEP)) return [];
+  return Array.from({ length: (last - first) / STEP + 1 }, (_, i) => {
+    const time = first + i * STEP, field = known.get(time);
+    return { time, field, file: field && `${field.time}.f16z`, state: field ? "waiting" : "gone", isAbsent: !field, texture: null, motion: null };
   });
+}
+
+const VERSION = 1;
+/** One of the published indexes, or what is wrong with it, in words. */
+export async function index(address) {
+  const reply = await fetch(address).catch(() => null), read = reply?.ok ? await reply.json().catch(() => null) : null;
+  if (read && typeof read === "object" && "version" in read && read.version !== VERSION) return { problem: "The data is of a version this page does not know. Load the page again to get the newest page." };
+  return read?.version === VERSION && Array.isArray(read.layers ?? read.fields) ? read : { problem: "The list of fields could not be read. Load the page again in a few minutes." };
 }

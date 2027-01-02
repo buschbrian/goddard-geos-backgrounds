@@ -3,3 +3,5 @@ build/
 .DS_Store
 web/data/
 web/core/
+web/dist/
+web/.wrangler/

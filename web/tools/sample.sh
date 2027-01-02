@@ -1,5 +1,6 @@
 #!/bin/bash
-# Copies the newest fields of one or more layers into web/data, for the page in this folder. Nothing is changed where they come from.
+# Copies the newest fields of one or more layers into web/data, for stills by the app to compare the page with. Nothing is changed where they come from.
+# The page does not read these: it reads web/data/v1.
 # web/tools/sample.sh FOLDER LAYER... [--count N]
 # FOLDER holds a folder of fields for each layer, as ~/Library/Application Support/SeaSaltBackground does.
 # LAYER is salt, dust, vapor, carbon, sulfate-nitrate, all-aerosols or rain. N is 24, three days, unless given.
@@ -32,23 +33,14 @@ for layer in "${layers[@]}"; do
   new="$data/.$layer.new"
   rm -rf "$new"
   mkdir "$new"
-  list="" copied=0
+  copied=0
   while read -r name; do
     cp "$from/$name" "$new/$name"
     bytes=$(stat -f %z "$new/$name" 2>/dev/null || stat -c %s "$new/$name")
     case "$name" in *z) [ "$bytes" -gt 17 ] && [ "$bytes" -lt "$size" ] ;; *) [ "$bytes" = "$size" ] ;; esac || { echo "Left out $name: not a whole field" >&2; rm "$new/$name"; continue; }
-    list+="${list:+,
-}  \"$name\"" copied=$((copied + 1))
+    copied=$((copied + 1))
   done <<<"$names"
-  printf '[\n%s\n]\n' "$list" > "$new/index.json"
   rm -rf "${data:?}/$layer"
   mv "$new" "$data/$layer"
   echo "$layer: $copied fields, $(head -1 <<<"$names") to $(tail -1 <<<"$names")"
 done
-
-# The layers that are here, in the order of the app's menu.
-here=""
-for layer in salt dust carbon sulfate-nitrate all-aerosols vapor rain; do
-  [ ! -f "$data/$layer/index.json" ] || here+="${here:+, }\"$layer\""
-done
-echo "[$here]" > "$data/index.json"

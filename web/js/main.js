@@ -1,19 +1,18 @@
 import { Clock } from "./clock.js";
-import { kind, label, slots, timeOf } from "./fields.js";
+import { index, kind, label, slots, timeOf } from "./fields.js";
 import { Globe } from "./globe.js";
 import { LAYERS } from "./layers.js";
+import { numbers } from "./numbers.js";
 import { Core, Reel } from "./reel.js";
 
 const $ = (id) => document.getElementById(id);
 const clock = new Clock(), canvas = $("globe"), asked = new URLSearchParams(location.search);
 // Where to start, for a picture of one time: ?layer=rain&at=20261231_1630
 let when = timeOf(asked.get("at"));
-let globe, core, reel, chosen, frame = 0, last = 0, isDrawn = false, isBroken = false;
+let globe, core, reel, chosen, listed, frame = 0, last = 0, isDrawn = false, isBroken = false;
 
-const json = async (path) => {
-  const reply = await fetch(path, { cache: "no-cache" });
-  return reply.ok ? reply.json() : [];
-};
+const base = new URL(document.querySelector("meta[name=data-base]").content + "v1/", document.baseURI);
+const list = (path) => index(new URL(path, base));
 
 function say(words) {
   $("status").textContent = words;
@@ -54,6 +53,8 @@ function draw(now) {
   // A date stands only beside its own field. Without one it says so, and while that loads there is none.
   $("date").textContent = pair ? label(moment.time) : moment.state === "gone" ? `No field for ${label(moment.time)}` : "";
   $("kind").textContent = pair ? kind(moment.time) : "";
+  const shown = numbers(chosen, listed?.level, pair && clock.slots[clock.mix < 0.5 ? clock.index : clock.index + 1].field);
+  for (const [id, words] of Object.entries(shown)) if ($(id).textContent !== words) $(id).textContent = words;
   if (reel) {
     reel.move(clock.index);
     if (!isBroken) say(moment.waits ? `Loading… ${reel.progress}` : "");
@@ -66,7 +67,9 @@ function draw(now) {
 }
 function redraw() { if (globe.layer) frame ||= requestAnimationFrame(draw); }
 
+/** Shows a layer, or the same one with another number of days. */
 async function choose(name) {
+  const isNew = name !== chosen;
   chosen = name;
   $("layer").value = name;
   $("name").textContent = LAYERS[name].name;
@@ -76,14 +79,22 @@ async function choose(name) {
   reel = null;
   clock.take([], null);
   $("date").textContent = $("kind").textContent = "";
+  $("newest").textContent = "";
+  $("numbers").hidden = true;
   say("Loading…");
-  const here = slots(await json(`data/${name}/index.json`));
+  const read = isNew || listed?.problem ? await list(`${name}/index.json`) : listed;
   if (chosen !== name || reel) return;
+  listed = read;
+  const here = slots(read.fields ?? [], +$("days").value);
   globe.setLayer(LAYERS[name]);
-  if (here.length) reel = new Reel(here, { core, globe, layer: LAYERS[name].core, folder: `data/${name}/`, onChange: redraw });
+  if (here.length) {
+    reel = new Reel(here, { core, globe, layer: LAYERS[name].core, folder: new URL(`${name}/`, base).href, onChange: redraw });
+    $("newest").textContent = `Newest field: ${label(here.at(-1).time)}`;
+    $("numbers").hidden = false;
+  }
   clock.take(here, reel, when);
   redraw();
-  if (!reel) say("No fields of this layer are here.");
+  if (!reel) say(read.problem ?? "No fields of this layer are here.");
 }
 
 function pause(isPaused) {
@@ -96,6 +107,7 @@ function pause(isPaused) {
 
 async function start() {
   say("Loading…");
+  const reading = list("index.json");
   globe = await Globe.make(canvas);
   if (!globe) return say("This page needs WebGPU, which this browser does not have.");
   globe.device.lost.then(() => {
@@ -106,10 +118,11 @@ async function start() {
     isBroken = true;
     say("The app's core could not be loaded. The README beside this page says how to build it.");
   });
-  const names = (await json("data/index.json")).filter((name) => LAYERS[name]);
-  if (!names.length) return say("There is no sample data yet. The README beside this page says how to copy some.");
+  const { layers, problem } = await reading, names = (layers ?? []).filter((name) => Object.hasOwn(LAYERS, name));
+  if (!names.length) return say(problem ?? "There are no fields yet.");
   $("layer").replaceChildren(...names.map((name) => new Option(LAYERS[name].name, name)));
   $("layer").onchange = () => choose($("layer").value);
+  $("days").onchange = () => choose(chosen);
   $("pause").onclick = () => pause(!clock.paused);
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");

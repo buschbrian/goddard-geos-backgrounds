@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Goddard GEOS Backgrounds</title>
+<!-- Where the data is, beside this page or at a full address. It ends in a slash. -->
+<meta name="data-base" content="data/">
+<title>GEOS Visualization Background</title>
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; }
@@ -14,13 +16,26 @@
   header, footer { position: absolute; inset-inline: 24px; }
   header { top: 20px; right: auto; pointer-events: none; }
   footer { bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: end; }
-  h1 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 600; }
-  p { margin: 0; }
+  h1 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; opacity: 0.75; }
+  h2 { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 600; }
+  a { color: inherit; white-space: nowrap; }
+  p, dl { margin: 0; }
   /* As large as its words ever are, so that the globe keeps its place beside them. */
-  header .clear { width: 300px; min-height: 122px; }
+  header .clear { width: 300px; min-height: 140px; }
+  #numbers { position: absolute; top: 38px; right: 24px; width: 220px; pointer-events: none; }
+  #numbers dt:not(:first-child) { margin-top: 12px; }
+  #numbers dd { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; }
+  #numbers p { margin-top: 12px; }
+  /* Only where there is room beside the globe. They keep their place while hidden, so that the globe keeps its own. */
+  #numbers { display: none; }
+  @media (min-width: 1200px) and (min-height: 600px) {
+    #numbers, #numbers[hidden] { display: block !important; min-height: 192px; }
+    #numbers[hidden] { visibility: hidden; }
+  }
   #date { white-space: pre-wrap; }
   p:empty { display: none; }
-  #controls { display: flex; gap: 8px; }
+  #newest { display: block; min-height: 18px; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; }
   select, button { font: inherit; padding: 6px 10px; }
   button { min-width: 64px; }
 </style>
@@ -29,8 +44,9 @@
 <canvas id="globe" role="img" aria-label="A dark globe with city lights. The layer named on this page is drawn over it in color."></canvas>
 <header>
   <div class="clear">
+  <h1>GEOS Visualization Background</h1>
   <div id="words" hidden>
-    <h1 id="name"></h1>
+    <h2 id="name"></h2>
     <p id="unit"></p>
     <p id="date"></p>
     <p id="kind"></p>
@@ -39,14 +55,29 @@
   <p id="status" role="status" hidden></p>
   </div>
 </header>
+<section id="numbers" class="clear" aria-label="Numbers" hidden>
+  <dl>
+    <dt id="mean-name"></dt><dd id="mean"></dd>
+    <dt id="share-name"></dt><dd id="share"></dd>
+    <dt id="peak-name"></dt><dd id="peak"></dd>
+  </dl>
+  <p>Numbers calculated by this project</p>
+</section>
 <footer>
   <div class="clear">
     <p>A NASA model, not a measurement</p>
     <p>Model: GEOS-FP, NASA Goddard · Lights: NASA Black Marble · Map: Natural Earth</p>
-    <p>This page is not made or endorsed by NASA.</p>
+    <p>Data: NASA Center for Climate Simulation</p>
+    <p id="newest"></p>
+    <p>This page is not made or endorsed by NASA. <a href="https://github.com/buschbrian/geos-visualization-background">Source code</a></p>
   </div>
   <div id="controls" class="clear" hidden>
     <select id="layer" aria-label="Layer"></select>
+    <select id="days" aria-label="Days">
+      <option value="3">3 days</option>
+      <option value="10">10 days</option>
+      <option value="30">30 days</option>
+    </select>
     <button id="pause" type="button">Pause</button>
   </div>
 </footer>

@@ -12,18 +12,12 @@ const ready = Core().then((core) => {
   async function field({ url, layer }) {
     const reply = await fetch(url).catch(() => null), bytes = reply?.ok ? await reply.arrayBuffer().then((b) => new Uint8Array(b), () => null) : null;
     if (!bytes) return null;
-    if (url.endsWith("z")) {
-      if (bytes.length >= FIELD) return null;
-      const packed = core._malloc(bytes.length);
-      put(bytes, packed);
-      const isWhole = core._salt_unpack(packed, bytes.length, a);
-      core._free(packed);
-      if (!isWhole) return null;
-    } else {
-      if (bytes.length !== FIELD) return null;
-      put(bytes, a);
-    }
-    if (!core._salt_field_is_valid(layer, a)) return null;
+    if (bytes.length >= FIELD) return null;
+    const packed = core._malloc(bytes.length);
+    put(bytes, packed);
+    const isWhole = core._salt_unpack(packed, bytes.length, a);
+    core._free(packed);
+    if (!isWhole || !core._salt_field_is_valid(layer, a)) return null;
     const own = core.HEAPU8.slice(a, a + FIELD);
     kept.set(url, own);
     return own.slice();
