@@ -86,37 +86,37 @@ final class TextLine: CATextLayer {
         return lines
     }
 
-    /// The same number of lines, in the least width that holds them, so that no word is left alone, and broken after a full stop or a comma where that fits.
+    /// The same number of lines, in the least width that holds them, so that no word is left alone, and broken after a full stop where that fits.
     private func even(_ text: String, to width: CGFloat) -> [String] {
         var best = broken(text, to: width), at = width - 4
         while best.count > 1, at > width / 3 {
             let next = broken(text, to: at)
             guard next.count == best.count, next.allSatisfy({ CTLineGetTypographicBounds(Self.line($0, face), nil, nil, nil) <= at }) else { break }
             (best, at) = (next, at - 4)
-            if next.dropLast().contains(where: { $0.hasSuffix(".") || $0.hasSuffix(",") }) { break }
+            if next.dropLast().contains(where: { $0.hasSuffix(".") }) { break }
         }
         return best
     }
 
     /// Stacks the lines that have words, the last at the foot and whole pixels apart. Returns the first baseline.
-    @discardableResult static func stack(_ lines: [TextLine], at isLeft: Bool, x: CGFloat, foot: CGFloat) -> CGFloat {
+    @discardableResult static func stack(_ lines: [TextLine], at isLeft: Bool, x: CGFloat, foot: CGFloat, step: CGFloat) -> CGFloat {
         var at = foot, top = foot
         for line in lines.reversed() where !(line.string as? String ?? "").isEmpty {
             line.widest = Layout.side.width
             line.put(x: x, baseline: at, edge: isLeft ? .left : .right)
             top = at + line.rise
-            at = top + (Layout.line * line.contentsScale).rounded() / line.contentsScale
+            at = top + (step * line.contentsScale).rounded() / line.contentsScale
         }
         return top
     }
 
     /// From the last baseline of such a stack to its first.
-    static func height(_ words: [String], scale: CGFloat) -> CGFloat {
+    static func height(_ words: [String], scale: CGFloat, step: CGFloat) -> CGFloat {
         stack(words.map { words in
             let line = TextLine(size: Layout.text, scale: scale, theme: .night)
             line.string = words
             return line
-        }, at: true, x: 0, foot: 0)
+        }, at: true, x: 0, foot: 0, step: step)
     }
 }
 
@@ -264,8 +264,8 @@ final class LabelsLayer: CALayer {
         shownCredit(look, species).reduce(into: []) { all, next in if all.last?.hasSuffix(",") == true { all[all.count - 1] += " " + next } else { all.append(next) } }
     }
     /// For the words that stand on the sources where both are narrow: how high those reach over their foot, with what is between the two blocks.
-    static func overSources(_ look: Style, _ species: Species, scale: CGFloat) -> CGFloat {
-        Layout.noteLine + TextLine.height(stackedCredit(look, species), scale: scale) + Layout.headed + Layout.between
+    static func overSources(_ look: Style, _ species: Species, scale: CGFloat, in layout: Layout) -> CGFloat {
+        Layout.noteLine + TextLine.height(stackedCredit(look, species), scale: scale, step: layout.step) + layout.headed + layout.between
     }
 
     /// The title, colors and tick marks of one layer, or of two on one scale.
@@ -347,7 +347,7 @@ final class LabelsLayer: CALayer {
             guard let block = layout.method, !layout.isStacked else { continue }
             t.put(x: layout.isOnLeft(block) ? block.minX : block.maxX, baseline: block.minY + Layout.lowerLine((hasLegend ? 4 : 3) - lasting.count + i), edge: layout.isOnLeft(block) ? .left : .right)
         }
-        if layout.isStacked, let s = layout.sources { TextLine.stack(honest, at: layout.isOnLeft(s), x: layout.isOnLeft(s) ? s.minX : s.maxX, foot: s.minY + Self.overSources(look, species.first ?? .salt, scale: pixelsPerPoint)) }
+        if layout.isStacked, let s = layout.sources { TextLine.stack(honest, at: layout.isOnLeft(s), x: layout.isOnLeft(s) ? s.minX : s.maxX, foot: s.minY + Self.overSources(look, species.first ?? .salt, scale: pixelsPerPoint, in: layout), step: layout.step) }
         sources.isHidden = !layout.hasFullCredit
         if let s = layout.sources {
             sources.frame = s.snapped(to: pixelsPerPoint)
@@ -357,7 +357,7 @@ final class LabelsLayer: CALayer {
                 line.widest = nil
                 line.put(at: isLeft, of: s.width, baseline: Layout.lowerLine(i))
             }
-            if layout.isStacked { lines[0].put(at: isLeft, of: s.width, baseline: TextLine.stack(Array(lines.dropFirst()), at: isLeft, x: isLeft ? 0 : s.width, foot: Layout.noteLine) + Layout.headed) }
+            if layout.isStacked { lines[0].put(at: isLeft, of: s.width, baseline: TextLine.stack(Array(lines.dropFirst()), at: isLeft, x: isLeft ? 0 : s.width, foot: Layout.noteLine, step: layout.step) + layout.headed) }
         }
         if let side = layout.flanks?.right {
             loading.frame = side.snapped(to: pixelsPerPoint)

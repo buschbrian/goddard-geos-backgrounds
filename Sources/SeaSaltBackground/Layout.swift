@@ -32,8 +32,8 @@ struct Layout {
     static let barWidth: CGFloat = 44, flatBar: CGFloat = 25
 
     /// Beside the globe the words keep to columns as wide as the legend and the numbers, and a longer line takes a second one close under it.
-    /// From the foot of the sources up: a heading over its lines, the room between two blocks, and the most the lower blocks with the events take.
-    static let headed: CGFloat = 20, between: CGFloat = 25, stack: CGFloat = 313
+    /// This is the most that the lower blocks with the events take, from the foot of the sources up, with their lines as close as elsewhere.
+    static let stack: CGFloat = 313
 
     let center: CGPoint
     let radius: CGFloat
@@ -56,6 +56,12 @@ struct Layout {
     /// Whether how it is made and the sources are narrow columns too. What stands beside the globe over them is then a little higher, which needs the
     /// room of Dataset Details on some screens: with the details or a satellite's card there, these lines are long as before.
     private(set) var isStacked = false
+    /// Up to four points more between what those lines say, where the screen has them, so that each wrapped line stands with its own.
+    private var loose: CGFloat = 0
+    /// In the narrow columns: from one text to the next, a heading over its lines, and the room between two blocks.
+    var step: CGFloat { Self.line + loose }
+    var headed: CGFloat { 20 + loose }
+    var between: CGFloat { 25 + loose }
     /// How wide the words under the title may be. Over Dataset Details they are as wide as those.
     let titleWidth: CGFloat
     private let size: CGSize, free: CGRect
@@ -218,13 +224,15 @@ struct Layout {
             let isRight = swapped.contains(.bottom), old = isRight ? beside.right : beside.left
             // Over it stand the title with what is under it, or the date.
             let taken: CGFloat = isRight != swapped.contains(.top) ? 124 : hasFacts ? Self.panelHeight : 86
-            let y = max(old.minY, low.minY + Self.stack)
-            if y + old.height + 12 <= data!.maxY - taken {
-                isStacked = true
+            let room = data!.maxY - taken - 12 - old.height - low.minY - Self.stack
+            if room >= 0, old.minY <= low.minY + Self.stack + room {
+                // There are at most ten such gaps. What is left sets the legend apart from them.
+                (isStacked, loose) = (true, min((room / 10).rounded(.down), 4))
+                let y = max(old.minY, low.minY + Self.stack + 10 * loose + min(room - 10 * loose, 12))
                 let moved = CGRect(origin: CGPoint(x: old.minX, y: y), size: old.size), x = isRight ? low.maxX - Self.side.width : low.minX
                 if isRight { beside.right = moved } else { beside.left = moved }
-                sources = CGRect(x: x, y: low.minY, width: Self.side.width, height: 134)
-                method = CGRect(x: x, y: low.minY + 135, width: Self.side.width, height: 110)
+                sources = CGRect(x: x, y: low.minY, width: Self.side.width, height: 134 + 4 * loose)
+                method = CGRect(x: x, y: low.minY + 135 + 4 * loose, width: Self.side.width, height: 110 + 4 * loose)
             }
             flanks = swapped.contains(.middle) ? (beside.right, beside.left) : beside
         }

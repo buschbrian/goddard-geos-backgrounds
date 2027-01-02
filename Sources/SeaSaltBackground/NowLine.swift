@@ -6,8 +6,6 @@ final class NowLine: CALayer {
     private struct Said: Equatable { let minute: Int, place: CGPoint }
     private let line: TextLine, layout: Layout, theme: Theme
     private var said: Said?
-    /// How much the words about the forecast's run take under the hours.
-    private var ofRun: (words: String, height: CGFloat) = ("", 0)
 
     init(pixelsPerPoint: CGFloat, look: Style, layout: Layout) {
         line = TextLine(size: Layout.text, alpha: 1, scale: pixelsPerPoint, theme: look.theme)
@@ -55,11 +53,7 @@ final class NowLine: CALayer {
         func upper(_ i: Int) -> CGFloat { r.minY + Layout.upperLine(i, ruleAfter: 2) }
         guard showsPanels, layout.shows(.date) else { return (r, upper(1)) }
         // What the values are and the forecast's run have the lines under the hours.
-        if layout.flanks != nil {
-            let words = moment.run?.words ?? ""
-            if words != ofRun.words { ofRun = (words, words.isEmpty ? 0 : Layout.line + TextLine.height([words], scale: line.contentsScale)) }
-            return (r, upper(2) - Layout.line - ofRun.height)
-        }
+        if layout.flanks != nil { return (r, upper(2) - Layout.line * (moment.run == nil ? 1 : 2)) }
         return (l, l.minY + Layout.titleLine + (hasRun || isLoading ? Layout.line : 0) + (hasRun && isLoading ? Layout.line : 0))
     }
 }

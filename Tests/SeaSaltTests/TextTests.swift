@@ -636,6 +636,8 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
 /// Wherever the name or the color scale of a layer stands that nobody has seen with NASA's fields, the words say so, and nowhere else.
 @MainActor @Test func anUncheckedLayerSaysSoWithItsNameAndItsScale() throws {
     #expect(Species.uncheckedName == "Not yet checked against NASA's fields" && Species.uncheckedScale == "Not yet checked: scale is an estimate")
+    // The key to the marks of events may stand over the legend too.
+    let reports = [NaturalEvent(id: "1", name: "A fire", kind: .fire, hectares: 9_000, spans: [], sources: ["GDACS"]), NaturalEvent(id: "2", name: "A storm", kind: .storm, hectares: 0, spans: [], sources: ["JTWC"])]
     try inFolder { folder in
         for show in [Show.clouds, .ozone, .carbonMonoxide, .vapor] {
             let engine = Engine(stores: [try store(show.species[0], in: folder)], show: show), isNew = show != .vapor
@@ -644,7 +646,7 @@ private let asked = [(1470, 956), (1512, 982), (1800, 1169), (1920, 1080), (2560
                 for (hidden, swapped) in [([], []), ([.dataset], []), ([.legend], []), ([.dataset, .legend], []), ([.sources], Set(Row.allCases))] as [(Set<Panel>, Set<Row>)] {
                     for theme in [Theme.night, .day] {
                         let layout = layouts(size, Arrangement(hidden: hidden, swapped: swapped, showsDetails: true))[0].layout
-                        let all = written(engine, layout, size: size, look: Style(theme: theme)), what = "\(show) \(size) without \(hidden), swapped \(swapped)"
+                        let all = screen(engine, layout, size: size, look: Style(theme: theme), drawn: true, events: reports), what = "\(show) \(size) without \(hidden), swapped \(swapped)"
                         func count(_ words: String) -> Int { all.count { $0.text == words } }
                         #expect(count(Species.uncheckedName) == (isNew ? count(show.species[0].name) : 0) && count(show.species[0].name) == (layout.data == nil || hidden.contains(.dataset) ? 0 : 1), "\(what)")
                         #expect(count(Species.uncheckedScale) == (isNew ? count(show.species[0].legend.measure) : 0) && count(show.species[0].legend.measure) == (hidden.contains(.legend) ? 0 : 1), "\(what)")
@@ -944,7 +946,7 @@ private let kinds = [CGSize(width: 1512, height: 982), CGSize(width: 1080, heigh
     }
 }
 
-/// On an upright screen a rule stands between the date and the numbers, and one between them and the chart. Dataset Details has its own on every screen.
+/// On an upright screen a rule stands between the date and the numbers, and one between them and the chart. Dataset Details has its own on every screen, and one under it where the words below are narrower.
 @MainActor @Test func rulesDivideTheUprightColumn() throws {
     try inFolder { folder in
         for show in [Show.salt, .together, .observedRain] {
@@ -962,7 +964,7 @@ private let kinds = [CGSize(width: 1512, height: 982), CGSize(width: 1080, heigh
                         layer.isHidden || layer.opacity == 0 ? [] : (layer.frame.height < 1 && layer.frame.width == Layout.labelWidth && (layer.backgroundColor?.alpha ?? 0) > 0.1 ? [root.convert(layer.bounds, from: layer)] : []) + (layer.sublayers ?? []).flatMap(rules)
                     }
                     let found = rules(panels), all = seen(in: root, drawn: true), what = "\(show) \(size) without \(hidden), details \(showsDetails)"
-                    #expect(found.count == (layout.flanks == nil ? count : showsDetails ? 1 : 0), "\(what): \(found)")
+                    #expect(found.count == (layout.flanks == nil ? count : showsDetails ? 2 : 0), "\(what): \(found)")
                     // The rule over the chart keeps its place without the numbers.
                     let reach: CGFloat = hidden == [.numbers] ? 120 : 24
                     for rule in found {
@@ -1106,7 +1108,10 @@ private let sunNow = "Sunlight: now, 20:30 UTC"
                         for (name, layout) in layouts(size, arrangement) {
                             let all = screen(engine, layout, size: size, drawn: true, events: [report]), what = "\(show) \(name) \(arrangement) \(phase)"
                             #expect(layout.isStacked, "\(what)")
-                            let chart = layout.chart!, rest = all.filter { $0.size != 28 && !($0.baseline < chart.maxY && abs($0.ink.midX - chart.midX) < chart.width / 2) }
+                            // What is said next stands farther away than the next line of the same words.
+                            #expect(arrangement.text == .large || layout.step >= 21, "\(what): \(layout.step)")
+                            // The forecast's run stays on one line under the large date, which is longer.
+                            let chart = layout.chart!, rest = all.filter { $0.size != 28 && !$0.text.hasPrefix("Forecast from") && !($0.baseline < chart.maxY && abs($0.ink.midX - chart.midX) < chart.width / 2) }
                             #expect(rest.count > 15, "\(what)")
                             for t in rest {
                                 // The key to the marks of events is a little longer than a line of text.
