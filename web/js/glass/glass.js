@@ -1,10 +1,7 @@
-import { STEPS, pack, softness, table } from "./lens.js";
+import { STEPS, lookOf, pack, softness, table } from "./lens.js";
 
-const BLUR = 4.5, EDGE_BLUR = 0.5;   // points, in the middle of a pane and at its edge
-const LEVELS = 6;
-/** tint is a linear color and how much of it there is. ceiling is what the picture's linear light comes near under the words and never
- *  reaches: with these, the page's nearly white words keep a contrast of 4.5 over anything. */
-export const DARK = { tint: [0.021, 0.026, 0.036, 0.42], ceiling: 0.29, saturation: 1.15 };
+const BLUR = 6, EDGE_BLUR = 0.5;   // points, in the middle of a pane, where it is rounded to the nearest halved picture, and at its edge
+const LEVELS = 6;   // 0 is the picture, and there is no 1: see glass.wgsl
 
 /** Puts the globe on screen with panes of glass over it. Outside them not one pixel changes.
  *
@@ -13,6 +10,7 @@ export const DARK = { tint: [0.021, 0.026, 0.036, 0.42], ceiling: 0.29, saturati
  *    if (glass.isActive) { draw the globe to glass.target; glass.draw(encoder, view of the canvas); } */
 export class Glass {
   panes = new Float32Array(0);
+  look = lookOf("12 18 32", "255 255 255");
   isPlain = false;   // for reduced transparency and more contrast, where the page's own panes are solid
 
   static async make(device, format, code) {
@@ -21,16 +19,17 @@ export class Glass {
       if (!reply.ok) throw new Error(`glass.wgsl: ${reply.status}`);
       return reply.text();
     });
-    const module = device.createShaderModule({ code }), constants = { LEVELS };
-    const make = (vertex, fragment, target) => device.createRenderPipelineAsync({
-      layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets: [target], constants: fragment === "glass" ? constants : {} },
+    const module = device.createShaderModule({ code });
+    const make = (vertex, fragment, target, constants = {}) => device.createRenderPipelineAsync({
+      layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets: [target], constants },
       primitive: { topology: "triangle-strip" },
     });
     const over = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" };
-    [glass.copy, glass.halve, glass.lens] = await Promise.all([
+    [glass.copy, glass.quarter, glass.halve, glass.lens] = await Promise.all([
       make("whole", "same", { format }),
+      make("around", "halve", { format: "rgba16float" }, { LESS: 4 }),
       make("around", "halve", { format: "rgba16float" }),
-      make("pane", "glass", { format, blend: { color: over, alpha: { srcFactor: "zero", dstFactor: "one" } } }),
+      make("pane", "glass", { format, blend: { color: over, alpha: { srcFactor: "zero", dstFactor: "one" } } }, { LEVELS }),
     ]);
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
     glass.uniforms = buffer(64, GPUBufferUsage.UNIFORM);
@@ -42,8 +41,8 @@ export class Glass {
 
   get isActive() { return !this.isPlain && this.panes.length > 0; }
 
-  set(panes, { width, height, ratio, look = DARK }) {
-    const { device } = this;
+  set(panes, { width, height, ratio }) {
+    const { device, look } = this;
     this.panes = pack(panes, width / ratio, height / ratio);
     if (!this.isActive) return;
     if (this.target?.width !== width || this.target?.height !== height) this.#resize(width, height);
@@ -53,13 +52,12 @@ export class Glass {
       this.groups = null;
     }
     device.queue.writeBuffer(this.boxes, 0, this.panes);
-    const soft = Math.min(softness(BLUR * ratio), LEVELS);
-    this.levels = Math.ceil(soft) || 1;
+    const soft = this.levels = Math.min(Math.max(Math.round(softness(BLUR * ratio)), 2), LEVELS);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array([
-      width, height, this.small.width * 2, this.small.height * 2,
+      width, height, this.small.width * 4, this.small.height * 4,
       ratio, soft, softness(EDGE_BLUR * ratio), 4 * 2 ** this.levels,
       ...look.tint,
-      look.ceiling, look.saturation, 0, 0,
+      look.ceiling, 0, 0, 0,
     ]));
   }
 
@@ -69,8 +67,8 @@ export class Glass {
     this.small?.destroy();
     this.target = device.createTexture({ size: [width, height], format, viewFormats: [`${format}-srgb`], usage: RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST });
     // Its size divides by two all the way down, so that a pixel of the canvas is at the same place in each.
-    const size = [width, height].map((side) => Math.ceil(side / 2 ** LEVELS) * 2 ** (LEVELS - 1));
-    this.small = device.createTexture({ size, format: "rgba16float", mipLevelCount: LEVELS, usage: RENDER_ATTACHMENT | TEXTURE_BINDING });
+    const size = [width, height].map((side) => Math.ceil(side / 2 ** LEVELS) * 2 ** (LEVELS - 2));
+    this.small = device.createTexture({ size, format: "rgba16float", mipLevelCount: LEVELS - 1, usage: RENDER_ATTACHMENT | TEXTURE_BINDING });
     this.groups = null;
   }
 
@@ -78,10 +76,10 @@ export class Glass {
     const { device, target, small, sampler } = this;
     const group = (pipeline, resources) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: Object.entries(resources).map(([binding, resource]) => ({ binding: +binding, resource })) });
     const common = { 0: { buffer: this.uniforms }, 1: { buffer: this.boxes } }, lit = target.createView({ format: `${target.format}-srgb` });
-    this.views = Array.from({ length: LEVELS }, (_, baseMipLevel) => small.createView({ baseMipLevel, mipLevelCount: 1 }));
+    this.views = Array.from({ length: LEVELS - 1 }, (_, baseMipLevel) => small.createView({ baseMipLevel, mipLevelCount: 1 }));
     this.groups = {
       copy: group(this.copy, { 2: target.createView() }),
-      halve: this.views.map((_, i) => group(this.halve, { ...common, 2: i ? this.views[i - 1] : lit, 4: sampler })),
+      halve: this.views.map((_, i) => group(i ? this.halve : this.quarter, { ...common, 2: i ? this.views[i - 1] : lit, 4: sampler })),
       lens: group(this.lens, { ...common, 2: lit, 3: small.createView(), 4: sampler, 5: { buffer: this.shape } }),
     };
   }
@@ -99,7 +97,7 @@ export class Glass {
       }
       pass.end();
     };
-    for (let i = 0; i < levels; ++i) run(this.views[i], [[this.halve, groups.halve[i], count]]);
+    for (let i = 0; i < levels - 1; ++i) run(this.views[i], [[i ? this.halve : this.quarter, groups.halve[i], count]]);
     run(view, [[this.copy, groups.copy, 1], [this.lens, groups.lens, count]], timestampWrites);
   }
 }

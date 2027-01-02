@@ -42,3 +42,22 @@ export function pack(panes, width, height) {
 
 /** Which of the halved pictures, 0 for the picture itself, is as soft as a blur of so many pixels. */
 export const softness = (pixels) => Math.max(Math.log2(pixels / Math.sqrt(0.75)), 0);
+
+export const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+/** How the glass is colored, from the page's own colors for it, --tint and --light in css/page.css: "red green blue" up to 255, where light is
+ *  the words'. tint comes in linear light, with how much of it there is. ceiling is what the picture's light comes near under the words and
+ *  never reaches. With these the words keep a contrast of 4.5 over any picture. On a light pane, whose words are dark, much tint does it. */
+export function lookOf(tint, light) {
+  const [ground, words] = [tint, light].map((text) => text.trim().split(/[\s,]+/).slice(0, 3).map((c) => linear(c / 255)));
+  return luma(ground) > luma(words) ? { tint: [...ground, 0.64], ceiling: 1e4 } : { tint: [...ground, 0.25], ceiling: 0.125 };
+}
+
+/** For clip-path: all of an element but what lies under these panes. Nothing if none of them touches it. Everything is in points of the page. */
+export function hole(box, panes) {
+  const under = panes.filter((p) => p.x < box.x + box.width && p.y < box.y + box.height && p.x + p.width > box.x && p.y + p.height > box.y);
+  if (!under.length) return "";
+  const cut = ({ x, y, width: w, height: h, radius: r }) =>
+    `M${x - box.x + r} ${y - box.y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
+  return `path(evenodd, "M-9999 -9999H9999V9999H-9999Z${under.map(cut).join("")}")`;
+}

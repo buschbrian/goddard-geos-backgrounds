@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { DARK } from "./glass.js";
-import { STEPS, pack, shift, softness, table } from "./lens.js";
+import { STEPS, hole, lookOf, luma, pack, shift, softness, table } from "./lens.js";
 
 test("the glass bends most at the edge and not at all in the middle", () => {
   let last = Infinity;
@@ -37,18 +36,31 @@ test("only panes that can be seen are drawn, with corners and a rim that fit", (
   assert.equal(pack([], 1440, 900).length, 0);
 });
 
+test("the words under the menu are cut out, and no others", () => {
+  const box = { x: 100, y: 700, width: 400, height: 40 }, pane = { x: 50, y: 400, width: 300, height: 320, radius: 14 };
+  assert.equal(hole(box, []), "");
+  assert.equal(hole(box, [{ ...pane, height: 300 }]), "", "touching is not covering");
+  const path = hole(box, [pane]);
+  assert.ok(path.startsWith("path(evenodd,") && path.includes("M-36 -300h272a14 14 0 0 1 14 14v292a"), path);
+});
+
 test("a blur is as wide on every screen", () => {
   assert.ok(Math.abs(softness(9) - softness(4.5) - 1) < 1e-12);
   assert.equal(softness(0.1), 0);
 });
 
-test("the page's words, rgb(240 246 255 / 0.94), keep a contrast of 4.5 over the brightest picture", () => {
-  const { tint, ceiling } = DARK, luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-  const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), encode = (c) => 1.055 * c ** (1 / 2.4) - 0.055;
-  const held = 1 / (1 + 1 / ceiling), ground = held * (1 - tint[3]) + luma(tint) * tint[3];
-  const words = luma([240, 246, 255].map((c) => linear((c / 255) * 0.94 + encode(ground) * 0.06)));
-  const contrast = (words + 0.05) / (ground + 0.05);
-  assert.ok(contrast >= 4.5 && contrast < 5.5, String(contrast));
+const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), encode = (c) => 1.055 * c ** (1 / 2.4) - 0.055;
+const page = readFileSync(new URL("../../css/page.css", import.meta.url), "utf8"), value = (name) => page.match(new RegExp(`${name}: ([^;]+);`))[1];
+test("the faintest words of the menu, at 0.78, keep a contrast of 4.5 over the brightest and the darkest picture", () => {
+  for (const [tint, light] of [[value("--tint"), value("--light")], ["251 247 237", "18 33 69"]]) {
+    const look = lookOf(tint, light), ink = light.split(" ").map((c) => c / 255);
+    for (const picture of [0, 1]) {
+      const ground = (picture / Math.hypot(1, picture / look.ceiling)) * (1 - look.tint[3]) + luma(look.tint) * look.tint[3];
+      const words = luma(ink.map((c) => linear(c * 0.78 + encode(ground) * 0.22)));
+      const contrast = (Math.max(words, ground) + 0.05) / (Math.min(words, ground) + 0.05);
+      assert.ok(contrast >= 4.5, `${contrast} with ${tint} over ${picture}`);
+    }
+  }
 });
 
 test("the shader's table is as long as this one", () => {
