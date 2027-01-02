@@ -1,1 +1,124 @@
-/* Legend, numbers, chart, method and sources. */
+/* Legend, numbers, chart, method and sources. On a wide screen js/panels/index.js gives each panel its place, and on a phone they stand in the page's own order. */
+.away { display: none !important; }
+.under { visibility: hidden !important; }
+.waiting { visibility: hidden; }
+.panel { --pane: -10px -12px; }
+#motion { display: none; }
+#name { color: var(--accent, inherit); }
+
+/* Closer, the Earth is behind the words, and each panel stands on a pane of the page's glass. It is behind them and takes no room, so nothing moves. */
+.pane { display: none; }
+.pane.glass { position: absolute; inset: var(--pane); z-index: -1; }
+.close :is(.panel:not(.bare), .legend) > .pane { display: block; }
+.close :is(#head, [data-slot]).panel.panel.panel:not(:empty) { background: none; box-shadow: none; }
+
+/* The legend: a bar that is easy to read a color from, flush with its words. */
+.legend { position: relative; }
+.legend b { font-weight: inherit; }
+[data-slot] .legend.right { text-align: right; }
+.legend .unit, .legend .note { color: var(--words); }
+.legend .note { font-size: 12px; }
+.scale { display: block; position: relative; height: 150px; margin: 8px 0; font-style: normal; font-size: 12px; line-height: 14px; }
+.scale .bar { position: absolute; left: 0; top: 0; width: 44px; height: 100%; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--rule); }
+.scale b { position: absolute; left: 52px; transform: translateY(-50%); white-space: nowrap; }
+.right .scale .bar { left: auto; right: 0; }
+.right .scale b { left: auto; right: 52px; }
+.legend.flat .scale { height: 46px; margin: 6px 0 0; }
+.flat .scale .bar { left: 0; right: 0; width: auto; height: 28px; }
+.flat .scale b, .right .flat .scale b { right: auto; top: 32px; transform: translateX(-50%); }
+.flat .scale b.left { transform: none; }
+.flat .scale b.right { transform: translateX(-100%); }
+
+/* Labels over values, the values large. */
+.numbers dt { color: var(--words); }
+.numbers dt:not(:first-child) { margin-top: 12px !important; }
+.numbers dd { color: var(--accent); font-size: 40px !important; line-height: 44px !important; font-weight: 300 !important; letter-spacing: -0.01em; }
+.numbers dd:last-child { font-size: 26px !important; line-height: 30px !important; }
+.details { display: grid; grid-template-columns: max-content 1fr; column-gap: 16px; font-size: 12px; text-align: left; }
+.details dt { color: var(--dim); }
+.details dd { white-space: pre-wrap; }
+.panel h3 { margin: 0 0 2px; font-size: 11px; line-height: 18px; font-weight: 600; }
+
+/* 30 days, and the time along them. */
+.over { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; font-size: 12px; }
+.over b { font-size: 11px; font-weight: 600; }
+.plot { position: relative; height: 72px; margin-top: 6px; cursor: pointer; pointer-events: auto; touch-action: none; }
+.plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.plot path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.plot path:first-of-type { opacity: 0.5; }
+.plot .band { fill: rgb(var(--ink) / 0.12); }
+.dot { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 2px var(--page); }
+.thirty.home .plot path { stroke: var(--home); }
+.thirty.home .dot { background: var(--home); }
+.chart:not(.away) + .timeline { margin-top: 12px; }
+.slide { position: relative; height: 16px; cursor: pointer; pointer-events: auto; touch-action: none; outline: none; }
+/* More to take hold of than there is to see. */
+.slide::before { content: ""; position: absolute; inset: -6px -8px; border-radius: 8px; }
+.slide:focus-visible .knob { outline: 2px solid rgb(var(--ink) / 0.95); outline-offset: 3px; }
+.slide i { position: absolute; top: 7px; height: 2px; border-radius: 1px; }
+.slide .track { left: 0; right: 0; background: var(--rule); }
+.slide .playing { top: 6px; height: 4px; border-radius: 2px; background: rgb(var(--ink) / 0.36); }
+.slide .fill { top: 6px; height: 4px; border-radius: 2px; background: var(--accent); }
+.slide .knob { top: 2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 2px var(--page); }
+.ends { display: flex; justify-content: space-between; font-size: 12px; }
+
+/* In the menu. */
+.in-menu { padding-top: 0; }
+.in-menu h3 { display: none; }
+.in-menu .numbers dt { font-size: 12px; }
+.in-menu .numbers dd { font-size: 28px !important; line-height: 34px !important; }
+.in-menu .credits p + p, .in-menu .method p + p { margin-top: 4px; }
+.about .row { margin: 0 -6px; width: calc(100% + 12px); padding-left: 6px; }
+.about p + .row { margin-top: 8px; }
+.about .name { font-weight: 600; }
+.about .row::after { content: ""; flex: none; width: 6px; height: 6px; margin: 0 5px 0 12px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); opacity: 0.65; }
+.about .row[aria-expanded=true]::after { transform: translateY(-2px) rotate(135deg); }
+.about .words { padding: 2px 0 10px; }
+.about a { white-space: normal; overflow-wrap: anywhere; }
+
+@media (min-width: 600px) {
+  .panel.panel { display: block; position: fixed; zoom: var(--text, 1); max-width: none; min-height: 0; text-align: left; transition: opacity 0.4s, visibility 0.4s; }
+  .panel.right { text-align: right; }
+  #head.panel { left: 24px; top: 20px; width: max-content; max-width: 304px; }
+  #name { margin: 0; font-size: 28px; line-height: 34px; font-weight: 400; }
+  #unit, #date, .honest { display: none; }
+  .without-dataset .honest { display: block; }
+  #status { position: absolute; top: 100%; width: max-content; max-width: 300px; }
+  .close #status { position: static; }
+  .panel .details { width: 304px; margin-top: 12px; }
+  .without-dataset .panel .details { margin-top: 0; }
+  .panel[data-slot=date], .panel[data-slot=numbers], .panel[data-slot=method] { width: 224px; }
+  .panel[data-slot=legend] { width: max-content; max-width: 240px; }
+  .day { font-size: 28px; line-height: 34px; white-space: nowrap; }
+  .day.none { font-size: 13px; line-height: 18px; }
+  .hours { font-weight: 600; }
+  #kind { color: var(--dim); }
+  .panel[data-slot=legend]:has(.flat), .panel[data-slot=chart] { width: 304px; max-width: none; }
+  .panel[data-slot=sources] { width: max-content; max-width: 304px; }
+  .panel[data-slot=sources].short { max-width: 496px; font-size: 12px; line-height: 17px; }
+  .panel p + p { margin-top: 0; }
+  .lasting span { display: block; }
+  .short .lasting span { display: inline; }
+  .short .lasting span:not([hidden]) + span:not([hidden])::before { content: " · "; }
+  .short .credits, .short #newest, [data-slot=sources]:not(.short) .brief { display: none; }
+  .empty :is([data-slot=numbers], [data-slot=chart]) { display: none !important; }
+  .tour .panel:not([data-slot=legend]) { opacity: 0; visibility: hidden !important; }
+  .measuring .panel.away, .measuring .panel .away { display: block !important; }
+  .measuring .panel .details:not(.gone).details { display: grid !important; }
+  .measuring .panel .gone.gone.gone, .measuring #status { display: none !important; }
+}
+@media (max-width: 599.98px) {
+  .waiting { visibility: hidden; }
+.panel { --pane: -5px -8px; }
+  #head, #foot { zoom: var(--text, 1); }
+  [data-slot=date] > .pane { display: none !important; }
+  .on-wide, .lasting, .credits:not(.in-menu *), .brief { display: none; }
+  .panel:is(#head, [data-slot=legend], [data-slot=sources]) { position: relative; z-index: 0; }
+  [data-slot=legend] .unit { display: none; }
+  .legend.flat .scale { margin-top: 0; }
+  /* On tour: at the right edge, over the globe. */
+  .panel[data-slot=legend]:has(.edge) { position: static; }
+  .legend.edge { position: fixed; z-index: 0; right: 16px; top: calc(50% - 100px); max-width: 150px; }
+}
+@media (max-width: 599.98px) and (max-height: 699.98px) { .legend.flat .note { display: none; } }
+@media (prefers-reduced-motion: reduce) { .panel.panel { transition: none; } }

@@ -132,7 +132,9 @@ export class Menu {
     this.#keys = "";
     this.refresh();
     this.body.scrollTop = 0;
-    (this.#rows.get(from) ?? this.body.querySelector(".row.on[role=radio]") ?? this.body.querySelector(".row, input") ?? (group ? this.back : this.shut)).focus();
+    // A group that begins with something to read opens there, not at a choice farther down.
+    const reads = this.body.querySelector(":scope > h3:first-child + .view") && this.back;
+    (this.#rows.get(from) ?? reads ?? this.body.querySelector(".row.on[role=radio]") ?? this.body.querySelector(".row, input") ?? (group ? this.back : this.shut)).focus();
   }
   #leaveGroup() { this.#show(null, `group ${this.#group}`); }
   #focusable() { return [...this.body.querySelectorAll("button, a[href], input, select, textarea, [tabindex='0']")].filter((one) => one.checkVisibility()); }
