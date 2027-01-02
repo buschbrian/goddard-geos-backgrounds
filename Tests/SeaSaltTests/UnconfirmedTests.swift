@@ -13,9 +13,9 @@ private let whole = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0,
 
 @Test func theSwitchIsOffUnlessSet() throws {
     try withSettings { settings in
-        #expect(Unconfirmed(in: settings) == .off && Choice(in: settings).unconfirmed == .off)
+        #expect(Unconfirmed(in: settings) == .off && Choice(in: settings).offer.unconfirmed == .off)
         settings.offerEverything()
-        #expect(Unconfirmed(in: settings) == .on && Choice(in: settings).unconfirmed == .on)
+        #expect(Unconfirmed(in: settings) == .on && Choice(in: settings).offer.unconfirmed == .on)
     }
     #expect(Species.allCases.filter { !Unconfirmed.off.offers($0) } == [.observedRain])
     #expect(Show.allCases.filter { !Unconfirmed.off.offers($0) } == [.observedRain])
@@ -28,7 +28,7 @@ private let whole = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0,
 
 /// Every layer is on disk and every switch of a person is on, as an earlier build may have left them.
 @MainActor @Test(arguments: [Unconfirmed.off, .on]) func theMenuHasOnlyWhatIsOffered(unconfirmed: Unconfirmed) throws {
-    let isOn = unconfirmed == .on, subjects = isOn ? Subject.allCases : [.aerosols, .weather, .events, .everything]
+    let isOn = unconfirmed == .on, subjects = isOn ? Subject.allCases : [.aerosols, .weather, .gases, .events, .everything]
     try withLayers(whole) { stores in
         let engine = Engine(stores: stores, choice: Choice(.salt, unconfirmed: unconfirmed))
         var removals: Set<String> = []
@@ -69,7 +69,7 @@ private let whole = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0,
         #expect(subjects == Set(Subject.allCases.filter { isOn || $0 != .satellites }))
         #expect(layers == Set(Show.allCases.filter { $0 != .turns && (isOn || $0 != .observedRain) }))
 
-        for (subject, all) in [(Subject.weather, [Species.vapor, .rain, .observedRain]), (.everything, Species.allCases)] {
+        for (subject, all) in [(Subject.weather, [Species.vapor, .rain, .observedRain, .clouds]), (.everything, Species.allCases)] {
             let offered = all.filter { isOn || $0 != .observedRain }, engine = Engine(stores: stores, choice: Choice(.turns, in: subject, unconfirmed: unconfirmed))
             #expect(engine.choice.species == offered)
             _ = engine.advance(to: 0)
@@ -101,7 +101,7 @@ private let whole = Dictionary(uniqueKeysWithValues: Species.allCases.map { ($0,
         #expect(choice.last[.satellites] == nil && !choice.last.values.contains(.observedRain) && !choice.species.contains(.observedRain), "\(saved)")
         #expect(chosen == [.satellites] && !choice.draws(.satellites, chosen: chosen), "the switch of an earlier build is not followed")
         try withLayers([.salt: 240]) { stores in
-            let engine = Engine(stores: stores.filter { choice.unconfirmed.offers($0.species) }, choice: choice)
+            let engine = Engine(stores: stores.filter { choice.offer.includes($0.species) }, choice: choice)
             #expect(!every(MenuContents(engine: engine, overlays: chosen).items()).isEmpty)
             for subject in Subject.allCases { #expect(engine.choice(in: subject).subject != .satellites && engine.choice(in: subject).show != .observedRain) }
         }
@@ -148,7 +148,7 @@ private actor Asked {
         #expect(!words.localizedCaseInsensitiveContains(name), "\(name)")
     }
     for species in Species.allCases where species != .observedRain { #expect(words.contains(species.collection)) }
-    for fact in ["Aerosols, Weather, Events or All Layers", "not measurements", "mm/h for rain and snow", "any layer but water vapor after", "EONET", "Joshua Stevens", "1.6 GB for sulfate and nitrate and 2.4 GB for carbon."] { #expect(words.contains(fact), "\(fact)") }
+    for fact in ["Aerosols, Weather, Gases, Events or All Layers", "not measurements", "mm/h for rain and snow", "any layer but water vapor, clouds, ozone and carbon monoxide after", "EONET", "Joshua Stevens", "1.6 GB for sulfate and nitrate and 2.4 GB for carbon."] { #expect(words.contains(fact), "\(fact)") }
     #expect(!words.contains("  ") && !words.contains("**") && !words.contains("]("))
     text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, _ in
         guard let host = (value as? URL)?.host() else { return }

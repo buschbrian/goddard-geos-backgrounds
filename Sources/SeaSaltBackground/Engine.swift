@@ -90,7 +90,7 @@ final class Engine {
     /// What is chosen in the subject. One that the subject does not have brings its own subject.
     var show: Show {
         get { choice.show }
-        set { choice = Choice(newValue, in: choice.subject, last: choice.last, unconfirmed: choice.unconfirmed) }
+        set { choice = Choice(newValue, in: choice.subject, last: choice.last, offer: choice.offer) }
     }
     var choice: Choice {
         didSet {
@@ -106,8 +106,8 @@ final class Engine {
     }
     /// The choice with another subject, as it was left. The first time, that is its first layer already here, so that it starts no download if it can.
     func choice(in subject: Subject) -> Choice {
-        let shows = subject.shows.filter(choice.unconfirmed.offers), here = shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
-        return Choice(choice.last[subject] ?? here ?? shows[0], in: subject, last: choice.last, unconfirmed: choice.unconfirmed)
+        let shows = subject.shows.filter(choice.offer.includes), here = shows.first { $0 != .turns && $0.species.allSatisfy { tracks[$0]?.isReady ?? false } }
+        return Choice(choice.last[subject] ?? here ?? shows[0], in: subject, last: choice.last, offer: choice.offer)
     }
     /// Chosen from the menu. What is on screen fades out first.
     private var wanted: [Species]?
@@ -151,7 +151,7 @@ final class Engine {
 
     /// For a still and for tests, which may ask for any layer.
     convenience init(stores: [FieldStore], show: Show = .salt, includesForecast: Bool = false) {
-        self.init(stores: stores, choice: Choice(show, unconfirmed: .on), includesForecast: includesForecast)
+        self.init(stores: stores, choice: Choice(show, offer: Offer(unconfirmed: .on, unchecked: .on)), includesForecast: includesForecast)
     }
 
     init(stores: [FieldStore], choice: Choice, includesForecast: Bool = false) {
@@ -282,7 +282,7 @@ final class Engine {
 
     subscript(species: Species) -> Track { tracks[species]! }
     /// Layers not chosen now, in the order of the menu.
-    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil && choice.unconfirmed.offers($0) } }
+    var others: [Species] { Species.allCases.filter { !choice.species.contains($0) && tracks[$0] != nil && choice.offer.includes($0) } }
 
     func offer(_ next: FieldWindow, for species: Species) {
         let before = window, position = phase * span, wasFilling = isFilling
@@ -373,7 +373,7 @@ final class Engine {
     }
 
     /// The date in words, made once for each field because it is asked for at every frame.
-    private var dated: (step: ModelStep, label: String)?
+    private var dated: (step: ModelStep, hours: Int, label: String)?
 
     /// Sets the movement across a new pair, once. Arriving halfway through would make the salt jump.
     /// While nothing is visible yet, it is worked out in the background and the fade waits for it: false until then.
@@ -477,7 +477,8 @@ final class Engine {
         let edge = min(phase, 1 - phase) * span / 0.01
         let loopFade = min(max(edge, 0), 1)
         let field = isWaiting ? nil : window?.shown(at: phase)
-        if field?.step != dated?.step || field?.step.offset != dated?.step.offset { dated = field.map { ($0.step, $0.step.label) } }
+        let hours = species.hours
+        if field?.step != dated?.step || field?.step.offset != dated?.step.offset || hours != dated?.hours { dated = field.map { ($0.step, hours, $0.step.label(hours: hours)) } }
         if !isWaiting { lit = window?.date(at: phase) }
         let time = daylight.time(shown: lit, now: self.now(), secondsPerDay: secondsPerDay, reducesMotion: cutsFlights)
         return Moment(species: species, phase: phase, window: window, label: dated?.label,

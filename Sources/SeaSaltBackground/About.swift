@@ -6,16 +6,17 @@ enum About {
     private static func number(_ value: Float) -> String { String(format: "%g", value) }
 
     /// Headings and their paragraphs. **Bold** and [links](https://nasa.gov) are Markdown.
-    static func sections(_ unconfirmed: Unconfirmed) -> [(heading: String, paragraphs: [String])] {
-        let isOn = unconfirmed == .on
+    static func sections(_ offer: Offer) -> [(heading: String, paragraphs: [String])] {
+        let isOn = offer.unconfirmed == .on, hasUnchecked = offer.unchecked == .on
         func only(_ words: String) -> String { isOn ? words : "" }
+        func unchecked(_ words: String) -> String { hasUnchecked ? words : "" }
         let all = [
             ("What you see", [
                 "Output of NASA's GEOS Forward Processing system (GEOS-FP), a model of the atmosphere that takes in observations. It is model output, not measurements.\(only(" One layer, \(Species.observedRain.name.lowercased()), is not from the model. It is an estimate made from satellite observations."))",
                 "This is an independent app. It is not made, sponsored or endorsed by NASA or its Goddard Space Flight Center.",
             ]),
             ("The layers", [
-                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather, Events\(only(", Satellites")) or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
+                "Subject in the menu groups the layers, and the menu lists those of the one you choose: Aerosols, Weather\(unchecked(", Gases")), Events\(only(", Satellites")) or All Layers. Each opens on the layer you last chose there. Take Turns goes through the layers of the subject, one for each loop.",
                 "**Sea salt and dust.** Optical depth at 550 nm, a measure of how much the particles dim sunlight on its way through the air. It has no unit. SSEXTTAU and DUEXTTAU in tavg3_2d_aer_Nx, three-hour averages.",
                 "**Water vapor.** Total water vapor in the air column, in kg/m². TQV in inst3_2d_asm_Nx, instants three hours apart.",
                 "**Carbon.** Organic, black and brown carbon optical depth, added together. It comes from fire smoke, plants and pollution, so it is not all smoke. OCEXTTAU plus BCEXTTAU plus BREXTTAU in tavg3_2d_aer_Nx.",
@@ -23,6 +24,10 @@ enum About {
                 "**All aerosols.** Optical depth of every kind of particle in total. TOTEXTTAU in tavg3_2d_aer_Nx.",
                 "**Rain and snow.** Total precipitation as millimeters of water per hour. PRECTOT in tavg3_2d_smp_Nx, three-hour averages.",
                 only("**Satellite rain and snow.** NASA's IMERG estimate from the GPM satellites, for the same three hours as the layer above, so the two can be compared. It is not model output, and it is not a direct measurement. IMERG merges microwave and infrared observations from many satellites and uses rain gauges for calibration. Between satellite passes it moves the rain along, with motion from GEOS-FP, so the two layers are not fully independent. This is the Early Run, GPM_3IMERGHHE, the first version out. The app reads the values from the colors of the pictures in NASA's Global Imagery Browse Services (GIBS), to within 3% up to 53 mm/h, where the colors end, and averages six half-hours. IMERG's grid is 0.1°, and each cell of the model's grid gets the mean of what it covers. The pictures are clear below 0.1 mm/h, and clear counts as none. So a mean under 0.1 mm/h includes half-hours or pixels that were clear: no rain, rain under 0.1 mm/h or, beyond 60° from the equator, perhaps no estimate. It is a minimum. The last color means at least 53 mm/h and counts as that, so the strongest rain can be too low. The app takes the time of a picture as the start of its half-hour. NASA's list of times and its catalog fit that, but no NASA page says so."),
+                unchecked("**Not yet checked: clouds, ozone and carbon monoxide.** These three layers have not yet been checked against NASA's fields, and their color scales are estimates. They are switched on by hand until that is done."),
+                unchecked("**Clouds.** The share of the sky covered by cloud at any height in the model, from 0 to 100 percent. CLDTOT in tavg1_2d_rad_Nx, a fraction that the app multiplies by 100. NASA averages it over each hour. The app shows one hour in every three, the middle one of the three hours that the other averages cover, such as 13:00–14:00 UTC, and the other two are not shown. These are the model's own clouds, not satellite pictures."),
+                unchecked("**Ozone.** All the ozone in the column of air, from the ground to the top of the atmosphere, in Dobson units. One Dobson unit is as much ozone as would make a layer a hundredth of a millimeter thick if all of it were brought to the ground at 0 °C. Most of it is high in the stratosphere, so this is not the ozone people breathe. TO3 in inst3_2d_asm_Nx, instants three hours apart. NASA's model takes in satellite observations of ozone from OMPS and MLS."),
+                unchecked("**Carbon monoxide.** The weight of this gas in the column of air above each square meter, in grams. COCL in tavg3_2d_chm_Nx, three-hour averages in kg/m², which the app multiplies by 1,000. It comes from fires and from burning fuel, and some forms in the air from other gases. It is the whole column, not what is at the ground, and not air quality advice. NASA's list of what GEOS-FP takes in names no carbon monoxide, but no NASA page was found that says it is left uncorrected."),
             ]),
             ("How it is made", [
                 "NASA's model works out the weather with hybrid 4D-EnVar data assimilation, which fits it to observations such as radiosondes (weather balloons) and satellite radiances. The particles come from its aerosol part, GOCART-2G. The model's grid is about 12.5 km. Its output here is on a grid of 0.3125° by 0.25° (1152 by 721 points).",
@@ -30,16 +35,16 @@ enum About {
                 "Dataset Details, under Panels and Sizes in the menu, shows these names and codes beside the globe.",
             ]),
             ("Color", [
-                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². \(isOn ? "Both layers of rain and snow use one" : "Rain and snow uses a") logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h\(only(", so the same amount has the same color in both")). The others use square-root scales.",
-                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor and \(number(Species.rain.top)) mm/h for \(only("both layers of "))rain and snow. Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
+                "Each layer has its own fixed color scale, so equal brightness does not mean equal amounts. Water vapor uses a linear scale that is clear below \(number(Species.vapor.bottom)) kg/m². \(isOn ? "Both layers of rain and snow use one" : "Rain and snow uses a") logarithmic scale that is clear below \(number(Species.rain.bottom)) mm/h\(only(", so the same amount has the same color in both")).\(unchecked(" Clouds use a linear scale from 0 to \(number(Species.clouds.top)) percent. Ozone and carbon monoxide are everywhere, so their linear scales are clear below \(number(Species.ozone.bottom)) Dobson units and \(number(Species.carbonMonoxide.bottom)) g/m². These three scales are estimates, not yet checked against NASA's fields.")) The others use square-root scales.",
+                "The scales end at \(number(Species.salt.top)) for salt, \(number(Species.dust.top)) for dust, \(number(Species.carbon.top)) for carbon, \(number(Species.sulfateNitrate.top)) for sulfate and nitrate, \(number(Species.allAerosols.top)) for all aerosols, \(number(Species.vapor.top)) kg/m² for vapor\(hasUnchecked ? "," : " and") \(number(Species.rain.top)) mm/h for \(only("both layers of "))rain and snow\(unchecked(", \(number(Species.ozone.top)) Dobson units for ozone and \(number(Species.carbonMonoxide.top)) g/m² for carbon monoxide")). Above that the color only gets slightly lighter, or darker in the Day theme, where darker means more.",
                 "Shown together, salt and dust share one cube-root scale. Equal distance along the two scales means equal amounts, and overlapping color is an average of the two that leans toward the one with more. On the shared scale the color stops changing at \(number(Species.sharedTop)).",
                 "Theme, Colors, Globe and View in the menu change only how the data is drawn, never the data or its scale.",
             ]),
             ("The numbers", [
-                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude: the global mean, the share of the globe above a level (0.1, \(number(Species.vapor.shareLevel)) kg/m² for water vapor or \(number(Species.rain.shareLevel)) mm/h for \(only("both layers of "))rain and snow), and the maximum with its place. They describe the nearest NASA field, not the picture drawn between two fields.\(only(" For satellite rain and snow they cover only 60° north to 60° south, because IMERG has less to go on nearer the poles.")) Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a short credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
+                "This app computes the numbers and the chart from those fields, weighted by the cosine of latitude: the global mean, the share of the globe above a level (0.1, \(number(Species.vapor.shareLevel)) kg/m² for water vapor\(hasUnchecked ? "," : " or") \(number(Species.rain.shareLevel)) mm/h for \(only("both layers of "))rain and snow\(unchecked(", \(number(Species.clouds.shareLevel))% for clouds, \(number(Species.ozone.shareLevel)) Dobson units for ozone or \(number(Species.carbonMonoxide.shareLevel)) g/m² for carbon monoxide"))), and the maximum with its place.\(unchecked(" Clouds have no place for theirs, because many places are fully covered at once.")) They describe the nearest NASA field, not the picture drawn between two fields.\(only(" For satellite rain and snow they cover only 60° north to 60° south, because IMERG has less to go on nearer the poles.")) Where the corners beside the globe are too small, the data panels are left out. Panels and Sizes in the menu turns each one on or off, swaps the left and right sides, and sets the size of the words and the globe. With Sources or all the panels off, a short credit stays. Without room beside the globe, as on an upright screen, the legend and the numbers are in the corners, and only the top and bottom rows swap.",
             ]),
             ("Time and speed", [
-                "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. Water vapor is a value at one moment, so it has one time.",
+                "The loop covers the newest \(FieldWindow.days) days, \(FieldWindow.count) fields three hours apart, in UTC. Most layers are averages over three hours, so the time shown is the period, such as 21:00–24:00 UTC. \(hasUnchecked ? "Clouds are averages over one hour, so their period is that hour. Water vapor and ozone are values at one moment, so they have one time" : "Water vapor is a value at one moment, so it has one time").",
                 "At the Normal speed a day takes 8 seconds and the \(FieldWindow.days) days about 4 minutes. Fast is 2 seconds a day and Slow is 40.",
                 "The globe turns once in \(FieldWindow.days) days so that every side is seen. That is a camera move, not the Earth's rotation.",
                 "Day and night at the time shown goes round the Earth once in each day of the loop. It is not drawn at the Fast speed, where a day is too short to follow, paused or not, or with Reduce Motion on.",
@@ -50,7 +55,7 @@ enum About {
                 "Each layer fades out where a field is missing and at the end of each loop.",
             ]),
             ("Forecast", [
-                "5-Day Forecast in the menu adds 5 days of any layer but water vapor\(only(" and satellite rain and snow")) after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only, and does not recommend using them for anything else.",
+                "5-Day Forecast in the menu adds 5 days of any layer but \(hasUnchecked ? "water vapor, clouds, ozone\(isOn ? "," : " and") carbon monoxide" : "water vapor")\(only(" and satellite rain and snow")) after the newest assimilated field, all from one GEOS-FP forecast run. NASA says these forecasts are experimental and produced for research purposes only, and does not recommend using them for anything else.",
                 "The word Forecast, the dashed part of the timeline and a hollow marker show when they are on screen. The \(FieldWindow.days)-day numbers leave them out.",
             ]),
             ("Events", [
@@ -78,7 +83,7 @@ enum About {
             ]),
             ("Over your home city", [
                 "With a home city set, its name carries the model's value for the field nearest the time shown, and the \(FieldWindow.days)-day chart can draw that value instead of the global mean.\(only(" For satellite rain and snow it is IMERG's estimate instead. Where every picture was clear, or all but a little, it says under 0.1 mm/h, and farther than 60° from the equator it is a dash, because there the pictures do not tell no rain from no estimate.")) It is the value for a cell about 17 miles across at Utah's latitude, wider toward the equator. It is not a measurement at the city and not air quality advice.",
-                "Optical depth is for the whole column of air, not what is at the ground. A dash, or a gap in the chart, means the field is not here or is still being read. Value at Home, in the city's submenu, turns the number off. Panels and Sizes chooses what the chart shows.",
+                "\(hasUnchecked ? "Optical depth, ozone and carbon monoxide are" : "Optical depth is") for the whole column of air, not what is at the ground. A dash, or a gap in the chart, means the field is not here or is still being read. Value at Home, in the city's submenu, turns the number off. Panels and Sizes chooses what the chart shows.",
             ]),
             ("Country borders", [
                 "Faint lines, also from Natural Earth, at 1:50 million. They show who holds the land in fact, disputed ones are dashed, and they are not a statement by this app or NASA.",
@@ -115,7 +120,7 @@ enum About {
         return all.map { ($0.0, $0.1.filter { !$0.isEmpty }) }.filter { !$0.1.isEmpty }
     }
 
-    static func text(_ unconfirmed: Unconfirmed) -> NSAttributedString {
+    static func text(_ offer: Offer) -> NSAttributedString {
         let all = NSMutableAttributedString()
         func add(_ words: NSAttributedString, before: CGFloat, after: CGFloat) {
             let style = NSMutableParagraphStyle()
@@ -125,7 +130,7 @@ enum About {
             all.append(NSAttributedString(string: "\n"))
             all.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: all.length - start))
         }
-        for (i, section) in sections(unconfirmed).enumerated() {
+        for (i, section) in sections(offer).enumerated() {
             add(NSAttributedString(string: section.heading, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.labelColor]),
                 before: i == 0 ? 0 : 16, after: 6)
             for paragraph in section.paragraphs { add(words(paragraph), before: 0, after: 8) }
@@ -188,7 +193,7 @@ enum About {
         all.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 8)]))
     }
 
-    static func makeWindow(_ unconfirmed: Unconfirmed) -> NSWindow {
+    static func makeWindow(_ offer: Offer) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
         window.title = "About the Data"
         window.isReleasedWhenClosed = false
@@ -199,7 +204,7 @@ enum About {
         words.isEditable = false
         words.isSelectable = true
         words.textContainerInset = NSSize(width: 26, height: 24)
-        words.textStorage!.setAttributedString(text(unconfirmed))
+        words.textStorage!.setAttributedString(text(offer))
         words.setAccessibilityLabel("About the data")
         window.contentView = scroll
         window.initialFirstResponder = words
