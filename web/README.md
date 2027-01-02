@@ -2,6 +2,10 @@
 
 A page that draws the app's globe with WebGPU from fields compressed as the app compresses them. It asks nothing of any address but the one it is served from, unless it is told where else the data is. How to put it online is under "Putting it online".
 
+The page is online at https://buschbrian.github.io/geos-visualization-background/ and needs a browser with WebGPU. Its fields were filled once, on 1 January 2027, and do not yet update by themselves (see "The fetcher").
+
+![A dark globe centered on the Indian Ocean on 12 December 2026, with blue bands and swirls of rain and a tropical cyclone, Bertrand, with its track in pink. City names stand on it, with Nairobi in gold as the home. Panels beside it give the layer, the date, the color scale, the global numbers, a 30-day chart for Nairobi over a timeline, how it is made and the sources, and below are the controls.](../docs/browser.jpg)
+
 ## Open it
 
 Build the app's core for the browser. This needs Emscripten (`brew install emscripten`), and the result goes to `web/core`, which Git ignores. Build it again after a change in `Sources/SaltCore`:
@@ -54,6 +58,8 @@ Everything can be reached from **Options**, by pointer, touch or keyboard. These
 | Check for New Data Now | `U` |
 | About the Data | `I` |
 
+![Close in over central Africa, which fills the page. All aerosols are in purple, pink and pale yellow, brightest over Nigeria and the Congo basin, with coasts, borders, the names Dakar, Abuja and Nairobi, and small flames where wildfires were reported. The panels are panes of glass with the colors blurred behind them.](../docs/browser-close.jpg)
+
 Where the app has a key for the same thing it is the same, but for two: the app turns the globe with `T` and flies home with `G`. `3` is the app's for salt and dust together, which is not here.
 
 The globe stops turning while someone steers it. Two seconds after the last touch it turns on from where it was left, and the closer the view, the slower. With Reduce Motion it stands still unless Turn the Globe is switched on, and a change of view is made at once, or by fading out and in.
@@ -69,11 +75,13 @@ The globe stops turning while someone steers it. Two seconds after the last touc
 - Your own cities and a home, by a name, by latitude and longitude, or with the browser's own location. The home's value stands under its name, and its 30-day line in the menu and in the chart, unless Chart Shows says the global mean.
 - Fly Home, or Fly Here to any of your cities. The globe goes there in 4 seconds, stays 20 and comes back. Back to the Globe, Escape, or choosing the same city again brings it back early. A drag ends the visit where it is.
 
-**Panels and Sizes.** Around the globe stand the dataset, the date, the color scale, the three global numbers, the 30-day chart over its timeline, How It Is Made and the sources. Dataset Details is off until it is turned on. Each can be turned on or off, and left and right swapped. There are three sizes of text and of the globe, and Put Everything Back. The globe never moves for a panel: one that has no room beside it is in the menu instead, and so are all but the color scale and the timeline on a phone. Press or drag on the chart or the timeline, or use the arrow keys, Page Up, Page Down, Home and End on its knob, to go to a time. A day outside the days that are playing first brings in 10 or 30.
+**Panels and Sizes.** Around the globe stand the dataset, the date, the color scale, the three global numbers, the 30-day chart over its timeline, How It Is Made and the sources. Dataset Details is off until it is turned on. Each can be turned on or off, and left and right swapped. There are three sizes of text and of the globe, and Put Everything Back. The globe never moves for a panel: one that has no room beside it is in the menu instead, and so are all but the color scale and the timeline on a phone (pictured below). Press or drag on the chart or the timeline, or use the arrow keys, Page Up, Page Down, Home and End on its knob, to go to a time. A day outside the days that are playing first brings in 10 or 30.
+
+![The page on a phone: the layer, Dust, and the date at the top, then the whole globe centered on Africa with orange and gold dust over the Sahara, then the color scale as a bar, the timeline, a short credit, and the buttons Dust, Play, Tour and Options.](../docs/browser-phone.jpg)
 
 **Appearance.** The themes Night, Dusk, Day, and Match This Device, which is Day while the device asks for light pages and Night otherwise. Five sets of colors: By Layer, Neon, Aurora, Ember and Soft. City Lights, Dark Land (Plain Land by day) or Outlines. Five views, from the Arctic to the Antarctic: where the whole globe is seen from, and goes back to.
 
-**Playback.** The newest 3, 10 or 30 days, at 2, 8 or 40 seconds a day. Fast needs 2.6 to 4.4 MB a second, by the layer, and the loop waits where the connection is slower. Lighter draws at most 30 frames a second and fewer pixels, with the same fields, numbers and colors. Automatic turns it on where the browser says that the device has less than 8 GB of memory. Safari and Firefox do not say, so there it is off. Copy Link gives an address with the layer and the settings, and the time if the page is paused. Where the browser does not let the page copy, the link is put in the address bar.
+**Playback.** The newest 3, 10 or 30 days, at 2, 8 or 40 seconds a day. Fast needs 2.6 to 4.4 MB a second, by the layer, and the loop waits where the connection is slower. At Slow the page draws at most 30 frames a second, which looks the same, except on tour or while the view itself moves. Lighter draws at most 30 frames a second and fewer pixels, with the same fields, numbers and colors. Automatic turns it on where the browser says that the device has less than 8 GB of memory. Safari and Firefox do not say, so there it is off. Copy Link gives an address with the layer and the settings, and the time if the page is paused. Where the browser does not let the page copy, the link is put in the address bar.
 
 What a person chooses is kept in this browser and is in the link, but for what is private: their cities, their home, its value and line, and Lighter. A link cannot set those either. An address can be written by hand too, in the words of the app's `--snapshot`: `?theme=day&colors=neon&globe=outlines&from=north&borders=0&daylight=now`.
 
@@ -123,6 +131,8 @@ It stops where one step of the model's grid, 0.25° from row to row, is 8 points
 ## The tour
 
 The tour goes to where the layer is strongest, for a page left running as a background. The controls go, and every panel keeps the place it has outside the tour. One more panel, at the foot between the others, has the day of the loop, the place, and why it is there. A card there says at the start what the tour does, once the first place is on screen. In a small window, where there is no room between the others, the layer, the date, the color scale and this panel stand in one column at the left, with a short credit, and the globe beside them. The layer and the days are then chosen under Options. On a phone it takes the place of the sources, and the credit stands where the controls were. Only the Date leaves the globe, the date in large and that credit. City names and events follow their own switches.
+
+![The tour over West Africa, closer in, with orange and gold dust from the Sahara out to the Atlantic. The controls are gone and the panels stay around the globe as panes of glass. One at the foot says: Day 1 of 29, near Sokoto, 13° N, 6° E, strongest average for dust in the four fields from 2 Dec, 09:00 UTC.](../docs/browser-tour.jpg)
 
 The reason names the fields that chose the place, because they are four fields and not the whole day. A city is named if it is within 1,000 km, from the page's public list and never a home.
 

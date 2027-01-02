@@ -78,6 +78,12 @@ export class Options {
     });
     return true;
   }
+  /** Another value for a while, which is not kept. Gives what puts the chosen one back, unless something else was chosen since. */
+  lend(id, value) {
+    const chosen = this.get(id);
+    this.set(id, value, false);
+    return () => { if (this.get(id) === value) this.set(id, chosen, false); };
+  }
   /** Back to the defaults. */
   reset(ids) {
     const own = ids.filter((id) => this.#has(this.#all.get(id)));

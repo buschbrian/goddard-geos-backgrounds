@@ -12,7 +12,7 @@ function make(search = "", kept, page) {
   const storage = store(kept), options = new Options({ address: `https://example.org/globe/${search}#x`, storage: () => storage, page });
   options.declare([
     { id: "layer", kind: "one", group: "Subject and Layers", values: ["salt", "dust", "rain"], default: "salt", isShared: true },
-    { id: "days", kind: "one", group: "Playback", values: [{ value: 3, name: "3 days" }, { value: 30, name: "30 days" }], default: 3 },
+    { id: "days", kind: "one", group: "Playback", values: [{ value: 3, name: "3 days" }, { value: 10, name: "10 days" }, { value: 30, name: "30 days" }], default: 3 },
     { id: "names", kind: "switch", group: "On the Globe", default: true },
     { id: "home", kind: "data", group: "On the Globe", accepts: isPlace, default: null },
     { id: "pause", kind: "action", group: "Playback" },
@@ -37,6 +37,21 @@ test("an unknown value falls to the default, and an option that is not there or 
   const { options } = make();
   assert.deepEqual([options.get("nothing"), options.get("pause"), options.set("layer", "lava"), options.set("nothing", 1)], [undefined, undefined, false, false]);
   assert.equal(options.get("constructor"), undefined);
+});
+
+test("the days lent to the tour go back to those chosen, unless others were chosen since", () => {
+  for (const chosen of [3, 10, 30]) {
+    const { options, storage } = make("", { days: chosen }), giveBack = options.lend("days", 30);
+    assert.equal(options.get("days"), 30);
+    giveBack();
+    assert.equal(options.get("days"), chosen);
+    assert.equal(make(new URL(options.link()).search).options.get("days"), chosen);
+    assert.deepEqual(storage.read(), { days: chosen });
+  }
+  const { options } = make("?days=3"), giveBack = options.lend("days", 30);
+  options.set("days", 10);
+  giveBack();
+  assert.equal(options.get("days"), 10);
 });
 
 test("only what a person chooses is kept, and what the address says is not", () => {

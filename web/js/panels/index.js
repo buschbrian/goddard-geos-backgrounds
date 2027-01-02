@@ -284,7 +284,9 @@ function mount(given) {
 
   const ids = mine();
   page.options.on("*", (_, id) => { if (id === "globe-size") page.arrange(); if (ids.includes(id)) arrange(); });
-  const settle = new ResizeObserver(() => arrange());
+  // In the next frame: arranging sets the sizes of what is observed here and below.
+  let due = 0;
+  const settle = new ResizeObserver(() => { due ||= requestAnimationFrame(() => { due = 0; arrange(); }); });
   for (const element of [head, date, sources, $("bar")]) settle.observe(element);
   const over = new ResizeObserver(() => uncover()), follow = () => { for (const one of page.slots.sheet.children) over.observe(one); uncover(); };
   follow();

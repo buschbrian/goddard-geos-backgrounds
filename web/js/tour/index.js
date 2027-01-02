@@ -7,7 +7,7 @@ import { PACE, Tour } from "../tour.js";
 import { CARD, before, card, controls, line, why } from "./words.js";
 
 const STAY = 8000, READING = 30_000;   // milliseconds for which the words and controls are there after the last touch, and while "Why here?" is open
-let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null, isCardDue = false, isFromAddress = false;
+let isOn = false, isAwake = false, isAsking = false, way = null, isUnderWay = false, wokeAt = 0, timer = 0, cardTimer = 0, parts, cities = null, isCardDue = false, isFromAddress = false, giveBack = null;
 
 // The date in large and what stands under it are for Only the Date. Otherwise the page keeps its panels, and the tour has one of its own among them.
 const WORDS = `<p id="tour-date"><span id="tour-day"></span><span id="tour-hours"></span></p>
@@ -97,12 +97,12 @@ function start(page) {
   const days = daysOf(page), isLonger = page.options.get("days") !== days, isShown = !!page.layer;
   // Asked for by the address, before there is a layer, it begins with that.
   if (isShown && page.clock.paused) page.pause(false);
-  if (isLonger) page.options.set("days", days, false);
+  if (isLonger) giveBack = page.options.lend("days", days);
   else if (isShown) setOut(page);
   page.refresh();
   page.redraw();
 }
-/** Back to the page as it was, at the speed that was chosen. Someone who takes hold of the globe keeps the view. */
+/** Back to the page as it was, at the speed and with the days that were chosen. Someone who takes hold of the globe keeps the view. */
 function end(page, keepsView) {
   if (!isOn) return;
   page.isTour = isOn = false;
@@ -113,6 +113,8 @@ function end(page, keepsView) {
   sayCard(page, false);
   sleep(page);
   if (!keepsView) page.seeWhole();
+  giveBack?.();
+  giveBack = null;
   page.refresh();
   page.redraw();
 }

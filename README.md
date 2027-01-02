@@ -6,6 +6,12 @@ A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate an
 
 The idea and the look start from [a sea salt globe that Matt Mullin posted](https://x.com/matthewwmullin/status/2138265304979345640) on December 30, 2026. This version keeps running and updates itself.
 
+## In a browser
+
+The same globe runs in a browser with WebGPU at https://buschbrian.github.io/geos-visualization-background/. It has seven of the layers, a closer view, the tour, and cities and a home of your own, but no forecast. Its fields are the same model output and stop on 1 January 2027 until the program that fetches new ones is switched on. There is more in [web/README.md](web/README.md).
+
+![A dark globe centered on the Indian Ocean on 12 December 2026, with blue bands and swirls of rain and a tropical cyclone, Bertrand, with its track in pink. City names stand on it, with Nairobi in gold as the home. Panels beside it give the layer, the date, the color scale, the global numbers, a 30-day chart for Nairobi over a timeline, how it is made and the sources, and below are the controls.](docs/browser.jpg)
+
 ## Run it
 
 You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
