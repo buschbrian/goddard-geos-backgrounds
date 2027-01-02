@@ -5,7 +5,8 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["web/**", "Sources/SaltCore/**", ".github/workflows/pages.yml"]
+    # web/resources is a link to Resources, where the lights, coasts and borders are.
+    paths: ["web/**", "Sources/SaltCore/**", "Resources/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +16,8 @@ concurrency:
 
 jobs:
   site:
-    if: vars.DATA_BASE != ''
+    # A run by hand from another branch publishes nothing.
+    if: vars.DATA_BASE != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
