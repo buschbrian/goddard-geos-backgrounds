@@ -28,6 +28,12 @@ struct Layout {
     static let pairLines: [[CGFloat]] = [[200, 152, 132, 114], [86, 38, 18, 0]]
     static let number: CGFloat = 48
     static let legend: ClosedRange<CGFloat> = 35...185
+    /// How thick the colors of one layer are, beside the globe and on a screen without room there.
+    static let barWidth: CGFloat = 44, flatBar: CGFloat = 25
+
+    /// Beside the globe the words keep to columns as wide as the legend and the numbers, and a longer line takes a second one close under it.
+    /// This is the most that the lower blocks with the events take, from the foot of the sources up, with their lines as close as elsewhere.
+    static let stack: CGFloat = 313
 
     let center: CGPoint
     let radius: CGFloat
@@ -40,13 +46,27 @@ struct Layout {
     /// The full credit and the three panels. Nil where the corners beside the globe are too small.
     /// With room beside the globe the left says what is shown and the right says when and how much: the timeline is then on the
     /// right under the chart of the same days, how it is made is above the sources, and the legend beside the globe replaces the scale.
-    let sources: CGRect?
+    private(set) var sources: CGRect?
     let data: CGRect?
     let statistics: CGRect?
-    let method: CGRect?
+    private(set) var method: CGRect?
     let chart: CGRect?
     /// Beside the middle of the globe, at the edges of the screen, where there is room. The first is the legend's, and the second the numbers', whichever side each is on.
-    let flanks: (left: CGRect, right: CGRect)?
+    private(set) var flanks: (left: CGRect, right: CGRect)?
+    /// Whether how it is made and the sources are narrow columns too. What stands beside the globe over them is then a little higher, which needs the
+    /// room of Dataset Details on some screens: with the details or a satellite's card there, these lines are long as before.
+    private(set) var isStacked = false
+    /// Up to four points more between what those lines say, where the screen has them, so that each wrapped line stands with its own.
+    private var loose: CGFloat = 0
+    /// In the narrow columns: from one text to the next, a heading over its lines, and the room between two blocks.
+    var step: CGFloat { Self.line + loose }
+    var headed: CGFloat { 20 + loose }
+    var between: CGFloat { 25 + loose }
+    /// How wide the words under the title may be. Over Dataset Details they are as wide as those.
+    let titleWidth: CGFloat
+    private let size: CGSize, free: CGRect
+    /// The same with a satellite's card under the title.
+    func making(room: Bool) -> Layout { Layout(size: size, free: free, arrangement: arrangement, makesRoom: room) }
 
     /// Under the title, for what is said about satellites. On a screen without panels, in the upper corner down to where the globe comes close.
     let card: CGRect?
@@ -67,12 +87,13 @@ struct Layout {
     /// Words keep to the edge of the screen they are at.
     func isOnLeft(_ r: CGRect) -> Bool { r.midX * zoom < center.x }
 
-    /// A second color bar makes the scale this much taller.
+    /// A second color bar makes the scale this much taller. One alone is thicker.
     static let barHeight = line
+    static func barRoom(_ bars: Int) -> CGFloat { bars == 1 ? flatBar - 13 : CGFloat(bars - 1) * barHeight }
 
     func scale(bars: Int) -> CGRect { Self.taller(scale, bars) }
     private static func taller(_ r: CGRect, _ bars: Int) -> CGRect {
-        CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + CGFloat(bars - 1) * barHeight)
+        CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + barRoom(bars))
     }
 
     /// Makes a layer cover the screen while its contents are placed in text points.
@@ -114,8 +135,8 @@ struct Layout {
     }
 
     /// free is the part of the screen not covered by the menu bar or Dock.
-    init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement()) {
-        self.arrangement = arrangement
+    init(size: CGSize, free: CGRect, arrangement: Arrangement = Arrangement(), makesRoom: Bool = false) {
+        (self.arrangement, self.size, self.free) = (arrangement, size, free)
         var area = free.insetBy(dx: 14, dy: 14)
         func clears(_ rects: [CGRect], _ zoom: CGFloat) -> Bool {
             let r = min(area.width, area.height) / 2 + 10
@@ -177,7 +198,8 @@ struct Layout {
         zoom = best ?? 1
         let c = corners(zoom)
         let beside = best == nil ? nil : sides(zoom), swapped = arrangement.swapped
-        flanks = swapped.contains(.middle) ? beside.map { ($0.right, $0.left) } : beside
+        let hasFacts = arrangement.showsDetails || makesRoom
+        titleWidth = beside == nil || hasFacts ? Self.labelWidth : Self.side.width
         // The left and right of the lowest row. The timeline is on the left where the scale needs the right.
         let isSwapped = swapped.contains(.bottom), (foot, other) = isSwapped ? (c.scale, c.timeline) : (c.timeline, c.scale)
         // Beside the globe nothing is under the dates, which end level with the sources.
@@ -197,6 +219,22 @@ struct Layout {
                 area.origin.y += strip
                 area.size.height -= strip
             }
+        }
+        if var beside, let low = sources {
+            let isRight = swapped.contains(.bottom), old = isRight ? beside.right : beside.left
+            // Over it stand the title with what is under it, or the date.
+            let taken: CGFloat = isRight != swapped.contains(.top) ? 124 : hasFacts ? Self.panelHeight : 86
+            let room = data!.maxY - taken - 12 - old.height - low.minY - Self.stack
+            if room >= 0, old.minY <= low.minY + Self.stack + room {
+                // There are at most ten such gaps. What is left sets the legend apart from them.
+                (isStacked, loose) = (true, min((room / 10).rounded(.down), 4))
+                let y = max(old.minY, low.minY + Self.stack + 10 * loose + min(room - 10 * loose, 12))
+                let moved = CGRect(origin: CGPoint(x: old.minX, y: y), size: old.size), x = isRight ? low.maxX - Self.side.width : low.minX
+                if isRight { beside.right = moved } else { beside.left = moved }
+                sources = CGRect(x: x, y: low.minY, width: Self.side.width, height: 134 + 4 * loose)
+                method = CGRect(x: x, y: low.minY + 135 + 4 * loose, width: Self.side.width, height: 110 + 4 * loose)
+            }
+            flanks = swapped.contains(.middle) ? (beside.right, beside.left) : beside
         }
         radius = min(area.width, area.height) / 2
         center = CGPoint(x: area.midX, y: area.midY)

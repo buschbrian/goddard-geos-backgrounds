@@ -21,6 +21,8 @@ extension Species {
     var isChecked: Bool { !Unchecked.layers.contains(self) }
     /// Under the name, and with the color scale.
     static let uncheckedName = "Not yet checked against NASA's fields", uncheckedScale = "Not yet checked: scale is an estimate"
+    /// The same in the one line there is for how the colors read, where the title, when it is there, says the first half. Where they start is the lowest number of the scale.
+    func shortNote(_ theme: Theme, isWide: Bool) -> String { isChecked ? Species.words([self], theme).note : "\(theme.more), scale estimated" + (isWide ? ", unchecked" : "") }
 }
 
 /// What the app offers, after both switches. Every list and every request goes by this.

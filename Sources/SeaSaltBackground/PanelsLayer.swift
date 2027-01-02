@@ -15,7 +15,7 @@ final class PanelsLayer: CALayer {
     private var columns: [Column] = []
     /// Without room beside the globe the numbers are rows under the date, in the same order.
     private var rows: [(label: TextLine, values: [TextLine])] = []
-    private let leftRule = CALayer(), headRule = CALayer(), rightRule = CALayer()
+    private let leftRule = CALayer(), footRule = CALayer(), headRule = CALayer(), rightRule = CALayer()
     /// Beside the globe, each label over its number. Two layers have their mean large, and two lines under it.
     private var large: [(name: TextLine, number: TextLine)] = [], under: [(share: TextLine, peak: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
@@ -52,7 +52,7 @@ final class PanelsLayer: CALayer {
             return t
         }
         func heading(_ string: String, in panel: CALayer) -> TextLine { text(string, in: panel, size: 12, weight: .semibold) }
-        for (rule, panel) in [(leftRule, data), (headRule, statistics), (rightRule, statistics)] {
+        for (rule, panel) in [(leftRule, data), (footRule, data), (headRule, statistics), (rightRule, statistics)] {
             rule.backgroundColor = theme.rule(0.25)
             panel.addSublayer(rule)
         }
@@ -147,7 +147,8 @@ final class PanelsLayer: CALayer {
         for (i, line) in [subject!, plain!, model!].enumerated() {
             // The last of them stays for as long as there is any panel.
             line.isHidden = !showsName && i < 2
-            line.put(at: isLeft, of: width, baseline: upper(i))
+            line.widest = i == 0 ? nil : layout.titleWidth
+            line.put(at: isLeft, of: width, baseline: upper(i) - (i == 2 ? plain.rise : 0) - line.rise)
         }
         for (i, fact) in facts.enumerated() {
             for t in [fact.name, fact.value] { t.isHidden = !showsDetails }
@@ -156,13 +157,16 @@ final class PanelsLayer: CALayer {
         }
         leftRule.isHidden = !showsDetails
         place(leftRule, after: 2)
+        // Its rows are longer than the narrow columns, so beside the globe it stands between two rules as a table with a width of its own, that of the chart.
+        footRule.isHidden = !showsDetails || !isLarge
+        place(footRule, after: 2 + facts.count)
         place(headRule, after: 2)
 
         let onLeft = isOnLeft(layout.statistics), showsDate = layout.shows(.date), showsRows = !isLarge && layout.shows(.numbers)
         for (i, line) in [day!, time!, average!, run!].enumerated() {
             line.isHidden = !showsDate
-            // What the values are is across from the hours. Only one layer on an upright screen has a line for it.
-            if i == 2, isLarge || isPair { line.put(at: !onLeft, of: width, baseline: upper(1)) } else { line.put(at: onLeft, of: width, baseline: upper(min(i, 2))) }
+            // What the values are is under the hours. On an upright screen with two layers there is no line for it, and it is across from them.
+            if i == 2, isPair, !isLarge { line.put(at: !onLeft, of: width, baseline: upper(1)) } else { line.put(at: onLeft, of: width, baseline: upper(min(i, 2)) - (i == 3 && isLarge ? Layout.line : 0)) }
         }
         // The labels of one layer stand close beside the numbers. Two layers are a table under their names, small enough for each maximum's place to stand in its own column.
         let edge = onLeft ? CATextLayerAlignmentMode.left : .right
@@ -185,7 +189,14 @@ final class PanelsLayer: CALayer {
         headRule.isHidden = !showsRows || !showsDate
         rightRule.isHidden = isLarge || !showsDate && !showsRows
         place(rightRule, after: end)
-        for (i, t) in method.enumerated() { t.put(at: isOnLeft(layout.method), of: width, baseline: Layout.lowerLine(i)) }
+        for (i, t) in method.enumerated() {
+            t.widest = nil
+            t.put(at: isOnLeft(layout.method), of: layout.method?.width ?? width, baseline: Layout.lowerLine(i))
+        }
+        if layout.isStacked, let block = layout.method, let foot = layout.sources?.minY {
+            let isLeft = layout.isOnLeft(block), x = isLeft ? 0 : block.width, top = TextLine.stack(Array(method.dropFirst()), at: isLeft, x: x, foot: foot + LabelsLayer.overSources(look, arranged.first ?? .salt, scale: pixelsPerPoint, in: layout) - block.minY, step: layout.step)
+            method[0].put(at: isLeft, of: block.width, baseline: top + layout.headed)
+        }
 
         // The chart stands on the timeline, or ends in the room the layout leaves under the panel.
         let top = isLarge ? Layout.lowerLine(0) : upper(end + 1) - 8, bottom = isLarge ? hasForecast ? -50 : -66 : -Layout.chartRoom
@@ -195,11 +206,14 @@ final class PanelsLayer: CALayer {
         for column in columns { column.line.frame = sparkline }
 
         let numbersOnLeft = isOnLeft(layout.flanks?.right), side = Layout.side.width
+        for part in large { part.name.widest = side }
+        // A label of two lines keeps its distance from the number over it, which goes up with its own.
+        let lift = isPair ? 0 : large[1].name.rise
         for (i, part) in large.enumerated() {
             let isShown = i < 2 || !isPair, line = isPair && i < 2 ? (label: Layout.pairLines[i][0], number: Layout.pairLines[i][1]) : Layout.sideLines[i]
             (part.name.isHidden, part.number.isHidden) = (!isShown, !isShown)
-            part.name.put(at: numbersOnLeft, of: side, baseline: line.label)
-            part.number.put(at: numbersOnLeft, of: side, baseline: line.number)
+            part.name.put(at: numbersOnLeft, of: side, baseline: line.label + (i == 0 ? lift : 0))
+            part.number.put(at: numbersOnLeft, of: side, baseline: line.number + (i == 0 ? lift : 0))
         }
         for (line, part) in zip(Layout.pairLines, under) {
             (part.share.isHidden, part.peak.isHidden) = (!isPair, !isPair)
@@ -211,7 +225,7 @@ final class PanelsLayer: CALayer {
 
     /// The numbers stand on the side of the colors that faces the globe.
     private func placeLegend(_ species: Int, isLeft: Bool) {
-        let foot = Layout.legend.lowerBound, height = Layout.legend.upperBound - foot, width = species > 1 ? height : 22
+        let foot = Layout.legend.lowerBound, height = Layout.legend.upperBound - foot, width = species > 1 ? height : Layout.barWidth
         let start = isLeft ? 0 : Layout.side.width - width, beside = isLeft ? width + 8 : start - 8, edge = isLeft ? CATextLayerAlignmentMode.left : .right
         colors.frame = CGRect(x: start, y: foot, width: width, height: height)
         measureName.put(at: isLeft, of: Layout.side.width, baseline: Layout.sideLines[0].label)
@@ -220,6 +234,12 @@ final class PanelsLayer: CALayer {
         acrossName.put(x: beside, baseline: foot - 17, edge: edge)
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
         legendDoubt.put(at: isLeft, of: Layout.side.width, baseline: foot - 39)
+        if let first = arranged.first, let layout {
+            // With Dataset Details or a card over the legend there is one line for both.
+            let hasRoom = layout.isStacked && layout.titleWidth < Layout.labelWidth
+            legendNote.say(hasRoom || species > 1 ? Species.words(arranged, theme).note : first.shortNote(theme, isWide: false))
+            legendDoubt.say(hasRoom && !first.isChecked ? Species.uncheckedScale : "")
+        }
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -234,8 +254,6 @@ final class PanelsLayer: CALayer {
         measureName.say(first.legend.measure)
         upName.say(isShared ? "\(species[1].name) ↑" : "")
         acrossName.say(isShared ? "\(first.name) →" : "")
-        legendNote.say(Species.words(species, theme).note)
-        legendDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
@@ -352,7 +370,7 @@ final class PanelsLayer: CALayer {
         // Without room beside the globe the timeline names it.
         run.say(layout?.flanks != nil ? shown.run?.words ?? "" : "")
         if hasForecast != (window.run != nil) {
-            hasForecast.toggle()
+            hasForecast = window.run != nil
             arrange(species.count)
         }
         sayDetails(species, hasForecast: window.run != nil)
