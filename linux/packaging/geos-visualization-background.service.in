@@ -1,12 +1,12 @@
 [Unit]
-Description=Goddard GEOS Backgrounds
-Documentation=https://github.com/buschbrian/goddard-geos-backgrounds
+Description=GEOS Visualization Background
+Documentation=https://github.com/buschbrian/geos-visualization-background
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
-ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/goddard-geos-backgrounds
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/geos-visualization-background
 Restart=on-failure
 # The desktop cannot hold a background.
 RestartPreventExitStatus=69

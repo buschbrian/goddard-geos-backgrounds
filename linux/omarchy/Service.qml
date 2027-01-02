@@ -38,19 +38,19 @@ Item {
 
   // Without the unit, as after a build that was not installed, the program is started by itself.
   Component.onCompleted: Quickshell.execDetached(["sh", "-c",
-    "systemctl --user start goddard-geos-backgrounds.service 2>/dev/null || exec goddard-geos-backgrounds"])
+    "systemctl --user start geos-visualization-background.service 2>/dev/null || exec geos-visualization-background"])
 
   // Also runs when the shell restarts or reloads the plugin. Only a plugin that is off stops the program.
   Component.onDestruction: Quickshell.execDetached(["sh", "-c",
     "omarchy-shell -q background setSuspended false\n" +
     "plugins=$(omarchy-shell shell listPlugins) || exit 0\n" +
-    "printf %s \"$plugins\" | jq -e 'any(.[]; .id == \"goddard-geos-backgrounds\" and .enabled)' >/dev/null && exit 0\n" +
-    "goddard-geos-backgrounds quit"])
+    "printf %s \"$plugins\" | jq -e 'any(.[]; .id == \"geos-visualization-background\" and .enabled)' >/dev/null && exit 0\n" +
+    "geos-visualization-background quit"])
 
   // Says "drawing" and "gone" as the program comes and goes, and waits without polling.
   Process {
     id: watcher
-    command: ["goddard-geos-backgrounds", "watch"]
+    command: ["geos-visualization-background", "watch"]
     running: true
     stdout: SplitParser {
       onRead: function(line) { root.drawing = line === "drawing" }

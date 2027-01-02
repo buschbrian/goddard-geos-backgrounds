@@ -3,14 +3,17 @@
 #include "LayerState.h"
 #include "Layout.h"
 #include "Track.h"
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <algorithm>
+#include <filesystem>
 
-const QString App::help = R"(goddard-geos-backgrounds                      start, if no copy runs
-goddard-geos-backgrounds COMMAND              tell the running copy
+const QString App::help = R"(geos-visualization-background                 start, if no copy runs
+geos-visualization-background COMMAND         tell the running copy
 
   layer NAME        salt, dust, together, carbon, sulfate-nitrate, all-aerosols, vapor, rain, turns
   next              the next layer that is already downloaded
@@ -49,10 +52,10 @@ goddard-geos-backgrounds COMMAND              tell the running copy
   status [--json]   without your cities and where they are, which city list tells
   quit
 
-goddard-geos-backgrounds watch                say "drawing" and "gone" as the globe comes and goes
-goddard-geos-backgrounds omarchy on|off       the Omarchy plugin and its menu entries
-goddard-geos-backgrounds --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [options]
-goddard-geos-backgrounds --version)";
+geos-visualization-background watch           say "drawing" and "gone" as the globe comes and goes
+geos-visualization-background omarchy on|off  the Omarchy plugin and its menu entries
+geos-visualization-background --snapshot out.png WIDTHxHEIGHT@SCALE PHASE [FIELDS] [options]
+geos-visualization-background --version)";
 
 static std::vector<std::shared_ptr<FieldStore>> stores() {
     std::vector<std::shared_ptr<FieldStore>> all;
@@ -60,13 +63,35 @@ static std::vector<std::shared_ptr<FieldStore>> stores() {
     return all;
 }
 
-static QString claimed(Control &control) {
+/// What the program was called before. A copy from then may still run, and has left its folders under that name.
+static const QString formerName = "goddard-geos-backgrounds";
+
+/// The settings and the downloaded data under the former name become this program's, once. Renamed and never copied, as they can be gigabytes.
+static void takeOverFolders() {
+    for (const auto place : {QStandardPaths::GenericConfigLocation, QStandardPaths::GenericDataLocation}) {
+        const QString all = QStandardPaths::writableLocation(place) + '/', former = all + formerName, now = all + "geos-visualization-background";
+        if (!QFileInfo(former).isDir() || QFileInfo::exists(now) || QFileInfo(now).isSymLink()) continue;
+        std::error_code error;
+        std::filesystem::rename(former.toStdString(), now.toStdString(), error);
+        // To go on would be to start over with nothing, and never look there again.
+        if (error) throw std::runtime_error(("Cannot rename " + former + " to " + now + ": ").toStdString() + error.message());
+    }
+}
+
+/// The former lock is held too, so that no copy from then starts beside this one. One that runs is asked to quit.
+static QString claimed(Control &control, QLockFile &former) {
     if (!control.claim()) throw AlreadyRunning();
+    former.setStaleLockTime(0);
+    if (!former.tryLock(0)) {
+        const QString socket = Control::defaultPath(formerName);
+        if (!QFileInfo::exists(socket) || send({"quit"}, socket) != 0 || !former.tryLock(10'000)) throw AlreadyRunning();
+    }
+    takeOverFolders();
     return Settings::defaultFile();
 }
 
 App::App()
-    : control([this](const QStringList &words) { return run(words); }), settings(claimed(control)),
+    : control([this](const QStringList &words) { return run(words); }), former(Control::defaultPath(formerName) + ".lock"), settings(claimed(control, former)),
       engine(stores(), settings.show, settings.includeForecast), updater(engine) {}
 App::~App() = default;
 

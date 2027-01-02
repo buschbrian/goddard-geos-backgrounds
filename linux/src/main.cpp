@@ -25,7 +25,7 @@ static std::optional<bool> hasLayerShell() {
 }
 
 static int fail(const char *why) {
-    fprintf(stderr, "Goddard GEOS Backgrounds could not start: %s\n", why);
+    fprintf(stderr, "GEOS Visualization Background could not start: %s\n", why);
     return 1;
 }
 
@@ -58,13 +58,13 @@ static int runApp(int count, char **words) {
         globe.start();
         return app.exec();
     } catch (const AlreadyRunning &) {
-        fputs("Goddard GEOS Backgrounds is already running\n", stderr);
+        fputs("GEOS Visualization Background is already running\n", stderr);
         return 0;
     } catch (const std::exception &error) { return fail(error.what()); }
 }
 
 int main(int count, char **words) {
-    QCoreApplication::setApplicationName("goddard-geos-backgrounds");
+    QCoreApplication::setApplicationName("geos-visualization-background");
     QCoreApplication::setApplicationVersion(VERSION);
     const QString first = QString::fromLocal8Bit(count > 1 ? words[1] : "");
     if (first.isEmpty()) return runApp(count, words);

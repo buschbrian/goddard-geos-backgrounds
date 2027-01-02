@@ -27,7 +27,7 @@ geos quit
 wait "$pid"
 wire() { grep -qE "$1" "$work/wire.log" || { grep -E "layer_s|region" "$work/wire.log" | head -20; fail "$2"; }; }
 # Layer 0 is the background. Every edge is 15, no keyboard is 0, and an input region without a rectangle lets all clicks through.
-wire 'get_layer_surface\(.*, 0, "goddard-geos-backgrounds"\)' "it is not on the background layer"
+wire 'get_layer_surface\(.*, 0, "geos-visualization-background"\)' "it is not on the background layer"
 wire 'set_exclusive_zone\(-1\)' "it makes room for bars"
 wire 'set_anchor\(15\)' "it is not held by every edge"
 wire 'zwlr_layer_surface_v1.*configure\([0-9]+, 1920, 1080\)' "it does not fill the screen"
@@ -97,7 +97,7 @@ until_true '[[ $(tail -n 1 "$work/watch.log") == drawing ]]' || fail "the globe 
 pass "survives having no output at all"
 
 # On an upright screen nothing stands beside the globe to swap.
-conf=$XDG_CONFIG_HOME/goddard-geos-backgrounds/settings.conf
+conf=$XDG_CONFIG_HOME/geos-visualization-background/settings.conf
 swaymsg -q output HEADLESS-1 resolution 1080x1920 scale 1
 until_true 'grep -q "^unavailable=.*swap-middle" "$conf"' || fail "the menu keeps a swap that changes nothing"
 if geos swap middle 2>"$work/refused.log"; then fail "a swap that changes nothing must be refused"; fi

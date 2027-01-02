@@ -49,6 +49,7 @@ private:
     Task<void> removeLayer(Species, std::shared_ptr<Removal>);
 
     Control control;   // first: nothing shared is touched without its lock
+    QLockFile former;   // that of a copy under the former name
     Settings settings;
     Engine engine;
     Updater updater;

@@ -196,20 +196,26 @@ private func layerFolder(_ folder: URL) throws -> URL {
     return folder
 }
 
-/// SeaSaltBackground --quit APP
-/// Asks the copy running from that place to quit, as its menu does, and waits up to 10 seconds. Leaves every other copy and app alone.
-/// Without a copy running there it says so. Used by install.sh.
+/// Asks a copy to quit, as its menu does, and waits up to 10 seconds.
 @MainActor
-func quitCopy(at app: URL) throws {
-    guard let copy = App.others().first(where: { $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path }) else {
-        return print("not running")
-    }
+func quit(_ copy: NSRunningApplication) throws {
     copy.terminate()
     let end = Date(timeIntervalSinceNow: 10)
     while kill(copy.processIdentifier, 0) == 0 {
         guard Date.now < end else { throw SetupError(description: "The app is still open. Quit it from its menu, then try again") }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
     }
+}
+
+/// SeaSaltBackground --quit APP
+/// Asks the copy running from that place to quit, as its menu does, and waits up to 10 seconds. Leaves every other copy and app alone.
+/// Without a copy running there it says so. Used by install.sh.
+@MainActor
+func quitCopy(at app: URL) throws {
+    guard let copy = (App.others() + FormerName.copies()).first(where: { $0.bundleURL?.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path }) else {
+        return print("not running")
+    }
+    try quit(copy)
     print("quit")
 }
 
@@ -232,6 +238,12 @@ MainActor.assumeIsolated {
         exit(1)
     }
     if !App.others().isEmpty { exit(0) }
+    // Its globe would lie over or under this one, and its settings are all saved only once it has ended.
+    do { try FormerName.copies().forEach(quit) } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(1)
+    }
+    if Bundle.main.bundleIdentifier == FormerName.now { FormerName.takeOverSettings(in: .standard) }
     let app = NSApplication.shared
     let delegate = App()
     app.delegate = delegate

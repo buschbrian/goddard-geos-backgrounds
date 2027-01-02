@@ -14,11 +14,11 @@ Wallpaper::Wallpaper(QScreen *screen, Engine &engine, QObject *parent)
     : QObject(parent), engine(engine), output(screen), globe(new GlobeItem(window.contentItem())), places(new PlacesItem(window.contentItem())), panels(new PanelsItem(window.contentItem())) {
     window.setScreen(screen);
     window.setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
-    window.setTitle("Goddard GEOS Backgrounds");
+    window.setTitle("GEOS Visualization Background");
     window.resize(screen->size());
     using Shell = LayerShellQt::Window;
     Shell *shell = Shell::get(&window);
-    shell->setScope("goddard-geos-backgrounds");
+    shell->setScope("geos-visualization-background");
     shell->setLayer(Shell::LayerBackground);
     shell->setAnchors({Shell::AnchorTop, Shell::AnchorBottom, Shell::AnchorLeft, Shell::AnchorRight});
     shell->setExclusiveZone(-1);

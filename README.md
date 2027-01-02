@@ -1,4 +1,4 @@
-# Goddard GEOS Backgrounds
+# GEOS Visualization Background
 
 A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow moving through the atmosphere over the last 30 days. These are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
@@ -11,17 +11,19 @@ The idea and the look start from [a sea salt globe that Matt Mullin posted](http
 You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
 
     ./make-app.sh
-    open "build/Goddard GEOS Backgrounds.app"
+    open "build/GEOS Visualization Background.app"
 
 The first run downloads about 800 MB from NASA's public server, at most four requests at a time. It took about five minutes at ten at a time, and has not been timed at four. The globe appears right away and the data follows as fields arrive. After that it keeps itself current, as described [below](#how-it-stays-current). No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
+This app was called Goddard GEOS Backgrounds before. `./install.sh` asks a copy under that name in the same folder to quit, and moves it to the Trash once the new one is in place, or tells you to delete it where macOS has no command for that. When the new app first opens it copies your settings from the former name, and it uses the data that is already downloaded. Open at Login does not come along, so choose it again in the menu. While the new app runs, it asks any copy under the former name to quit.
+
 A globe icon in the menu bar holds every control. The menu starts with what is on screen, then the Subject submenu, named after the one you chose, and its layers, then the 5-day forecast, with submenus for what is on the globe, panels and sizes, Appearance, Playback and Data. Keys work while the menu is open, such as Command-N for the next layer or Command-S for the next subject. Each layer has the same number in every subject that lists it, from Command-1 for sea salt to Command-8 for rain and snow, and Command-9 is Take Turns. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
 
-To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.goddard-geos-backgrounds` removes its settings, with any cities you added.
+To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.geos-visualization-background` removes its settings, with any cities you added. If you had it under its former name, delete `Goddard GEOS Backgrounds.app` too if it is still there, and its settings with `defaults delete io.github.buschbrian.goddard-geos-backgrounds`. They are kept when the new app copies them.
 
 ## What it shows
 
@@ -167,7 +169,7 @@ The statistics of each field, and its value at your home city, are kept in `stat
 
 ### Draw a still
 
-    "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
+    "build/GEOS Visualization Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
 The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--satellites reply.json` to show the satellites in a saved reply of the Satellite Situation Center, with `--spotlight NOAA-20` for the one its card is about, `--no-places` to leave out the city names, `--no-borders` to leave out the country borders, or `--no-panels` to leave out the data panels. `--hide legend,chart` leaves out panels, `--details` adds Dataset Details, `--swap top,middle,bottom` swaps the sides of a row, and `--city 40.69,-111.88=Millcreek` adds a city, and `--home` a home city, with its value and its line. `--no-home-value` leaves out the value, and `--chart global` keeps the global mean in the chart. `--fly 1.0` draws the visit to that city, where the number is how far along the approach is, from 0 to 1. `--daylight shown` or `--daylight now` lights the day side, and `--now 2027-01-01T15:00:00Z` gives the time that now stands for, for the sunlight and for the satellites. `--text`, `--globe-size` and `--cities` set the sizes and how many cities show. `--lighter` draws it as Lighter does.
 
