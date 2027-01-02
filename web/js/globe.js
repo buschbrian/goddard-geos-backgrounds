@@ -1,0 +1,168 @@
+import { COLUMNS, ROWS } from "./fields.js";
+import { landMap, mapPoints } from "./map.js";
+import { RAMP_SIZE, ramp } from "./layers.js";
+
+const BORDER = [0.70, 0.85, 1.00, 0.28], BORDER_WIDTH = 0.6, COAST_WIDTH = 1.1;   // straight-alpha sRGB, and CSS pixels
+const RADIANS = Math.PI / 180;
+
+async function read(path) {
+  const reply = await fetch(path);
+  if (!reply.ok) throw new Error(`${path}: ${reply.status}`);
+  return reply;
+}
+
+/** Draws the app's globe on a canvas with WebGPU. */
+export class Globe {
+  /** Null if this browser has no WebGPU. */
+  static async make(canvas) {
+    const adapter = await navigator.gpu?.requestAdapter(), device = await adapter?.requestDevice().catch(() => null);
+    const context = device && canvas.getContext("webgpu");
+    if (!context) return null;
+    const globe = new Globe();
+    Object.assign(globe, { canvas, device, context, format: navigator.gpu.getPreferredCanvasFormat() });
+    context.configure({ device, format: globe.format, alphaMode: "opaque" });
+    await globe.load();
+    return globe;
+  }
+
+  async load() {
+    const { device } = this;
+    const text = (name) => read(`shaders/${name}.wgsl`).then((r) => r.text());
+    const [common, globe, borders, mips, rings, lines, picture] = await Promise.all([
+      text("common"), text("globe"), text("borders"), text("mips"),
+      read("resources/land-50m.bin").then((r) => r.arrayBuffer()), read("resources/borders-50m.bin").then((r) => r.arrayBuffer()),
+      read("resources/black-marble-2016.jpg").then((r) => r.blob()),
+    ]);
+    const module = (code) => device.createShaderModule({ code });
+    this.globeCode = module(common + globe);
+    this.mipCode = module(mips);
+    const borderCode = module(common + borders);
+
+    const pipeline = (CLOSE, IS_COAST, writeMask) => device.createRenderPipeline({
+      layout: "auto", vertex: { module: borderCode, constants: { CLOSE, IS_COAST } }, primitive: { topology: "triangle-strip" },
+      fragment: { module: borderCode, constants: { IS_COAST }, targets: [{ format: "rg8unorm", writeMask, blend: Object.fromEntries(["color", "alpha"].map((k) => [k, { operation: "max", srcFactor: "one", dstFactor: "one" }])) }] },
+    });
+    const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, F = GPUShaderStage.FRAGMENT, texture = {};
+    this.bindings = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: both, buffer: {} }, ...[1, 2, 3, 4, 5].map((binding) => ({ binding, visibility: F, texture })),
+      { binding: 6, visibility: F, buffer: {} }, { binding: 7, visibility: F, sampler: {} }, { binding: 8, visibility: F, sampler: {} },
+      ...[9, 10, 11].map((binding) => ({ binding, visibility: F, texture })),
+    ] });
+    // For the whole globe and for a closer one, one for each kind of scale, so that no choice of layer waits for a shader.
+    this.pipelines = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => ({ CLOSE: +(i > 2), SCALE: i % 3 })).map((constants) => device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.bindings] }), vertex: { module: this.globeCode },
+      fragment: { module: this.globeCode, constants, targets: [{ format: this.format }] },
+    })));
+
+    const around = { addressModeU: "repeat", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" };
+    this.plain = device.createSampler(around);
+    this.wide = device.createSampler({ ...around, maxAnisotropy: 8 });
+    const uniform = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uniforms = uniform(112);
+    this.ramp = uniform(RAMP_SIZE * 16);
+    this.empty = this.makeTexture("r16float", 1, 1);   // in place of a field that is not there
+    this.still = this.makeTexture("rg16float", 1, 1);
+
+    const { RED, GREEN } = GPUColorWrite;
+    [this.borders, this.coasts] = [[lines, pipeline(0, 0, RED), pipeline(1, 0, RED)], [rings, null, pipeline(1, 1, GREEN)]].map(([file, ...pipelines]) => {
+      const points = mapPoints(file), buffer = device.createBuffer({ size: file.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(buffer, 0, points);
+      const entries = [this.uniforms, buffer].map((buffer, binding) => ({ binding, resource: { buffer } }));
+      return { segments: points.length / 2 - 1, looks: pipelines.map((pipeline) => pipeline && { pipeline, group: device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }) }) };
+    });
+
+    // As the app: one texel of city lights per pixel at the middle of the widest globe is enough, and the land map is half that.
+    const widest = Math.max(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) * devicePixelRatio;
+    const width = Math.min(Math.max(Math.floor(widest * Math.PI), 4096), 8192) & ~3, land = [width / 2, width / 4];
+    const image = await createImageBitmap(picture, { resizeWidth: width, resizeHeight: width / 2, resizeQuality: "high" });
+    this.earth = this.makeTexture("rgba8unorm-srgb", width, width / 2, true);
+    device.queue.copyExternalImageToTexture({ source: image }, { texture: this.earth }, [width, width / 2]);
+    image.close();
+    this.halve(this.earth);
+    this.land = this.makeTexture("r8unorm", ...land, true);
+    device.queue.writeTexture({ texture: this.land }, landMap(mapPoints(rings), ...land), { bytesPerRow: land[0] }, land);
+    this.halve(this.land);
+  }
+
+  makeTexture(format, width, height, hasMips = false) {
+    return this.device.createTexture({
+      format, size: [width, height], mipLevelCount: hasMips ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (hasMips ? GPUTextureUsage.RENDER_ATTACHMENT : 0),
+    });
+  }
+
+  halve(texture) {
+    const { device } = this, encoder = device.createCommandEncoder();
+    const pipeline = device.createRenderPipeline({ layout: "auto", vertex: { module: this.mipCode }, fragment: { module: this.mipCode, targets: [{ format: texture.format }] } });
+    for (let level = 1; level < texture.mipLevelCount; ++level) {
+      const view = (baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 });
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: view(level), loadOp: "clear", storeOp: "store" }] });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(level - 1) }, { binding: 1, resource: this.plain }] }));
+      pass.draw(3);
+      pass.end();
+    }
+    device.queue.submit([encoder.finish()]);
+  }
+
+  /** A field as it is in its file. */
+  upload(bytes) {
+    const texture = this.makeTexture("r16float", COLUMNS, ROWS);
+    this.device.queue.writeTexture({ texture }, bytes, { bytesPerRow: COLUMNS * 2 }, [COLUMNS, ROWS]);
+    return texture;
+  }
+
+  /** Movement as salt_motion gives it, east and north, for every other column and row. */
+  uploadMotion(bytes) {
+    const size = [COLUMNS / 2, (ROWS + 1) / 2], texture = this.makeTexture("rg16float", ...size);
+    this.device.queue.writeTexture({ texture }, bytes, { bytesPerRow: size[0] * 4 }, size);
+    return texture;
+  }
+
+  setLayer(layer) {
+    this.layer = layer;
+    this.device.queue.writeBuffer(this.ramp, 0, ramp(layer));
+  }
+
+  resize(width, height) {
+    [this.canvas.width, this.canvas.height] = [Math.max(width, 1), Math.max(height, 1)];
+    this.lines?.destroy();
+    this.lines = this.device.createTexture({ format: "rg8unorm", size: [this.canvas.width, this.canvas.height], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+  }
+
+  /** Textures a and b may be null, and then there is only the globe. Without motion nothing moves between them. center and radius are in pixels of the canvas,
+   *  distance and reach as in camera.js, and zoom is 1 for the whole globe. */
+  draw({ a, b, motion, before, after, between, longitude, latitude, center, radius, distance, reach, zoom, pixelRatio }) {
+    const { device, layer, canvas } = this, hasField = a && b, isClose = +(zoom > 1), drawnCoast = Math.min(Math.max(zoom - 1, 0), 1);
+    device.queue.writeBuffer(this.uniforms, 0, new Float32Array([
+      ...center, radius, longitude * RADIANS,
+      latitude * RADIANS, between, hasField ? 1 : 0, 0,
+      ...layer.beyond, layer.beyondRate,
+      ...BORDER,
+      canvas.width, canvas.height, BORDER_WIDTH * pixelRatio, layer.top,
+      layer.bottom, distance, reach, zoom, drawnCoast, COAST_WIDTH * pixelRatio,
+    ]));
+    const encoder = device.createCommandEncoder(), onto = (texture) => ({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
+    const lines = encoder.beginRenderPass({ colorAttachments: [{ ...onto(this.lines).colorAttachments[0], clearValue: [0, 0, 0, 0] }] });
+    for (const { looks, segments } of isClose ? [this.borders, this.coasts] : [this.borders]) {
+      lines.setPipeline(looks[isClose].pipeline);
+      lines.setBindGroup(0, looks[isClose].group);
+      lines.draw(4, segments);
+    }
+    lines.end();
+
+    const view = (texture) => texture.createView();
+    const views = [this.earth, this.land, this.lines, hasField ? a : this.empty, hasField ? b : this.empty].map(view), moves = [motion, before, after].map((t) => view(t ?? this.still));
+    const resources = [{ buffer: this.uniforms }, ...views, { buffer: this.ramp }, this.wide, this.plain, ...moves];
+    const pass = encoder.beginRenderPass(onto(this.context.getCurrentTexture()));
+    // The globe and its glow. Nothing else of the page is drawn.
+    const glow = radius * 1.25, [x, y] = center.map((c) => Math.max(Math.floor(c - glow), 0));
+    const [right, bottom] = [Math.min(Math.ceil(center[0] + glow), canvas.width), Math.min(Math.ceil(center[1] + glow), canvas.height)];
+    pass.setScissorRect(x, y, Math.max(right - x, 0), Math.max(bottom - y, 0));
+    pass.setPipeline(this.pipelines[isClose * 3 + layer.scale]);
+    pass.setBindGroup(0, device.createBindGroup({ layout: this.bindings, entries: resources.map((resource, binding) => ({ binding, resource })) }));
+    pass.draw(3);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+}

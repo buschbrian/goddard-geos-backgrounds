@@ -1,4 +1,4 @@
-# Goddard GEOS Backgrounds
+# GEOS Visualization Background
 
 A live Mac desktop background of sea salt, dust, water vapor, carbon, sulfate and nitrate, all aerosols, or rain and snow moving through the atmosphere over the last 30 days. These are NASA's GEOS-FP model output, drawn over the city lights of NASA's Black Marble.
 
@@ -11,17 +11,19 @@ The idea and the look start from [a sea salt globe that Matt Mullin posted](http
 You need an Apple silicon Mac and Xcode. It is tested with Xcode 27.3 on macOS 27.3, and set to allow macOS 14 or later.
 
     ./make-app.sh
-    open "build/Goddard GEOS Backgrounds.app"
+    open "build/GEOS Visualization Background.app"
 
 The first run downloads about 800 MB from NASA's public server, at most four requests at a time. It took about five minutes at ten at a time, and has not been timed at four. The globe appears right away and the data follows as fields arrive. After that it keeps itself current, as described [below](#how-it-stays-current). No account or key is needed. During a first load the date moves only as fast as the data arrives, the timeline marks what is here, and the numbers say how many fields they are from.
 
 To keep it, run `./install.sh`. It builds the app into `~/Applications`, or a folder you name. If that copy is open, it quits, is replaced and opens again.
 
+This app was called Goddard GEOS Backgrounds before. `./install.sh` asks a copy under that name in the same folder to quit, and moves it to the Trash once the new one is in place, or tells you to delete it where macOS has no command for that. When the new app first opens it copies your settings from the former name, and it uses the data that is already downloaded. Open at Login does not come along, so choose it again in the menu. While the new app runs, it asks any copy under the former name to quit. If one is still open 10 seconds after the new app starts, the new app says so and closes.
+
 A globe icon in the menu bar holds every control. The menu starts with what is on screen, then the Subject submenu, named after the one you chose, and its layers, then the 5-day forecast, with submenus for what is on the globe, panels and sizes, Appearance, Playback and Data. Keys work while the menu is open, such as Command-N for the next layer or Command-S for the next subject. Each layer has the same number in every subject that lists it, from Command-1 for sea salt to Command-8 for rain and snow, and Command-9 is Take Turns. The Data submenu clears a layer that is not in use. If the icon is hidden, open the app again and the menu comes up at the pointer.
 
 With Reduce Motion on in System Settings the globe stays still and only the data moves. Turn the Globe in the menu changes that on any Mac.
 
-To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.goddard-geos-backgrounds` removes its settings, with any cities you added.
+To remove the app, quit it, then delete it and `~/Library/Application Support/SeaSaltBackground`. `defaults delete io.github.buschbrian.geos-visualization-background` removes its settings, with any cities you added. If you had it under its former name, delete `Goddard GEOS Backgrounds.app` too if it is still there, and its settings with `defaults delete io.github.buschbrian.goddard-geos-backgrounds`. They are kept when the new app copies them.
 
 ## What it shows
 
@@ -170,7 +172,7 @@ The statistics of each field, and its value at your home city, are kept in `stat
 
 ### Draw a still
 
-    "build/Goddard GEOS Backgrounds.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
+    "build/GEOS Visualization Background.app/Contents/MacOS/SeaSaltBackground" --snapshot out.png 1800x1169@2 0.5
 
 The last number is the point in the loop, from 0 to 1. Add `--forecast` to include a forecast that is already on disk. Add `--events reply.json` to name the events in a saved EONET reply, `--satellites reply.json` to show the satellites in a saved reply of the Satellite Situation Center, with `--spotlight NOAA-20` for the one its card is about, `--no-places` to leave out the city names, `--no-borders` to leave out the country borders, or `--no-panels` to leave out the data panels. `--hide legend,chart` leaves out panels, `--details` adds Dataset Details, `--swap top,middle,bottom` swaps the sides of a row, and `--city 40.69,-111.88=Millcreek` adds a city, and `--home` a home city, with its value and its line. `--no-home-value` leaves out the value, and `--chart global` keeps the global mean in the chart. `--fly 1.0` draws the visit to that city, where the number is how far along the approach is, from 0 to 1. `--daylight shown` or `--daylight now` lights the day side, and `--now 2027-01-01T15:00:00Z` gives the time that now stands for, for the sunlight and for the satellites. `--text`, `--globe-size` and `--cities` set the sizes and how many cities show. `--lighter` draws it as Lighter does.
 
@@ -254,6 +256,22 @@ What it is:
 | Fact | Source |
 |---|---|
 | Satellites: infrared and microwave radiances come from "the NOAA and Metop series", limb ozone profiles from OMPS-LP on Suomi-NPP and NOAA-21, and radio occultation bending angles from "a large constellation of satellites, including COSMIC-2". The specification names the series, not NOAA-20 or Metop-B alone. It also names GOES-16, which has since been [put in storage](https://www.ospo.noaa.gov/operations/goes/status.html). Aerosols from NOAA-20 are in the row on total aerosol optical depth under [Facts shown on screen](#facts-shown-on-screen) | [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), "Observing System" (version 5.43.0) |
+
+## Not yet checked: clouds, ozone and carbon monoxide
+
+Three more layers of GEOS-FP are built but switched off, for a reason of their own: nobody has seen them with NASA's fields yet. NASA's server was refusing the network they were made on, so not one field of them had been downloaded by January 1, 2027. Their color scales are estimates, and their downloads have only been tried against made-up replies. Switched off, the app does not list them and asks NASA nothing about them.
+
+- **Clouds:** `CLDTOT` from `tavg1_2d_rad_Nx`, the share of the sky covered by cloud at any height, 0 to 100 percent. NASA averages it over each hour. The app shows one hour in every three, such as 13:00–14:00 UTC, and not the two between. These are the model's own clouds, not satellite pictures.
+- **Ozone:** `TO3` from `inst3_2d_asm_Nx`, all the ozone in the column of air at one moment every three hours, in Dobson units. The scale runs from 200 to 500. Most of it is in the stratosphere, so this is not the ozone at the ground.
+- **Carbon monoxide:** `COCL` from `tavg3_2d_chm_Nx`, the weight of the gas in the column of air, a three-hour average, in grams above each square meter. The scale runs from 0.4 to 2.5. It is not what is at the ground and not air quality advice.
+
+To switch them on for one run, quit the app and open it with
+
+    open -a "Goddard GEOS Backgrounds" --args -uncheckedLayers YES
+
+The same two words at the end of a `--snapshot` let it draw them. To keep them on, run `defaults write io.github.buschbrian.goddard-geos-backgrounds uncheckedLayers -bool YES` and open the app again. The same with `NO` switches them off. Fields already downloaded then stay on the disk unused, so remove them first under Data in the menu. Clouds join Weather, the other two are in a subject called Gases, and none has a number key or a forecast. Each needs about 800 MB for its 30 days and about 27 MB a day after that, which the figures under "Other layers" do not count. With events on, clouds show the names of storms and carbon monoxide those of wildfires. While one is shown, the screen says "Not yet checked against NASA's fields" under its name and "Not yet checked: scale is an estimate" with its colors.
+
+The names, units and averaging are from the [GEOS FP File Specification 2.0](https://gmao.gsfc.nasa.gov/media/publications/zbly36ziNFDQeVqPhUoFbmYmvh/GEOS_5_FP_File_Specification_ON4v2_0_fqkxorzhgte_FgpliLt.pdf), sections 3 and 6. Its "Observing System" names satellite ozone among what the model takes in, and no carbon monoxide.
 
 ## Credit and license
 

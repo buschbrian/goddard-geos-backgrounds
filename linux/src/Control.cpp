@@ -12,7 +12,7 @@
 #include <sys/prctl.h>
 #include <unistd.h>
 
-QString Control::defaultPath() { return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/goddard-geos-backgrounds.sock"; }
+QString Control::defaultPath(const QString &name) { return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + '/' + name + ".sock"; }
 
 Control::Control(std::function<Reply(const QStringList &)> answer, const QString &path, QObject *parent)
     : QObject(parent), answer(std::move(answer)), path(path), lock(path + ".lock") {
@@ -69,7 +69,7 @@ int send(const QStringList &words, const QString &path) {
     QLocalSocket socket;
     socket.connectToServer(path);
     if (!socket.waitForConnected(2000)) {
-        fputs("Goddard GEOS Backgrounds is not running\n", stderr);
+        fputs("GEOS Visualization Background is not running\n", stderr);
         return 3;
     }
     socket.write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n");

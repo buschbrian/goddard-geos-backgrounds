@@ -41,7 +41,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let network = NWPathMonitor()
     private var appearance: NSKeyValueObservation?
     private var isMenuOpen = false
-    private lazy var aboutWindow = About.makeWindow(engine.choice.unconfirmed)
+    private lazy var aboutWindow = About.makeWindow(engine.choice.offer)
     private var themeChoice: ThemeChoice { chosen("theme", .night) }
     private var lighter: Lighter { chosen("lighter", .automatic) }
     private var cities: CityDensity { chosen("cities", .standard) }
@@ -63,7 +63,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.register(defaults: ["secondsPerDay": 8.0, "showPlaces": true, "homeValue": true, "showBorders": true, "showPanels": true, "glassFades": true, "show": Show.salt.rawValue, "includeForecast": false])
         do {
             let choice = Choice(in: settings)
-            engine = Engine(stores: try Species.allCases.filter(choice.unconfirmed.offers).map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
+            engine = Engine(stores: try Species.allCases.filter(choice.offer.includes).map { try FieldStore(species: $0, folder: FieldStore.defaultFolder($0)) },
                             choice: choice, includesForecast: settings.bool(forKey: "includeForecast"))
             widestGlobe = NSScreen.screens.map { ScreenShape($0).widestGlobe }.max() ?? widestGlobe
             painter = try makePainter(widestGlobe, style)
@@ -72,7 +72,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             matchDaylight()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Goddard GEOS Backgrounds could not start"
+            alert.messageText = "GEOS Visualization Background could not start"
             alert.informativeText = String(describing: error)
             alert.runModal()
             return NSApp.terminate(nil)
@@ -81,9 +81,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         matchReduceMotion()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "Goddard GEOS Backgrounds")
-        statusItem.button?.setAccessibilityLabel("Goddard GEOS Backgrounds")
-        statusItem.button?.toolTip = "Goddard GEOS Backgrounds"
+        statusItem.button?.image = NSImage(systemSymbolName: "globe.americas", accessibilityDescription: "GEOS Visualization Background")
+        statusItem.button?.setAccessibilityLabel("GEOS Visualization Background")
+        statusItem.button?.toolTip = "GEOS Visualization Background"
         let menu = NSMenu()
         menu.delegate = self
         NSApp.mainMenu = About.makeKeys()
@@ -106,6 +106,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.matchPower()
                 // The present goes on while the loop is paused.
                 if self?.engine.daylight == .now { self?.redrawIfPaused() }
+                // One that still opens at login may start after this one.
+                FormerName.copies().forEach { $0.terminate() }
             }
         }
         updater = Updater(engine: engine)
@@ -113,7 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.redrawIfPaused()
             self?.refreshMenu()
         }
-        compressor = Compressor(Species.allCases.filter(engine.choice.unconfirmed.offers).map { ($0, engine[$0].store.folder) })
+        compressor = Compressor(Species.allCases.filter(engine.choice.offer.includes).map { ($0, engine[$0].store.folder) })
         compressor.onChange = { [weak self] in self?.refreshMenu() }
         updater.compresses = settings.bool(forKey: "compressData")
         if updater.compresses { compressor.start() } else { Task { await compressor.count() } }

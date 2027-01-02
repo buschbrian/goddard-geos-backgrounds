@@ -20,7 +20,7 @@ final class PanelsLayer: CALayer {
     private var large: [(name: TextLine, number: TextLine)] = [], under: [(share: TextLine, peak: TextLine)] = []
     /// The legend: a strip for one layer, a square for two.
     private let colors = CALayer()
-    private var measureName, upName, acrossName: TextLine!, legendNote: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
+    private var measureName, upName, acrossName: TextLine!, legendNote, legendDoubt: TextLine!, marks: [(value: Float, across: TextLine?, up: TextLine)] = []
     private var layout: Layout?
     /// The card of a satellite stands in the place of Dataset Details.
     var makesRoom = false {
@@ -90,7 +90,7 @@ final class PanelsLayer: CALayer {
         large = (0..<3).map { (text(in: right, size: 14, weight: .medium), $0 < 2 ? text(in: right, size: Layout.number, weight: .light, alpha: 1) : text(in: right, size: 24, alpha: 1)) }
         under = (0..<2).map { _ in (text(in: right, size: 12), text(in: right, size: 12)) }
         (measureName, upName) = (text(in: left, size: 14, weight: .medium), text(in: left, size: 12))
-        (acrossName, legendNote) = (text(in: left, size: 12), text(in: left, size: 12))
+        (acrossName, legendNote, legendDoubt) = (text(in: left, size: 12), text(in: left, size: 12), text(in: left, size: 12))
         colors.cornerRadius = 2
         colors.masksToBounds = true
         colors.borderWidth = 1
@@ -228,6 +228,7 @@ final class PanelsLayer: CALayer {
         // Two layers have their ticks across under the square too, with the name beside them.
         acrossName.put(x: beside, baseline: foot - 17, edge: edge)
         legendNote.put(at: isLeft, of: Layout.side.width, baseline: foot - (species > 1 ? 35 : 23))
+        legendDoubt.put(at: isLeft, of: Layout.side.width, baseline: foot - 39)
         for mark in marks {
             let t = height * CGFloat(species > 1 ? cbrt(mark.value / Species.sharedTop) : salt_scale_position(arranged[0].core, mark.value))
             mark.across?.put(x: start + t, baseline: foot - 17, edge: t < 1 ? .left : t > height - 1 ? .right : .center)
@@ -243,10 +244,11 @@ final class PanelsLayer: CALayer {
         upName.say(isShared ? "\(species[1].name) ↑" : "")
         acrossName.say(isShared ? "\(first.name) →" : "")
         legendNote.say(Species.words(species, theme).note)
+        legendDoubt.say(first.isChecked ? "" : Species.uncheckedScale)
         for mark in marks { mark.across?.removeFromSuperlayer(); mark.up.removeFromSuperlayer() }
         func text(_ value: Float) -> TextLine {
             let t = TextLine(size: 12, scale: pixelsPerPoint, theme: theme)
-            t.say(String(format: "%g", value) + (value == top ? "+" : ""))
+            t.say(String(format: "%g", value) + (value == top && !first.isBounded ? "+" : ""))
             left.addSublayer(t)
             return t
         }
@@ -296,7 +298,7 @@ final class PanelsLayer: CALayer {
         sayDetails(species, hasForecast: false)
         for (line, words) in zip(method.dropFirst(), first.method) { line.say(words) }
         let level = String(format: "%g", first.shareLevel) + first.shareUnit
-        meanWords = first.counted.mean + (first.shareUnit.isEmpty ? "" : "," + first.shareUnit)
+        meanWords = first.counted.mean + (first.shareUnit.isEmpty ? "" : ", " + first.shareUnit.trimmingCharacters(in: .whitespaces))
         shareWords = "\(first.counted.share) above " + level
         for (row, words) in zip(rows, [meanWords, shareWords, "Maximum", ""]) { row.label.say(words) }
         for (i, column) in columns.enumerated() {
@@ -352,10 +354,10 @@ final class PanelsLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let isForecast = shown.run != nil, isShared = species.count > 1
-        let label = step.labelParts
+        let label = step.labelParts(hours: species[0].hours)
         day.say((isForecast ? "Forecast, " : "") + label.day)
         time.say(label.time)
-        average.say(step.offset == 0 ? "Values at this moment" : "Average over these 3 hours")
+        average.say(species[0].span)
         // Without room beside the globe the timeline names it.
         let rise = run.rise
         run.say(layout?.flanks != nil ? shown.run?.words ?? "" : "")
@@ -378,7 +380,7 @@ final class PanelsLayer: CALayer {
             } else {
                 large[1].number.say(share)
                 large[2].number.say(peak)
-                for label in [large[2].name, rows[2].label] { label.say("Maximum" + (place.map { " at \($0)" } ?? "")) }
+                for label in [large[2].name, rows[2].label] { label.say("Maximum" + ((species[0].isBounded ? nil : place).map { " at \($0)" } ?? "")) }
             }
         }
 

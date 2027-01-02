@@ -2,6 +2,7 @@ import Foundation
 
 /// One 3-hourly GEOS-FP field, named by its time: the center of an average (01:30, 04:30 ... 22:30 UTC),
 /// or an instant (00:00, 03:00 ... 21:00 UTC). A layer's steps all share one offset.
+/// An average covers the three hours around its time, or for clouds only the middle one.
 struct ModelStep: Hashable, Comparable, Strideable {
     static let seconds = 10_800
     let index: Int
@@ -26,15 +27,16 @@ struct ModelStep: Hashable, Comparable, Strideable {
 
     var fileName: String { Self.fileFormat.string(from: date) + ".f16" }
     /// The day and, for an average, the three hours it covers, or for an instant its time.
-    var label: String {
-        guard offset != 0 else { return Self.labelFormat.string(from: date) }
-        let hour = (index * Self.seconds + offset - Self.seconds / 2) % 86_400 / 3600
-        return String(format: "%@  %02d:00–%02d:00 UTC", Self.dateFormat.string(from: date), hour, hour + 3)
+    var label: String { label(hours: offset == 0 ? 0 : 3) }
+    func label(hours: Int) -> String {
+        guard hours != 0 else { return Self.labelFormat.string(from: date) }
+        let hour = (index * Self.seconds + offset - hours * 1800) % 86_400 / 3600
+        return String(format: "%@  %02d:00–%02d:00 UTC", Self.dateFormat.string(from: date), hour, hour + hours)
     }
     /// The label in two parts: the day, and the time.
-    var labelParts: (day: String, time: String) {
+    func labelParts(hours: Int) -> (day: String, time: String) {
         let day = Self.dateFormat.string(from: date)
-        return (day, String(label.dropFirst(day.count + 2)))
+        return (day, String(label(hours: hours).dropFirst(day.count + 2)))
     }
     var dayLabel: String { Self.dayFormat.string(from: date) }
 
